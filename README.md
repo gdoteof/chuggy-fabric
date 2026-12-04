@@ -1546,7 +1546,7 @@ management in Headlamp and its plugin manager are off.
 refreshes an id_token that is expired or within ten seconds of it on the
 person's next request, so the 15 minutes are not seen. A person is sent back
 through Hydra when Headlamp's session (24 hours, the chart's default) or
-Hydra's refresh token (`ttl.refresh_token`, 24 hours) runs out, or when
+Hydra's refresh token (`ttl.refresh_token`, 30 days) runs out, or when
 Headlamp's pod restarts and forgets every refresh token: auto-login takes them
 straight to the sign-in. Headlamp asks for `openid` itself and for what its
 scopes name, which is `offline_access` alone; Hydra's scope strategy is
@@ -1652,19 +1652,6 @@ ignores RFC 8707's `resource`, so the server's `/authorize` asks for both
 itself, and Hydra grants an audience only to a client registered for it. There is no
 `--skip-consent`: a person is shown the consent page before Claude acts as them.
 
-**Its refresh tokens live 30 days, for this client alone.** Claude holds the
-tokens on its own servers, and nothing says it refreshes a connection nobody is
-using, so the global 24h `ttl.refresh_token` in `cluster/apps/ory/hydra.yaml`
-would end one left idle for a day. The CLI has no flag for a client's
-lifespans, and the Hydra image has no curl, so set them through a port-forward
-to the admin port, held open in one shell while the other sends the request:
-
-    kubectl -n ory port-forward svc/hydra-admin 4445:4445
-    curl -sS -X PUT http://127.0.0.1:4445/admin/clients/chuggy-claude/lifespans \
-      -H 'Content-Type: application/json' \
-      -d '{"authorization_code_grant_refresh_token_lifespan": "720h",
-           "refresh_token_grant_refresh_token_lifespan": "720h"}'
-
 **Not dynamic registration.** Given no client ID, Claude registers a client of
 its own, and Hydra's endpoint for that is not enabled here. Beyond assigning a
 client's id and secret itself, Hydra's dynamic registration refuses only `metadata`,
@@ -1676,7 +1663,7 @@ port's reach is what bounds that today.
 **After merge**, and once a chuggy release carries the tool server, the
 operator steps, in this order:
 
-1. Create the client and set its lifespans, as above.
+1. Create the client, as above.
 2. Rebuild gtr at the merge commit, which adds `mcp.vteng.io` to the tunnel:
 
        sudo nixos-rebuild switch \

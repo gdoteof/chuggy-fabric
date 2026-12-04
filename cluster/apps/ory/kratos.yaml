@@ -272,7 +272,7 @@ ciphers:
   algorithm: xchacha20-poly1305
 
 session:
-  lifespan: 24h
+  lifespan: 720h
   cookie:
     same_site: Lax
 

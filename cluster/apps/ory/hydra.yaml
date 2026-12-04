@@ -96,12 +96,14 @@ webfinger:
       - hydra.jwt.access-token
 
 ttl:
-  # Short because these are browser-held and offline-verified: nothing
-  # revokes an access token, so its lifetime is the revocation window.
-  # Hydra's defaults are 1h and 720h.
+  # The access and id tokens are short because they are browser-held and
+  # offline-verified: nothing revokes a JWT access token, so its lifetime is
+  # the revocation window. Hydra's default for both is 1h.
   access_token: 15m
   id_token: 15m
-  refresh_token: 24h
+  # Hydra's default. It decides how long a client nobody is using stays
+  # signed in, and unlike the access token it is revocable.
+  refresh_token: 720h
 
 oauth2:
   # The SPA cannot keep a client secret, so proof of possession of the code

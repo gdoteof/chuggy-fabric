@@ -33,9 +33,8 @@ declares, and that host is in gtr's `chuggy.tunnel.hostnames`.
 WHAT THIS GATE CANNOT READ IT REFUSES rather than passes: a variable that is
 not a literal or names another, a peer it cannot name, a port range.
 
-WHAT IT DOES NOT HOLD is that the client exists in Hydra, that its lifespans
-are set, that the CNAME is routed, or that Traefik's pods carry the label they
-are named by: those are an operator's and k3s's, and no render shows them.
+WHAT IT DOES NOT HOLD is that the client exists in Hydra, that the CNAME is
+routed, or that Traefik's pods carry the label they are named by: those are an operator's and k3s's, and no render shows them.
 """
 
 import json
