@@ -211,3 +211,67 @@ spec:
               service:
                 name: hydra-public
                 port: { number: 4444 }
+---
+# Hydra deletes no token it has issued; its own janitor does, run here once a
+# day against the rows that have outlived their configured lifetimes.
+#
+# The janitor decides by a row's `requested_at` against `ttl.access_token` and
+# `ttl.refresh_token` in the file `--config` names, not by the row's own
+# `expires_at`. So a client given a refresh-token lifespan longer than
+# `ttl.refresh_token` would have its live refresh tokens deleted. No client has
+# one.
+#
+# The pod carries no `app: hydra`: `hydra-public` and `hydra-admin` select
+# that, and would send their connections to this pod while it ran.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hydra-janitor
+  namespace: ory
+spec:
+  schedule: "30 4 * * *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # A run that hangs would hold every later one back under `Forbid`.
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            chuggy.dev/postgres-client: "true"
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          containers:
+            - name: janitor
+              image: oryd/hydra:v26.2.0@sha256:ff67c7fb5f95074fa53374d41151713554960504b340cd3f95b09e65deaea2a9
+              # The default limit is 10,000 rows a table a run, fewer than one
+              # day can add.
+              args: [janitor, --tokens, --limit=100000, -e, --config, /etc/config/hydra.yaml]
+              env:
+                # The serving role: the janitor deletes rows and issues no DDL.
+                - name: DSN
+                  valueFrom:
+                    secretKeyRef: { name: hydra, key: dsn }
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/config
+                  readOnly: true
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: config
+              configMap: { name: hydra-config }

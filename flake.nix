@@ -217,6 +217,11 @@
         # the access plane on Kratos's alone.
         ory-admin = import ./tests/ory-admin.nix { inherit pkgs; };
 
+        # Hydra's janitor against the server: its image, the ConfigMap whose
+        # token lifetimes it prunes by, the serving role's DSN, the token
+        # cleanup alone, and a pod no Service in `ory` selects.
+        hydra-janitor = import ./tests/hydra-janitor.nix { inherit pkgs; };
+
         # What signing in with GitHub may do: sign in an identity that holds
         # the account, and make one only for a person the access plane's gate
         # admits. The method and the registration flow that bounds it are two
