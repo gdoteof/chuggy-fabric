@@ -65,6 +65,10 @@ only by their own directory.
     hosts/example/                  a second host that holds nothing of gtr's
     examples/mini-chuggy-node.nix   opt-in self-contained host role
 
+    infra/azure/                    the Azure environment in Terraform: its
+                                    network and the AKS cluster, one root
+                                    module per cloud
+
     tests/state-and-secrets.nix     boots the four chuggy-* modules and checks
                                     what they kept and what they synchronised
 

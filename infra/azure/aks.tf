@@ -1,0 +1,115 @@
+locals {
+  # The ranges k3s gives pods and services by default. The NetworkPolicies
+  # under cluster/ name both in their egress rules, so the cluster here uses
+  # the same two and those policies mean the same thing on either.
+  pod_cidr       = "10.42.0.0/16"
+  service_cidr   = "10.43.0.0/16"
+  dns_service_ip = "10.43.0.10"
+}
+
+# The control plane's identity, made before the cluster so its grant on the
+# node subnet exists when the cluster first joins nodes and load balancers to
+# a subnet it does not own.
+resource "azurerm_user_assigned_identity" "aks" {
+  name                = "${local.name}-aks"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "aks_nodes_subnet" {
+  scope                = azurerm_subnet.nodes.id
+  role_definition_name = "Network Contributor"
+  principal_id         = azurerm_user_assigned_identity.aks.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_kubernetes_cluster" "main" {
+  name                = local.name
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  node_resource_group = "${local.name}-nodes"
+  dns_prefix          = local.name
+  kubernetes_version  = var.kubernetes_version
+
+  # The tier with an uptime guarantee on the API server.
+  sku_tier = "Standard"
+
+  automatic_upgrade_channel = "patch"
+  node_os_upgrade_channel   = "NodeImage"
+
+  # Sunday, 09:00 to 13:00 UTC: before dawn in US time zones.
+  maintenance_window_auto_upgrade {
+    frequency   = "Weekly"
+    interval    = 1
+    day_of_week = "Sunday"
+    start_time  = "09:00"
+    utc_offset  = "+00:00"
+    duration    = 4
+  }
+
+  maintenance_window_node_os {
+    frequency   = "Weekly"
+    interval    = 1
+    day_of_week = "Sunday"
+    start_time  = "09:00"
+    utc_offset  = "+00:00"
+    duration    = 4
+  }
+
+  # Everyone reaches the API as themselves through Entra, and what they may do
+  # is an Azure role assignment. There is no shared admin credential to
+  # download.
+  local_account_disabled = true
+
+  azure_active_directory_role_based_access_control {
+    tenant_id          = data.azurerm_client_config.current.tenant_id
+    azure_rbac_enabled = true
+  }
+
+  # Pods act as Entra identities without a stored secret.
+  oidc_issuer_enabled       = true
+  workload_identity_enabled = true
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.aks.id]
+  }
+
+  # The core pool runs the control plane's services, Ory, Flux, Tekton's
+  # controllers and monitoring, one node at least in each zone it reaches.
+  default_node_pool {
+    name                        = "core"
+    temporary_name_for_rotation = "corenext"
+    vm_size                     = var.core_vm_size
+    zones                       = var.zones
+    vnet_subnet_id              = azurerm_subnet.nodes.id
+    auto_scaling_enabled        = true
+    min_count                   = var.core_min_count
+    max_count                   = var.core_max_count
+    tags                        = local.tags
+
+    upgrade_settings {
+      max_surge = "10%"
+    }
+  }
+
+  network_profile {
+    network_plugin      = "azure"
+    network_plugin_mode = "overlay"
+    network_data_plane  = "cilium"
+    network_policy      = "cilium"
+    pod_cidr            = local.pod_cidr
+    service_cidr        = local.service_cidr
+    dns_service_ip      = local.dns_service_ip
+
+    # Outbound traffic leaves through the cluster's load balancer. Nothing
+    # comes in through it: ingress is the Cloudflare tunnel.
+    outbound_type     = "loadBalancer"
+    load_balancer_sku = "standard"
+  }
+
+  tags = local.tags
+
+  depends_on = [azurerm_role_assignment.aks_nodes_subnet]
+}

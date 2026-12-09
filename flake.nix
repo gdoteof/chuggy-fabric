@@ -122,6 +122,7 @@
       fluxComponents = host:
         import ./tests/flux-components.nix { inherit pkgs host; };
       buildPlatform = import ./tests/build-platform.nix { inherit pkgs; };
+      azureInfra = import ./tests/azure-infra.nix { inherit pkgs; };
       releasePipeline = import ./tests/release-pipeline.nix { inherit pkgs; };
       releaseTrigger = import ./tests/release-trigger.nix { inherit pkgs; };
       imageTrigger = import ./tests/image-trigger.nix { inherit pkgs; };
@@ -516,6 +517,10 @@
 
         # What a build stands on and no render shows; the file says which.
         build-platform = buildPlatform;
+
+        # The Azure environment's Terraform: formatted, and addressing pods
+        # and services where the NetworkPolicies expect them.
+        azure-infra = azureInfra;
 
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
