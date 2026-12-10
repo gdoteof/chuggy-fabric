@@ -114,8 +114,8 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
           resources:
-            requests: { cpu: 10m, memory: 32Mi }
-            limits: { memory: 256Mi }
+            requests: { cpu: 10m, memory: 224Mi }
+            limits: { memory: 384Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

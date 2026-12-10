@@ -139,7 +139,7 @@ spec:
               mountPath: /etc/config
               readOnly: true
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
           # /health/ready reaches the database; /health/alive does not. Using
           # the first for liveness would restart Hydra every time PostgreSQL

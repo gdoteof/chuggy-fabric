@@ -143,7 +143,7 @@ spec:
               mountPath: /etc/config
               readOnly: true
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
           # PUBLIC, NOT ADMIN, AND THE REASON IS THE NETWORKPOLICY. A kubelet
           # probe arrives from the node, so no podSelector can ever match it

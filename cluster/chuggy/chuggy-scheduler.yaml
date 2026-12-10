@@ -1511,7 +1511,7 @@ spec:
             # each, and _PASS_BOUNDS and _BOUNDS each still name only the one
             # bound they moved.
           resources:
-            requests: { cpu: 50m, memory: 128Mi }
+            requests: { cpu: 30m, memory: 144Mi }
             limits: { memory: 384Mi }
           securityContext:
             allowPrivilegeEscalation: false

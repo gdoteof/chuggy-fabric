@@ -86,7 +86,7 @@ spec:
               mountPath: /var/run/chuggy/held/track-record
               readOnly: true
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 10m, memory: 224Mi }
             limits: { memory: 512Mi }
           securityContext:
             allowPrivilegeEscalation: false
