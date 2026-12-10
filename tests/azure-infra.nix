@@ -1,0 +1,18 @@
+# The Azure environment under infra/azure: that its Terraform is formatted,
+# and that its cluster gives pods and services the ranges k3s gives them. The
+# NetworkPolicies under cluster/ name both ranges, and the k3s module's
+# clusterCidr defaults to the first, so a cluster on either addresses pods
+# where the policies expect them.
+{ pkgs }:
+
+pkgs.runCommand "chuggy-azure-infra" {
+  nativeBuildInputs = [ pkgs.opentofu pkgs.gnugrep ];
+} ''
+  set -eu
+  root=${../.}
+  tofu fmt -check -recursive -diff "$root/infra/azure"
+  grep -Eq '^\s*pod_cidr\s*=\s*"10\.42\.0\.0/16"$' "$root/infra/azure/aks.tf"
+  grep -Eq '^\s*service_cidr\s*=\s*"10\.43\.0\.0/16"$' "$root/infra/azure/aks.tf"
+  grep -Fq 'default = "10.42.0.0/16";' "$root/modules/k3s-server.nix"
+  touch "$out"
+''
