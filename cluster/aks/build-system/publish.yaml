@@ -131,11 +131,11 @@ spec:
     - { name: chuggy-commit, type: string, description: The full hash of the commit they were built at. }
     - { name: manifests-url, type: string, description: The repository that carries cluster/chuggy-migrate and cluster/chuggy. }
     - { name: manifests-commit, type: string, description: The full hash of the commit those two directories are read at. }
-    - { name: api-image, type: string, description: The API image as the manifests name it, with no digest. }
+    - { name: api-image, type: string, description: "The API image as the manifests name it, with no digest." }
     - { name: api-digest, type: string, description: The digest this release runs it at. }
-    - { name: console-image, type: string, description: The console image as the manifests name it, with no digest. }
+    - { name: console-image, type: string, description: "The console image as the manifests name it, with no digest." }
     - { name: console-digest, type: string, description: The digest this release runs it at. }
-    - { name: release, type: string, description: The registry and repository the artifact is pushed to, with no tag. }
+    - { name: release, type: string, description: "The registry and repository the artifact is pushed to, with no tag." }
   results:
     - { name: version, type: string, description: The tag the artifact was pushed under. }
     - { name: digest, type: string, description: The artifact's digest. }
@@ -330,7 +330,7 @@ spec:
   params:
     - { name: commit, type: string, description: The full hash of the commit to release. }
     - { name: repository, type: string, description: The owner and name of the repository the release is made on. }
-    - { name: staging, type: string, description: The staging repository the handoff was pushed to, with no tag. }
+    - { name: staging, type: string, description: "The staging repository the handoff was pushed to, with no tag." }
   volumes:
     - name: scripts
       configMap:
@@ -435,7 +435,7 @@ spec:
   params:
     - { name: commit, type: string, description: The full hash of the commit to release. }
     - { name: package, type: string, description: chuggy-linux or chuggy-darwin. }
-    - { name: staging, type: string, description: The staging repository the handoff was pushed to, with no tag. }
+    - { name: staging, type: string, description: "The staging repository the handoff was pushed to, with no tag." }
   volumes:
     - name: scripts
       configMap:
