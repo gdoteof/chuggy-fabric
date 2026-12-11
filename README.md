@@ -1446,6 +1446,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/github-app-token-minter/
                                     the GitHub App tokens gtr's host mints
     cluster/aks/milestone/          the credit milestone's daily spend check
+    cluster/aks/build-system/       Tekton, every build and publish, their
+                                    triggers and their admission
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/components/         what a directory gtr applies is rendered
@@ -1568,7 +1570,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-postgres-credentials-configuration-importer-password` | `chuggy` | `chuggy-postgres-credentials` | `configuration-importer-password` |
 | `chuggy-api-idempotency-keying` | `chuggy` | `chuggy-api` | `idempotency-keying` |
 | `chuggy-report-flux-token` | `chuggy` | `chuggy-report-flux` | `token` |
-| `chuggy-report-build-token` | `chuggy`, `chuggy-build` | `chuggy-report-build` | `token` |
+| `chuggy-report-build-token` | `chuggy`, `chuggy-build`, `chuggy-publish` | `chuggy-report-build` | `token` |
 | `chuggy-github-app-portal-private-key` | `chuggy` | `chuggy-github-app-portal` | `private-key` |
 | `chuggy-github-app-worker-private-key` | `chuggy` | `chuggy-github-app-worker` | `private-key` |
 | `cloudflared-tunnel-token` | `cloudflared` | `cloudflared-tunnel` | `token` |
@@ -1673,6 +1675,9 @@ Some readers stay cluster-wide, and the list says so of each:
   install, gtr's, binds every controller to one ClusterRole.
 - **Kubernetes' own** controllers that read every kind: the garbage
   collector, the namespace controller and the quota controller.
+- **Tekton**, whose controller and resolvers read a run's Secrets in its
+  namespace, and whose webhook reads its certificate in `tekton-pipelines`,
+  as its release binds them; `build-system` vendors it unchanged.
 - **AKS's own**, which AKS creates, binds and reconciles, each marked
   `"installedBy": "AKS"` in the list. `aks-secrets` refuses a layer that
   would take on that binding's reach: one that creates or binds one of
@@ -1888,11 +1893,85 @@ None of them is public yet: their hostnames are gtr's, and the tunnel here
 routes none.
 
 Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
-the build system and chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
+chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
 with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
 `cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
 are, do not run on the core pool's Arm nodes.
+
+### The build system
+
+`build-system` runs every build and publish gtr's `cluster/build-system` runs,
+in three namespaces of its own, and pushes to the Container Registry at
+`${REGISTRY_LOGIN_SERVER}`, which pods reach through its private endpoint.
+Each file's header argues its part; this is the whole.
+
+**Two identities, one a namespace.** A build runs a commit's code, so it
+cannot share a namespace with what publishes: whatever may create a pod in a
+namespace may run it as any service account there.
+
+| Namespace and account | Identity | Pushes to |
+|---|---|---|
+| `chuggy-build/builder` | `BUILD_PUSH_CLIENT_ID` | `staging/` |
+| `chuggy-publish/release-publisher` | `RELEASE_PUBLISH_CLIENT_ID` | `chuggy/api`, `chuggy/web`, `chuggy/release`, `chuggy/worker`, `chuggy/worker-runtime`, `chuggy/chat`, `chug-gy/web`, `chug-gy/docs`, `track-record/server` |
+
+A trailing `/` is every repository under it. The publisher reads `staging/`
+and pushes nothing there; the builder neither reads nor pushes anything else.
+These rows are what Terraform grants each identity by repository
+(`infra/azure/registry.tf`), and it grants neither anything yet: until it
+does, every push is refused. `tests/aks-build-system.py` holds every image a
+run writes to its identity's row, and the rows apart.
+
+**How an image reaches a release repository.** A build, in `chuggy-build`,
+pushes the commit's image to its staging repository, tagged with the commit.
+A publish, in `chuggy-publish`, starts once that build has succeeded, reads
+the staging tag itself, and copies the digest it names to the release
+repository under the same tag; a release tag that is there at another digest
+is refused. The publish never takes a digest a build reported.
+
+**Why that digest is the commit's.** The staging tag is written by one step,
+`index` (`image.sh`), which runs a script and image this repository pins and
+no code of the commit's, in a run admission held to the address and commit
+its Flux source holds. It is written once, and only when every half it lists
+is an image of its own platform in that staging repository. No step that
+runs a commit's code holds the registry credential: each Task names those
+steps in `azure.workload.identity/skip-containers`, so the workload identity
+webhook gives them no token, and none of them mounts the volume the
+credential is written to. So a commit's code can put nothing under
+`staging/`, and the step that can, writes the tag of the commit admission
+allowed.
+
+**Nothing a build can reach starts anything in `chuggy-publish`.** No service
+account in `chuggy-build` mounts an API token or is bound to any role, and
+the build pods' egress excludes the node's metadata service. The triggers run
+in `chuggy-triggers`: `build-trigger` may create runs in `chuggy-build` alone,
+and `publish-trigger`, which reads of a run in `chuggy-build` only its
+parameters, annotations and success, all of them admission's, is the only subject, with Tekton's
+controller, that may create a pod or a run in `chuggy-publish`. What each
+creates is held by admission to a run file under `runs/`.
+`tests/aks-build-system.py` reads every binding the layer renders and
+refuses any other.
+
+**Two platforms, each built natively.** A two-platform build runs a half on
+the `buildamd64` pool and a half on `buildarm64`, both scaling from zero and
+tainted `chuggy.dev/node-role=builder:NoSchedule`; neither emulates the
+other, and the Mac takes no part. No cache is shared between builds
+(`build.yaml`).
+
+**Secrets.** The `chuggy-report-build` mapping adds `chuggy-publish`, whose
+report Task reads it as `chuggy-build`'s does; no other mapping adds a
+namespace. The minter writes the three release tokens into `chuggy-publish`
+and `chuggy-admit-token` into `chuggy-admit`, and only the steps gtr mounts
+them in mount them here.
+
+**Cutover.** gtr runs all of this today. The two triggers and the two admits,
+`worker-admit` and `chug-gy-admit`, are suspended in git, so the layer can
+apply without a second cluster publishing every release twice. When chuggy
+moves, the operator stops gtr's triggers and sets `suspend: false` on these
+four in `cluster/aks/build-system/` in one change. Track Record is built by
+hand, as on gtr: write its commit for `@track-record-commit@` in
+`runs/build-track-record-run.yaml` and create it in `chuggy-build`; the
+publish follows it.
 
 ### The credit milestone
 
@@ -2195,6 +2274,7 @@ ConfigMap, and failing, as the controller does, on a setting it lacks:
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup --strict-substitute
     flux diff kustomization postgres-setup --path ./cluster/aks/postgres-setup --strict-substitute
     flux diff kustomization github-app-token-minter --path ./cluster/aks/github-app-token-minter --strict-substitute
+    flux diff kustomization build-system --path ./cluster/aks/build-system --strict-substitute
 
 Once every layer is Ready, the listing in
 [Who reads Secrets](#who-reads-secrets) is run against the cluster.

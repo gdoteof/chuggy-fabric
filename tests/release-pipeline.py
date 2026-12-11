@@ -3,6 +3,7 @@
 
 usage: release-pipeline.py RENDERED_BUILD_SYSTEM RENDERED_APPS RENDERED_FLUX
            BUILD_SYSTEM_DIRECTORY [RENDERED_LAYER ...]
+           [--aks RENDERED_AKS_BUILD_SYSTEM AKS_RUNS]
 
 Every assertion is made against what the layers render, except for the
 manifests nothing renders: each run a person creates, BY_HAND below, is read
@@ -161,6 +162,20 @@ two policies are written here again from the two run files, which are one
 file but for `package`, and its token policy names the Secret of each
 package. The two sources are held to their kind here and to their spec by
 tests/flux-layers.py.
+
+THE AKS BUILD SYSTEM IS HELD TO WHAT ONLY A RUN WOULD SHOW, as gtr's is, in
+each of its two namespaces: a Task a Pipeline or a run names that is not
+there, a parameter passed and not declared or required and not passed, a
+script not in the ConfigMap a step mounts, a reference to a parameter, a
+result or a task's status that nothing gives, a run placing a task its
+Pipeline does not run, and a report that can fail its run or outlast it.
+Every image is pinned and every step names its command. A pod there is given
+no volume but scripts, scratch and the Secrets gtr gives the same Task -- the
+reporter's bearer and the two release tokens -- each optional, read-only,
+whole, and mounted by its one step; every step in `chuggy-publish` is one Pod
+Security `restricted` admits, and so are Tekton's own there. Which namespace
+and account each runs as, and what a step that runs a commit's code holds,
+are tests/aks-build-system.py's.
 """
 
 import json
@@ -1622,11 +1637,162 @@ def run_is_placed(subject, run, template):
     exactly(f"{subject}'s pod template", template.get("podTemplate"), PLACEMENT)
 
 
+# The AKS build system, cluster/aks/build-system, held to what only a run of it
+# would otherwise show, and to what a pod there is given.
+
+AKS_NAMESPACES = ("chuggy-build", "chuggy-publish")
+# The Secret each Task is given, and the one step that mounts it.
+AKS_SECRETS = {
+    ("chuggy-build", "report-actions"): ("chuggy-report-build", "report"),
+    ("chuggy-publish", "report-actions"): ("chuggy-report-build", "report"),
+    ("chuggy-publish", "publish-worker-contract"): (CONTRACT_SECRET, "release"),
+    ("chuggy-publish", "publish-runner-release"): (RUNNER_SECRET, "release"),
+}
+# What Pod Security `restricted` requires of a container, which
+# `chuggy-publish` enforces.
+AKS_RESTRICTED_STEP = {
+    "runAsNonRoot": True,
+    "allowPrivilegeEscalation": False,
+    "capabilities": {"drop": ["ALL"]},
+    "seccompProfile": {"type": "RuntimeDefault"},
+}
+
+
+def aks_tasks_are_sound(cluster, namespace):
+    configs = of(cluster, "ConfigMap", namespace)
+    tasks = of(cluster, "Task", namespace)
+    for name, task in tasks.items():
+        spec = task["spec"]
+        subject = f"AKS Task {namespace}/{name}"
+        exactly(f"what {subject} carries beyond {sorted(TASK_FIELDS)}", sorted(set(spec) - TASK_FIELDS), [])
+        params = {param["name"] for param in spec.get("params", [])}
+        results = {result["name"] for result in spec.get("results", [])}
+        volumes, secrets = {}, []
+        for volume in spec.get("volumes", []):
+            kinds = set(volume) - {"name"}
+            if kinds == {"secret"}:
+                expected = AKS_SECRETS.get((namespace, name))
+                if expected is None or volume["secret"].get("secretName") != expected[0]:
+                    refuse(f"{subject} is given the Secret {volume['secret'].get('secretName')}, and only {AKS_SECRETS} are")
+                if volume["secret"].get("optional") is not True:
+                    refuse(f"{subject} names its Secret and not as optional, and a pod is not started without one it requires")
+                secrets.append(volume["name"])
+            elif not kinds <= {"configMap", "emptyDir"}:
+                refuse(f"{subject} has the volume {volume['name']} of {sorted(kinds)}")
+            volumes[volume["name"]] = volume
+        mounting = [step["name"] for step in spec["steps"] if any(m["name"] in secrets for m in step.get("volumeMounts", []))]
+        exactly(f"the steps of {subject} that mount a Secret", mounting, [AKS_SECRETS[(namespace, name)][1]] if (namespace, name) in AKS_SECRETS else [])
+        for step in spec["steps"]:
+            where = f"{subject} step {step['name']}"
+            if not PINNED.fullmatch(step["image"]):
+                refuse(f"{where} runs {step['image']}, which is not a tag pinned by digest")
+            command = step.get("command")
+            if "script" in step or not command or command[0] not in ("/bin/sh", "node") or len(command) not in (2, 3):
+                refuse(f"{where} does not name a `command` that is /bin/sh or node over one script file")
+            exactly(f"what {where} carries beyond {sorted(STEP_FIELDS)}", sorted(set(step) - STEP_FIELDS), [])
+            if namespace == "chuggy-publish":
+                context = step.get("securityContext", {})
+                if any(context.get(field) != value for field, value in AKS_RESTRICTED_STEP.items()):
+                    refuse(f"{where} may do {context}, which Pod Security `restricted` refuses")
+            for mount in step.get("volumeMounts", []):
+                if mount["name"] in secrets and (mount.get("readOnly") is not True or "subPath" in mount):
+                    refuse(f"{where} mounts the Secret at {mount['mountPath']} and not read-only and whole")
+            mounts = {mount["mountPath"]: mount["name"] for mount in step.get("volumeMounts", [])}
+            directory, _, script = command[1].rpartition("/")
+            config = configs.get(volumes.get(mounts.get(directory), {}).get("configMap", {}).get("name"))
+            if config is None or script not in config["data"]:
+                refuse(f"{where} runs {command[1]}, which is not a file of a ConfigMap rendered in {namespace} that the step mounts there")
+            for entry in step.get("env", []):
+                if set(entry) != {"name", "value"}:
+                    refuse(f"{where} takes {entry['name']} from something other than a value written here")
+            for reference in references(step):
+                kind, _, rest = reference.partition(".")
+                if not ((kind == "params" and rest in params) or (kind == "results" and rest.endswith(".path") and rest[: -len(".path")] in results)):
+                    refuse(f"{where} reads $({reference}), which {subject} does not declare")
+    return tasks
+
+
+def aks_pipelines_are_sound(cluster, namespace, tasks, runs):
+    for name, pipeline in of(cluster, "Pipeline", namespace).items():
+        spec = pipeline["spec"]
+        subject = f"AKS Pipeline {namespace}/{name}"
+        params = {param["name"] for param in spec["params"]}
+        results = {}
+        for entry in spec["tasks"]:
+            task = tasks.get(entry["taskRef"]["name"])
+            if task is None or set(entry["taskRef"]) != {"name"}:
+                refuse(f"{subject} task {entry['name']} is of {entry['taskRef']}, which is not a Task rendered in {namespace}")
+            if not entry.get("retries"):
+                refuse(f"{subject} task {entry['name']} does not retry")
+            passes_what_is_declared(f"{subject} task {entry['name']}", {param["name"] for param in entry["params"]}, task)
+            results[entry["name"]] = {result["name"] for result in task["spec"].get("results", [])}
+        for reference in references({field: value for field, value in spec.items() if field != "finally"}):
+            parts = reference.split(".")
+            known = (parts[0] == "params" and ".".join(parts[1:]) in params) or (
+                len(parts) == 4 and parts[0] == "tasks" and parts[2] == "results" and parts[3] in results.get(parts[1], ())
+            )
+            if not known:
+                refuse(f"{subject} reads $({reference}), which nothing in it gives")
+        for entry in spec.get("finally", []):
+            where = f"{subject} `finally` task {entry['name']}"
+            exactly(f"the Task {where} is of", entry["taskRef"], {"name": REPORT_TASK})
+            exactly(f"what {where} does to its run when it fails", entry.get("onError"), "continue")
+            passes_what_is_declared(where, {param["name"] for param in entry["params"]}, tasks[REPORT_TASK])
+            for reference in references(entry):
+                status = STATUS.fullmatch(reference)
+                if not (reference == RUN_NAME or (status and status.group(1) in results) or (reference.startswith("params.") and reference[len("params."):] in params)):
+                    refuse(f"{where} reads $({reference}), which nothing gives a `finally` task")
+            for task_name in reported({"spec": {"finally": [entry]}}):
+                if task_name not in results:
+                    refuse(f"{where} reports {task_name}, which {subject} does not run")
+            for run_name, run in runs.items():
+                if run["spec"].get("pipelineRef", {}).get("name") == name:
+                    if not 0 < seconds(entry["timeout"]) < seconds(run["spec"]["timeouts"]["pipeline"]):
+                        refuse(f"{where} is bounded at {entry['timeout']}, not under {run_name}'s {run['spec']['timeouts']['pipeline']}")
+    for run_name, run in runs.items():
+        if run["metadata"]["namespace"] != namespace:
+            continue
+        passed = {param["name"] for param in run["spec"].get("params", [])}
+        if run["kind"] == "TaskRun":
+            passes_what_is_declared(f"runs/{run_name}", passed, tasks[run["spec"]["taskRef"]["name"]])
+            continue
+        pipeline = of(cluster, "Pipeline", namespace)[run["spec"]["pipelineRef"]["name"]]
+        declared = {param["name"]: param for param in pipeline["spec"]["params"]}
+        for param in passed - set(declared):
+            refuse(f"runs/{run_name} passes `{param}`, which Pipeline {pipeline['metadata']['name']} does not declare")
+        for param, entry in declared.items():
+            if "default" not in entry and param not in passed:
+                refuse(f"runs/{run_name} does not pass `{param}`, which Pipeline {pipeline['metadata']['name']} requires")
+        for spec in run["spec"].get("taskRunTemplate", {}).get("taskRunSpecs", []) + run["spec"].get("taskRunSpecs", []):
+            if spec["pipelineTaskName"] not in {entry["name"] for entry in pipeline["spec"]["tasks"]}:
+                refuse(f"runs/{run_name} places {spec['pipelineTaskName']}, which Pipeline {pipeline['metadata']['name']} does not run")
+
+
+def aks_is_held(rendered, runs_directory):
+    cluster = layer(rendered)
+    runs = {path.name: yaml.safe_load(path.read_text()) for path in sorted(Path(runs_directory).glob("*-run.yaml"))}
+    for kind in ("PipelineRun", "TaskRun"):
+        if of(cluster, kind):
+            refuse(f"the AKS render holds the {kind} {sorted(of(cluster, kind))}, and what Flux applies is started at every reconcile")
+    for namespace in AKS_NAMESPACES:
+        tasks = aks_tasks_are_sound(cluster, namespace)
+        aks_pipelines_are_sound(cluster, namespace, tasks, runs)
+    flags = of(cluster, "ConfigMap", "tekton-pipelines").get("feature-flags", {}).get("data", {})
+    if flags.get("enable-api-fields") not in ON_ERROR_GATES:
+        refuse(f"the AKS Tekton's enable-api-fields is {flags.get('enable-api-fields')!r}, and it admits `onError` at {ON_ERROR_GATES}")
+    if flags.get("set-security-context") != "true":
+        refuse("the AKS Tekton does not set its own containers' security context, and `chuggy-publish` enforces `restricted` on them")
+
+
 def main():
+    if "--aks" in sys.argv:
+        at = sys.argv.index("--aks")
+        aks_is_held(*sys.argv[at + 1 : at + 3])
+        del sys.argv[at : at + 3]
     if len(sys.argv) < 5:
         refuse(
             "usage: release-pipeline.py RENDERED_BUILD_SYSTEM RENDERED_APPS RENDERED_FLUX BUILD_SYSTEM_DIRECTORY"
-            " [RENDERED_LAYER ...]"
+            " [RENDERED_LAYER ...] [--aks RENDERED_AKS_BUILD_SYSTEM AKS_RUNS]"
         )
     directory = Path(sys.argv[4])
     cluster = [document for path in sys.argv[1:4] + sys.argv[5:] for document in layer(path)]

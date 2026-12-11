@@ -1,0 +1,35 @@
+# A build the trigger `build-trigger` creates, and the only manifest for one.
+# NOT APPLIED: kustomization.yaml generates it into `trigger-runs`, and the
+# trigger writes each `@name@` into it (README.md, "The build system").
+# triggers.yaml holds what this may be, by admission.
+apiVersion: tekton.dev/v1
+kind: TaskRun
+metadata:
+  generateName: stage-runner-release-chuggy-linux-
+  namespace: chuggy-build
+spec:
+  taskRef:
+    name: stage-runner-release
+    kind: Task
+  params:
+  - name: url
+    value: "@source-url@"
+  - name: commit
+    value: "@source-commit@"
+  - name: package
+    value: chuggy-linux
+  - name: image
+    value: ${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release
+  timeout: 30m0s
+  serviceAccountName: builder
+  podTemplate:
+    automountServiceAccountToken: false
+    nodeSelector:
+      chuggy.dev/node-role: builder
+      kubernetes.io/os: linux
+      kubernetes.io/arch: amd64
+    tolerations:
+      - key: chuggy.dev/node-role
+        operator: Equal
+        value: builder
+        effect: NoSchedule

@@ -545,6 +545,13 @@
         # and over it with Traefik reading every namespace's.
         aks-secret-readers = import ./tests/aks-secret-readers.nix { inherit pkgs; };
 
+        # And its build system: each pipeline in its namespace, as its
+        # account; nothing a build reaches able to start anything in
+        # chuggy-publish; admission equal to the run files; no step that
+        # runs a commit's code holding a credential; and each identity's
+        # registry repositories its own.
+        aks-build-system = import ./tests/aks-build-system.nix { inherit pkgs; };
+
         # And the credit milestone's spend check, the script its pod runs,
         # over Cost Management responses: a dip, a day posting late, a
         # category missing and a run restarting.

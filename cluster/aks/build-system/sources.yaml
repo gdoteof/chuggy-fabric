@@ -1,0 +1,20 @@
+# `fabric-release`: `fabric` read again, keeping only the files under
+# cluster/chuggy-migrate/ and cluster/chuggy/, as modules/flux.nix declares it
+# on gtr. No Kustomization reads it: gtr's trigger.sh compares its artifact's
+# digest with what the newest build of chuggy's release was started for. On
+# gtr a host states it, because a host states `fabric` there; here
+# ../bootstrap.yaml states `fabric`, and this is that source read again.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: fabric-release
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/gdoteof/chuggy-fabric.git
+  ref:
+    branch: main
+  ignore: |
+    /*
+    !/cluster/chuggy-migrate/
+    !/cluster/chuggy/

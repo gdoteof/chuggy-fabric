@@ -1,0 +1,697 @@
+# What runs in `chuggy-publish`: each image a build staged, copied to the
+# repository it is pulled from; chuggy's release artifact; and the GitHub
+# releases a stage handed over. All as `release-publisher`, and nothing here
+# runs a repository's code.
+#
+# HOW A BUILT IMAGE REACHES ITS RELEASE REPOSITORY. A build in `chuggy-build`
+# writes `staging/<repository>:<commit>` once (build.yaml). `publish-image`
+# reads that tag itself, holds it to the run's platforms, and copies the
+# digest it names to `<repository>:<commit>`, refusing one already there at
+# another digest (image.sh). The digest it reports is the one the admits in
+# `chuggy-admit` and chuggy's release name.
+#
+# WHY THE DIGEST IS THE COMMIT'S. The staging tag of a commit is written by
+# `image-index` alone, a step that runs no code, as `builder`, in a run
+# admission held to the commit its Flux source held (triggers.yaml); and it is
+# written once. A publish is started by `publish-trigger` for a build that
+# succeeded, at that build's commit (follow-trigger.sh), and asks the
+# registry, not the build, which digest that commit's tag names. What a code
+# step could write is an image in its own staging repository, never that
+# repository's tag (build.yaml).
+#
+# ONE TOKEN A STEP, AS IN gtr. The release tokens the minter writes here are
+# mounted by the `release` step of `publish-worker-contract` and of
+# `publish-runner-release`, as gtr mounts them, and the two policies at the
+# end of this file refuse any other pod that reaches them. Those steps run
+# contract-release.mjs and runner-release.mjs over a handoff `handoff.sh pull`
+# took in only as files and directories.
+#
+# RESTRICTED. Every step runs as a user, with no capability, on a read-only
+# root: the namespace's pod security enforces it (platform.yaml).
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-image
+  namespace: chuggy-publish
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  params:
+    - name: image
+      description: The repository the image is published to, with no tag.
+      type: string
+    - name: staging
+      description: The staging repository it was built into, with no tag.
+      type: string
+    - name: commit
+      description: The full hash of the commit. It is the tag read and written.
+      type: string
+    - name: platforms
+      description: amd64, arm64, or `amd64 arm64`.
+      type: string
+  results:
+    - name: digest
+      description: The digest the repository serves under the commit's tag.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: publish-scripts
+    - name: registry
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: publish
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, publish]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.image) }
+        - { name: STAGING, value: $(params.staging) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PLATFORMS, value: $(params.platforms) }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+---
+# One release as one artifact: gtr's `publish-release`, pushed to the
+# Container Registry as `release-publisher`. publish.sh is gtr's but for how
+# it reads the registry, and `tags` lists the release repository's tags for
+# it. `fetch` checks out the fabric and is named in `skip-containers`: it
+# needs no credential.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-release
+  namespace: chuggy-publish
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch
+spec:
+  params:
+    - { name: chuggy-url, type: string, description: The repository the two images were built from. }
+    - { name: chuggy-commit, type: string, description: The full hash of the commit they were built at. }
+    - { name: manifests-url, type: string, description: The repository that carries cluster/chuggy-migrate and cluster/chuggy. }
+    - { name: manifests-commit, type: string, description: The full hash of the commit those two directories are read at. }
+    - { name: api-image, type: string, description: The API image as the manifests name it, with no digest. }
+    - { name: api-digest, type: string, description: The digest this release runs it at. }
+    - { name: console-image, type: string, description: The console image as the manifests name it, with no digest. }
+    - { name: console-digest, type: string, description: The digest this release runs it at. }
+    - { name: release, type: string, description: The registry and repository the artifact is pushed to, with no tag. }
+  results:
+    - { name: version, type: string, description: The tag the artifact was pushed under. }
+    - { name: digest, type: string, description: The artifact's digest. }
+  volumes:
+    - name: scripts
+      configMap:
+        name: publish-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: tags
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, tags]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.release) }
+        - { name: TAGS, value: /workspace/tags }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.manifests-url) }
+        - { name: COMMIT, value: $(params.manifests-commit) }
+        - { name: DIRECTORY, value: /workspace/manifests }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+    - name: publish
+      image: ghcr.io/fluxcd/flux-cli:v2.6.4@sha256:d6734ea180b0f5135e6a343482da1a669c526ef85525da53a6415c6a9f359861
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/publish.sh]
+      env:
+        - { name: HOME, value: /tmp }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: SOURCE, value: /workspace/manifests }
+        - { name: WORK, value: /workspace/release }
+        - { name: TAGS, value: /workspace/tags }
+        - { name: CHUGGY_URL, value: $(params.chuggy-url) }
+        - { name: CHUGGY_COMMIT, value: $(params.chuggy-commit) }
+        - { name: API_IMAGE, value: $(params.api-image) }
+        - { name: API_DIGEST, value: $(params.api-digest) }
+        - { name: CONSOLE_IMAGE, value: $(params.console-image) }
+        - { name: CONSOLE_DIGEST, value: $(params.console-digest) }
+        - { name: RELEASE, value: $(params.release) }
+        - { name: RESULT_VERSION, value: $(results.version.path) }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: registry, mountPath: /registry, readOnly: true }
+---
+# chuggy's release from what `build-chuggy-release` staged at one commit: the
+# two images published, then the artifact that names them at the digests the
+# publishes report. The manifests keep gtr's names for the images, as a
+# release's always have; the digest is the one in this registry.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: publish-chuggy-release
+  namespace: chuggy-publish
+spec:
+  params:
+    - { name: url, type: string, description: The chuggy repository. }
+    - { name: commit, type: string, description: The full hash of the chuggy commit built. }
+    - { name: manifests-url, type: string, description: The fabric repository. }
+    - { name: manifests-commit, type: string, description: The full hash of the fabric commit whose two release directories are released. }
+  results:
+    - { name: version, description: The tag the release was published under., value: $(tasks.publish.results.version) }
+    - { name: digest, description: The digest of the published artifact., value: $(tasks.publish.results.digest) }
+  tasks:
+    - name: publish-api
+      retries: 2
+      taskRef: { name: publish-image }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/chuggy/api" }
+        - { name: staging, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+    - name: publish-console
+      retries: 2
+      taskRef: { name: publish-image }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/chuggy/web" }
+        - { name: staging, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+    - name: publish
+      retries: 2
+      taskRef: { name: publish-release }
+      params:
+        - { name: chuggy-url, value: $(params.url) }
+        - { name: chuggy-commit, value: $(params.commit) }
+        - { name: manifests-url, value: $(params.manifests-url) }
+        - { name: manifests-commit, value: $(params.manifests-commit) }
+        - { name: api-image, value: registry.chuggy.internal/chuggy/api }
+        - { name: api-digest, value: $(tasks.publish-api.results.digest) }
+        - { name: console-image, value: registry.chuggy.internal/chuggy/web }
+        - { name: console-digest, value: $(tasks.publish-console.results.digest) }
+        - { name: release, value: "${REGISTRY_LOGIN_SERVER}/chuggy/release" }
+  finally:
+    - name: report
+      timeout: 5m0s
+      onError: continue
+      taskRef: { name: report-actions }
+      params:
+        - { name: actions, value: https://chuggy.vteng.io/api/v1/tenants/vteng/projects/chuggy/actions }
+        - { name: commit, value: $(params.commit) }
+        - { name: detail, value: $(context.pipelineRun.name) }
+        - name: link
+          value: https://grafana.vteng.io/d/chuggy-releases?var-run=$(context.pipelineRun.name)
+        - name: statuses
+          value: |
+            publish $(tasks.publish.status)
+---
+# The release of the worker contract from what `stage-worker-contract` handed
+# over: gtr's `release` step, its token mounted as gtr mounts it, over
+# /handoff as `pull` unpacked it.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-worker-contract
+  namespace: chuggy-publish
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  params:
+    - { name: commit, type: string, description: The full hash of the commit to release. }
+    - { name: repository, type: string, description: The owner and name of the repository the release is made on. }
+    - { name: staging, type: string, description: The staging repository the handoff was pushed to, with no tag. }
+  volumes:
+    - name: scripts
+      configMap:
+        name: publish-scripts
+    - name: registry
+      emptyDir: {}
+    - name: handoff
+      emptyDir: {}
+    - name: publisher
+      secret:
+        secretName: chuggy-contract-publish-token
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: pull
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/handoff.sh, pull]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: ARTIFACT, value: $(params.staging) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /handoff }
+        - { name: WORK, value: /registry/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+        - { name: handoff, mountPath: /handoff }
+    - name: release
+      image: node:24.22.0-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
+      imagePullPolicy: IfNotPresent
+      command: [node, /scripts/contract-release.mjs]
+      env:
+        - { name: OUT, value: /handoff }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: REPOSITORY, value: $(params.repository) }
+        - { name: TOKEN, value: /var/run/chuggy/publisher/token }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: handoff, mountPath: /handoff, readOnly: true }
+        - { name: publisher, mountPath: /var/run/chuggy/publisher, readOnly: true }
+---
+# The release of one runner package from what `stage-runner-release` handed
+# over, with that package's token alone, as gtr's.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-runner-release
+  namespace: chuggy-publish
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  params:
+    - { name: commit, type: string, description: The full hash of the commit to release. }
+    - { name: package, type: string, description: chuggy-linux or chuggy-darwin. }
+    - { name: staging, type: string, description: The staging repository the handoff was pushed to, with no tag. }
+  volumes:
+    - name: scripts
+      configMap:
+        name: publish-scripts
+    - name: registry
+      emptyDir: {}
+    - name: handoff
+      emptyDir: {}
+    - name: publisher
+      secret:
+        secretName: chuggy-runner-release-token-$(params.package)
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: pull
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/handoff.sh, pull]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: ARTIFACT, value: $(params.staging) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /handoff }
+        - { name: WORK, value: /registry/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+        - { name: handoff, mountPath: /handoff }
+    - name: release
+      image: node:24.22.0-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
+      imagePullPolicy: IfNotPresent
+      command: [node, /scripts/runner-release.mjs]
+      env:
+        - { name: OUT, value: /handoff }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PACKAGE, value: $(params.package) }
+        - { name: REPOSITORY, value: kasofsk/$(params.package) }
+        - { name: TOKEN, value: /var/run/chuggy/publisher/token }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: handoff, mountPath: /handoff, readOnly: true }
+        - { name: publisher, mountPath: /var/run/chuggy/publisher, readOnly: true }
+---
+# What a publish tells chuggy of how it ended, as build.yaml's
+# `report-actions` does for a build, with this namespace's copy of
+# `chuggy-report-build`.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: report-actions
+  namespace: chuggy-publish
+spec:
+  params:
+    - name: actions
+      description: The address a project's actions are under. A report is posted to `/<action>/reports` below it.
+      type: string
+    - name: commit
+      description: The full hash of the commit the tasks ran at.
+      type: string
+    - name: detail
+      description: What names the run to a person.
+      type: string
+    - name: link
+      description: Where a person reads more of the run.
+      type: string
+    - name: statuses
+      description: One line a task, the action it is reported as and then how it ended.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: publish-scripts
+    - name: tmp
+      emptyDir: {}
+    - name: bearer
+      secret:
+        secretName: chuggy-report-build
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
+  steps:
+    - name: report
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/report.sh]
+      env:
+        - { name: ACTIONS, value: $(params.actions) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DETAIL, value: $(params.detail) }
+        - { name: LINK, value: $(params.link) }
+        - { name: STATUSES, value: $(params.statuses) }
+        - { name: BEARER, value: /var/run/chuggy/reporter/token }
+        - { name: ANSWER, value: /tmp/answer }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: bearer, mountPath: /var/run/chuggy/reporter, readOnly: true }
+---
+# GUARDS AGAINST A TYPO, NOT THE HOLD: gtr's two policies of this shape, over
+# this namespace. A pod that reaches a release token by a volume, a
+# projection, an environment value or `envFrom` is refused unless it carries
+# the label Tekton gives a pod of the Task that mounts it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: contract-publish-token-has-one-reader
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: chuggy-publish }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers
+        + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+    - name: reaches
+      expression: >-
+        (has(object.spec.volumes) ? object.spec.volumes : []).exists(volume,
+          (has(volume.secret) && volume.secret.secretName == "chuggy-contract-publish-token")
+          || (has(volume.projected) && volume.projected.sources.exists(source,
+            has(source.secret) && source.secret.name == "chuggy-contract-publish-token")))
+        || variables.containers.exists(container,
+          (has(container.env) && container.env.exists(entry,
+            has(entry.valueFrom) && has(entry.valueFrom.secretKeyRef)
+            && entry.valueFrom.secretKeyRef.name == "chuggy-contract-publish-token"))
+          || (has(container.envFrom) && container.envFrom.exists(source,
+            has(source.secretRef) && source.secretRef.name == "chuggy-contract-publish-token")))
+  validations:
+    - expression: >-
+        !variables.reaches
+        || (has(object.metadata.labels) && "tekton.dev/task" in object.metadata.labels
+        && object.metadata.labels["tekton.dev/task"] == "publish-worker-contract")
+      message: >-
+        the contract publish token is mounted by pods labelled as the Task
+        publish-worker-contract and by no other pod
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: contract-publish-token-has-one-reader
+spec:
+  policyName: contract-publish-token-has-one-reader
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: runner-release-token-has-one-reader
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: chuggy-publish }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers
+        + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+    - name: reaches
+      expression: >-
+        (has(object.spec.volumes) ? object.spec.volumes : []).exists(volume,
+          (has(volume.secret) && volume.secret.secretName in ["chuggy-runner-release-token-chuggy-linux", "chuggy-runner-release-token-chuggy-darwin"])
+          || (has(volume.projected) && volume.projected.sources.exists(source,
+            has(source.secret) && source.secret.name in ["chuggy-runner-release-token-chuggy-linux", "chuggy-runner-release-token-chuggy-darwin"])))
+        || variables.containers.exists(container,
+          (has(container.env) && container.env.exists(entry,
+            has(entry.valueFrom) && has(entry.valueFrom.secretKeyRef)
+            && entry.valueFrom.secretKeyRef.name in ["chuggy-runner-release-token-chuggy-linux", "chuggy-runner-release-token-chuggy-darwin"]))
+          || (has(container.envFrom) && container.envFrom.exists(source,
+            has(source.secretRef) && source.secretRef.name in ["chuggy-runner-release-token-chuggy-linux", "chuggy-runner-release-token-chuggy-darwin"])))
+  validations:
+    - expression: >-
+        !variables.reaches
+        || (has(object.metadata.labels) && "tekton.dev/task" in object.metadata.labels
+        && object.metadata.labels["tekton.dev/task"] == "publish-runner-release")
+      message: >-
+        the runner release tokens are mounted by pods labelled as the Task
+        publish-runner-release and by no other pod
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: runner-release-token-has-one-reader
+spec:
+  policyName: runner-release-token-has-one-reader
+  validationActions: [Deny]
