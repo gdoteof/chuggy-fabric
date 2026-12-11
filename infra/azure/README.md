@@ -94,9 +94,9 @@ Azure role assignment the account layer makes; anyone else needs one too.
 - `prevent_destroy` on the cluster, the registry, the vault, the storage
   account, the Postgres server and the audit workspace: a plan that would
   replace one fails instead.
-- A delete lock on the cluster, the Postgres server and the audit workspace,
-  which stops the portal and the CLI as well (`locks.tf`). Not on the vault,
-  the registry or the storage account: a lock also forbids deleting a role
+- A delete lock on the Postgres server and the audit workspace, which stops
+  the portal and the CLI as well (`locks.tf`). Not on the vault, the registry,
+  the storage account or the cluster: a lock also forbids deleting a role
   assignment beneath it, and revoking access must not wait on lifting one.
 
 The Postgres administrator's password is generated here. It is kept in state
@@ -126,7 +126,7 @@ List prices in West US 2, before credits:
 | `token-minter` | `github-app-token-minter/minter` | none yet; read on the App key secrets once they exist |
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
-| `release-publish` | `chuggy-release/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
+| `release-publish` | `chuggy-publish/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
 | `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.

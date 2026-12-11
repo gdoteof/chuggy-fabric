@@ -85,6 +85,10 @@ resource "azurerm_log_analytics_workspace_table" "audit" {
   name                    = each.key
   plan                    = each.value
   total_retention_in_days = 365
+
+  # The searchable span: the workspace's for Analytics, which the provider
+  # otherwise plans to clear on every run; fixed at 30 days for Basic.
+  retention_in_days = each.value == "Analytics" ? var.log_retention_days : null
 }
 
 # The daily cap stops every log, audit logs included, until the reset. Tell

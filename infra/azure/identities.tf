@@ -28,14 +28,15 @@ locals {
       namespace       = "chuggy-build"
       service_account = "builder"
     }
-    # The pipelines that build kasofsk/chuggy and publish its releases, which
-    # Flux applies with cluster-wide rights. They run in a namespace of their
-    # own, because whatever may create a pod or a TaskRun in a namespace may
-    # run it as any service account there: sharing `chuggy-build` would let
-    # any build's trigger publish a release. Granted per repository with the
-    # build system, as above.
+    # The steps that publish chuggy's releases, which Flux applies with
+    # cluster-wide rights, and chuggy's images. Only those steps run as it,
+    # in a namespace of their own: whatever may create a pod or a TaskRun in a
+    # namespace may run it as any service account there, so sharing
+    # `chuggy-build` would let any build's trigger publish a release, and a
+    # build runs the code of whatever commit it was given. Granted per
+    # repository with the build system, as above.
     release-publish = {
-      namespace       = "chuggy-release"
+      namespace       = "chuggy-publish"
       service_account = "release-publisher"
     }
     # The credit milestone's daily spend check, reading cost.
@@ -67,10 +68,10 @@ resource "azurerm_federated_identity_credential" "workload" {
 
 locals {
   # Every Key Vault secret cluster/aks/secrets/ maps into the cluster, and
-  # nothing else: External Secrets reads each by its own grant, so a
-  # namespace allowed an ExternalSecret reaches these and not, say, the
-  # Postgres administrator's password. A secret must exist before it can be
-  # granted, so a mapping and its value land first and the name here after.
+  # nothing else: External Secrets reads each by its own grant, so it reaches
+  # these and no other secret in the vault. A secret must exist before it can
+  # be granted, so a mapping and its value land first and the name here
+  # after.
   external_secrets_reads = toset([
     "chug-gy-oidc-client-secret",
     "chug-gy-oidc-session-key",
@@ -94,6 +95,23 @@ locals {
     "grafana-admin-admin-user",
     "grafana-oauth-client-secret",
     "headlamp-oidc-oidc-client-secret",
+    "hydra-app-password",
+    "hydra-owner-password",
+    "hydra-secrets-cookie",
+    "hydra-secrets-pagination",
+    "hydra-secrets-system",
+    "keto-app-password",
+    "keto-owner-password",
+    "kratos-app-password",
+    "kratos-github-app-portal-client-client-secret",
+    "kratos-owner-password",
+    "kratos-secrets-cipher",
+    "kratos-secrets-cookie",
+    "kratos-secrets-default",
+    "ory-ui-cookie-secret",
+    "ory-ui-csrf-cookie-secret",
+    # The server administrator's, for the Job that makes Ory's databases.
+    "postgres-admin-password",
   ])
 }
 
