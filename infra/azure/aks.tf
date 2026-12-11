@@ -24,6 +24,27 @@ resource "azurerm_role_assignment" "aks_nodes_subnet" {
   principal_type       = "ServicePrincipal"
 }
 
+# The cluster's one outbound address, made here rather than by AKS so that the
+# API's allowlist can name it: AKS adds its own outbound address to that list
+# only when the list is set at creation, and this cluster's was set later.
+# Its pods, Flux and External Secrets reach the API from it.
+resource "azurerm_public_ip" "egress" {
+  name                = "${local.name}-egress"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  allocation_method   = "Static"
+  sku                 = "Standard"
+  zones               = var.zones
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "aks_egress" {
+  scope                = azurerm_public_ip.egress.id
+  role_definition_name = "Network Contributor"
+  principal_id         = azurerm_user_assigned_identity.aks.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
 resource "azurerm_kubernetes_cluster" "main" {
   name                = local.name
   resource_group_name = azurerm_resource_group.main.name
@@ -62,11 +83,17 @@ resource "azurerm_kubernetes_cluster" "main" {
   # download.
   local_account_disabled = true
 
-  # The API admits operators' addresses alone. AKS also admits the cluster's
-  # own outbound address, which its pods reach the API from.
+  # The API admits operators' addresses and the cluster's own outbound
+  # address. That bounds a stolen token or kubeconfig, not an Azure role:
+  # whoever may write the cluster through Resource Manager can change this
+  # list, and the activity log records it.
   api_server_access_profile {
-    authorized_ip_ranges = local.operator_ip_ranges
+    authorized_ip_ranges = concat(local.operator_ip_ranges, ["${azurerm_public_ip.egress.ip_address}/32"])
   }
+
+  # Run command executes kubectl inside the cluster on behalf of whoever may
+  # call it through Resource Manager, from any address, around the list above.
+  run_command_enabled = false
 
   azure_active_directory_role_based_access_control {
     tenant_id          = data.azurerm_client_config.current.tenant_id
@@ -119,6 +146,10 @@ resource "azurerm_kubernetes_cluster" "main" {
     # comes in through it: ingress is the Cloudflare tunnel.
     outbound_type     = "loadBalancer"
     load_balancer_sku = "standard"
+
+    load_balancer_profile {
+      outbound_ip_address_ids = [azurerm_public_ip.egress.id]
+    }
   }
 
   tags = local.tags
@@ -134,5 +165,5 @@ resource "azurerm_kubernetes_cluster" "main" {
     }
   }
 
-  depends_on = [azurerm_role_assignment.aks_nodes_subnet]
+  depends_on = [azurerm_role_assignment.aks_nodes_subnet, azurerm_role_assignment.aks_egress]
 }

@@ -1,7 +1,9 @@
 # The cluster reaches the Key Vault, the registry and Blob storage at private
 # addresses in this network, never across the internet. Each service's
 # public endpoint then admits nothing but operators' addresses (account.tf),
-# so a stolen identity is no use from anywhere else.
+# so a workload identity's stolen token is no use from anywhere else. An Azure
+# role that may change these rules through Resource Manager, which is not
+# restricted, can still open them, and the activity log records it.
 #
 # Each private DNS zone is linked to the network, so a name such as
 # chuggy-production.vault.azure.net resolves, inside it, through the

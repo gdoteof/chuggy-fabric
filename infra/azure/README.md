@@ -31,10 +31,35 @@ it proposes a change.
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the
 account layer's `operator_ip_ranges`, which this reads from that layer's state
-(`account.tf`). From anywhere else, `kubectl` is refused and a plan fails
-reading the Key Vault secret Terraform keeps. Add the address in the account
-layer and apply it, then apply here. Azure Resource Manager is not restricted,
-so the portal and `az` commands that manage resources still work.
+(`account.tf`). The account layer is applied first, and exports that list and
+`operators_action_group_id`; without them a plan here fails before proposing
+anything. The API also admits the cluster's own outbound address,
+`chuggy-production-egress` (`aks.tf`), which its pods reach it from.
+
+From anywhere else, the API refuses a token or kubeconfig, and a plan here
+fails reading the data planes. This bounds stolen credentials, not Azure
+roles: Azure Resource Manager is not restricted, so the portal and `az`
+commands that manage resources still work, and whoever may write a resource's
+network rules there can open them. The activity log records it. Run command,
+which would run kubectl through Resource Manager from anywhere, is off.
+
+A new address goes into the account layer's `operator_ip_ranges`, which is
+applied, and then this layer. From an address not yet listed, this layer's
+plan cannot run, so first open the data planes and the API to it through
+Resource Manager, with `NEW` the address and `RANGES` the API's current
+list (`az aks show ... --query apiServerAccessProfile.authorizedIpRanges`):
+
+```sh
+az keyvault network-rule add --name chuggy-production --ip-address "$NEW/32"
+az storage account network-rule add --resource-group chuggy-production \
+  --account-name chuggyproduction --ip-address "$NEW"
+az acr network-rule add --name chuggyproduction --ip-address "$NEW/32"
+az aks update --resource-group chuggy-production --name chuggy-production \
+  --api-server-authorized-ip-ranges "$RANGES,$NEW/32"
+```
+
+Then apply the account layer and this one, which set every list back to
+exactly the account layer's addresses and the cluster's own.
 
 To reach the cluster's API:
 
@@ -134,6 +159,7 @@ List prices in West US 2, before credits:
 | Postgres, 2 vCores | $4.27, plus storage at about $0.12 for 32 GiB |
 | Log Analytics | $2.30 a GiB ingested on Analytics, about $0.50 on Basic, which the Kubernetes audit log's 1.5 GiB a day uses; the first 31 days kept are free, and the year's rest $0.02 a GiB a month |
 | Private endpoints | $0.24 each, three, plus about $0.02 for their DNS zones |
+| Outbound address | $0.12, one static Standard public IP, which replaced the one AKS made |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
 

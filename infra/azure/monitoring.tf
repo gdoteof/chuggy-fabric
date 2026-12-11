@@ -101,8 +101,10 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_cap" {
   severity            = 1
   scopes              = [azurerm_log_analytics_workspace.main.id]
 
+  # A window longer than the frequency, so a late-ingested event is still in
+  # the next one.
   evaluation_frequency = "PT15M"
-  window_duration      = "PT15M"
+  window_duration      = "PT30M"
 
   criteria {
     query                   = <<-KQL
@@ -113,6 +115,41 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_cap" {
     time_aggregation_method = "Count"
     operator                = "GreaterThan"
     threshold               = 0
+  }
+
+  action {
+    action_groups = [local.operators_action_group_id]
+  }
+
+  tags = local.tags
+}
+
+# The cap stops audit logs as well as the rest, so whatever floods the
+# workspace can blind it until the reset. This warns at 80% of the cap over
+# the last 24 hours, which is never less than what the workspace has taken in
+# since its last reset, so it fires before the cap does, and sometimes early.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_near_cap" {
+  name                = "${local.name}-log-near-cap"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  description         = "The Log Analytics workspace took in over 80% of its daily cap in the last 24 hours. At the cap it stops taking in logs, audit logs included, until its daily reset."
+  severity            = 2
+  scopes              = [azurerm_log_analytics_workspace.main.id]
+
+  evaluation_frequency              = "PT1H"
+  window_duration                   = "P1D"
+  mute_actions_after_alert_duration = "PT6H"
+
+  criteria {
+    query                   = <<-KQL
+      Usage
+      | where IsBillable
+      | summarize GB = sum(Quantity) / 1000
+    KQL
+    time_aggregation_method = "Total"
+    metric_measure_column   = "GB"
+    operator                = "GreaterThan"
+    threshold               = var.log_daily_quota_gb * 0.8
   }
 
   action {
