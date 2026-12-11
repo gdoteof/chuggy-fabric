@@ -1,0 +1,4 @@
+# The age public keys a Postgres backup is encrypted to, one a line. Each
+# private key is held offline and never in the cluster (README.md, "Postgres
+# backup"). Until a key is listed below, encrypt.sh refuses to seal a copy and
+# the daily backup fails.
