@@ -112,7 +112,7 @@ variable "postgres_standby_zone" {
 
   validation {
     condition     = var.postgres_standby_zone == null || !startswith(var.postgres_sku, "B_")
-    error_message = "A standby needs a General Purpose or Memory Optimized postgres_sku. Move off Burstable in an apply of its own, which restarts the server, then set the standby."
+    error_message = "A standby needs a General Purpose or Memory Optimized postgres_sku. Move off Burstable first, in an apply of its own that restarts the server, then set the standby."
   }
 }
 
