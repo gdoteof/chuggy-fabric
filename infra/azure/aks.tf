@@ -133,6 +133,13 @@ resource "azurerm_kubernetes_cluster" "main" {
     }
   }
 
+  # The Azure Files CSI driver's node plugin may read every Secret, from every
+  # node, and no volume here uses Azure Files. A layer that needs it turns it
+  # back on, and lists the reader in cluster/aks/secret-readers.json.
+  storage_profile {
+    file_driver_enabled = false
+  }
+
   network_profile {
     network_plugin      = "azure"
     network_plugin_mode = "overlay"
