@@ -41,6 +41,10 @@ resource "azurerm_subnet" "postgres" {
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = [cidrsubnet(var.address_space, 8, 8)]
 
+  # Azure adds this endpoint when the server is made, for the server's own
+  # traffic to Azure Storage.
+  service_endpoints = ["Microsoft.Storage"]
+
   delegation {
     name = "postgres"
 

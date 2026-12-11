@@ -1,0 +1,16 @@
+# Every secret the cluster's workloads read. What may read or write a secret is
+# an Azure role assignment: superadmins hold Key Vault Secrets Officer over the
+# subscription from the account layer, and each workload identity is granted
+# only the secrets it reads, beside that identity.
+resource "azurerm_key_vault" "main" {
+  name                = local.name
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  tenant_id           = data.azurerm_client_config.current.tenant_id
+  sku_name            = "standard"
+  tags                = local.tags
+
+  rbac_authorization_enabled = true
+  purge_protection_enabled   = true
+  soft_delete_retention_days = 90
+}
