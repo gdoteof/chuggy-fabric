@@ -39,6 +39,14 @@ locals {
       namespace       = "chuggy-publish"
       service_account = "release-publisher"
     }
+    # The read-only registry front members' runners and chat hosts pull
+    # through, as on gtr: the registry itself is private to the cluster.
+    # Granted Repository Reader on the repositories runners pull, once the
+    # front names them.
+    registry-front = {
+      namespace       = "chuggy-registry"
+      service_account = "registry-public"
+    }
     # The credit milestone's daily spend check, reading cost.
     spend-check = {
       namespace       = "milestone"

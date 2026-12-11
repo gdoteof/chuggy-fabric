@@ -148,6 +148,7 @@ List prices in West US 2, before credits:
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
 | `release-publish` | `chuggy-publish/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
+| `registry-front` | `chuggy-registry/registry-public` | none yet; Repository Reader on the repositories members' runners pull, once the front names them |
 | `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.

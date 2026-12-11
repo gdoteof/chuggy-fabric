@@ -112,3 +112,8 @@ output "release_publish_client_id" {
   description = "The client ID the release pipelines push releases and chuggy's images with."
   value       = azurerm_user_assigned_identity.workload["release-publish"].client_id
 }
+
+output "registry_front_client_id" {
+  description = "The client ID the read-only registry front for members' runners reads the registry with."
+  value       = azurerm_user_assigned_identity.workload["registry-front"].client_id
+}
