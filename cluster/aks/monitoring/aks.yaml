@@ -13,6 +13,11 @@
 # replaced by Recreate, the old pod stopped before the new one starts: a ZRS
 # volume holds no pod to a node, and a rolling update's new pod on another node
 # would wait on the disk the old one still has attached, and never be Ready.
+#
+# SECRETS ARE READ IN `monitoring` OR NOT AT ALL. Each chart's default lets
+# something here read every Secret in the cluster; README.md, "Who reads
+# Secrets", says what each setting below costs, and tests/aks-secrets.py
+# refuses each of them undone.
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -21,6 +26,48 @@ metadata:
   namespace: monitoring
 spec:
   values:
+    # Every stock collector but `secrets`, which lists every Secret in the
+    # cluster, values included, to export their names and labels.
+    kube-state-metrics:
+      collectors:
+        - certificatesigningrequests
+        - configmaps
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
+    # The operator writes each Prometheus's and Alertmanager's configuration
+    # into a Secret beside it, and watches those Secrets: here, in
+    # `monitoring` alone. Its ClusterRole loses its Secrets below, and
+    # ./operator.yaml grants them in `monitoring`. It still reads
+    # ServiceMonitors in every namespace; one that names a Secret elsewhere
+    # needs the operator granted that namespace's Secrets too.
+    prometheusOperator:
+      prometheusInstanceNamespaces: [monitoring]
+      alertmanagerInstanceNamespaces: [monitoring]
+      alertmanagerConfigNamespaces: [monitoring]
+      thanosRulerInstanceNamespaces: [monitoring]
     # Two, which cluster as one: a silence or an alert one holds, the other
     # holds too. It routes to no receiver yet, as gtr routed nowhere.
     alertmanager:
@@ -71,11 +118,38 @@ spec:
     grafana:
       deploymentStrategy:
         type: Recreate
+      # A Role in `monitoring` in place of a ClusterRole, and the dashboards
+      # sidecar, which this chart sets to search every namespace, searching
+      # `monitoring`, where every dashboard and data source is.
+      rbac:
+        namespaced: true
+      sidecar:
+        dashboards:
+          searchNamespace: monitoring
       persistence:
         storageClassName: managed-csi-zrs
       resources:
         requests: { cpu: 10m, memory: 1Gi }
         limits: { memory: 1536Mi }
+  # The operator's ClusterRole without Secrets; ./operator.yaml grants them in
+  # `monitoring`. `test` fails the render rather than narrowing another rule,
+  # should a chart release move it.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: ClusterRole
+              name: kube-prometheus-stack-operator
+            patch: |
+              - op: test
+                path: /rules/2
+                value:
+                  apiGroups: [""]
+                  resources: [configmaps, secrets]
+                  verbs: ["*"]
+              - op: replace
+                path: /rules/2/resources
+                value: [configmaps]
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -90,6 +164,9 @@ spec:
     # shared key, so there is none to hold. The webhook mounts the pod's
     # token and names the identity from the account's annotation and the
     # pod's label below.
+    # A Role in `monitoring` for the rules sidecar, which reads there alone.
+    rbac:
+      namespaced: true
     serviceAccount:
       create: true
       name: loki
@@ -166,6 +243,14 @@ spec:
       # so the collector stays on it to ship why.
       tolerations:
         - operator: Exists
+    # What the configuration reads, which is pods, and nothing else: the
+    # chart's default also reads every ConfigMap and Secret in the cluster,
+    # for components this configuration does not run.
+    rbac:
+      rules:
+        - apiGroups: [""]
+          resources: [pods]
+          verbs: [get, list, watch]
     alloy:
       resources:
         requests: { cpu: 50m, memory: 480Mi }

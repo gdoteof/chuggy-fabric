@@ -29,6 +29,7 @@ resources:
   - ../../apps/ory-network-policy.yaml
   - disruption.yaml
   - service-account.yaml
+  - traefik.yaml
 patches:
   - path: aks.yaml
 configMapGenerator:
