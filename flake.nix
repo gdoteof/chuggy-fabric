@@ -540,6 +540,12 @@
         # and S3 store.
         postgres-backup = import ./tests/postgres-backup.nix { inherit pkgs; };
 
+        # And the Jobs that make its databases, in the one namespace its
+        # administrator's password reaches: each database's `public` its
+        # owner's before anything is granted on it, run against a local
+        # PostgreSQL that answers as Azure's does.
+        postgres-setup = import ./tests/postgres-setup.nix { inherit pkgs; };
+
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
         # find.

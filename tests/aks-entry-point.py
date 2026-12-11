@@ -41,7 +41,8 @@ StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
 the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
 replicas required one per zone, each Ory Deployment with a disruption budget.
 Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
-Ory's generated configuration is gtr's, byte for byte. Loki stores to the
+Ory's generated configuration is gtr's, byte for byte, and its pods run as
+`default` in `ory`, which mounts no token, and do not ask for one. Loki stores to the
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
 the webhook. The spend check runs likewise as `spend-check` in `milestone`,
@@ -390,6 +391,16 @@ if dig(stack, "grafana", "deploymentStrategy", "type") != "Recreate":
 headlamp = values_of("headlamp", "headlamp")
 spread("Headlamp", headlamp)
 
+# Hydra and Kratos face the internet, and nothing in `ory` speaks to the API
+# server: the account they all run as mounts no token, and no pod asks for one.
+if one("ServiceAccount", "ory", "default").get("automountServiceAccountToken") is not False:
+    refuse("ServiceAccount ory/default mounts a token")
+for document in documents.get("ory", []):
+    pod = dig(document, "spec", "template", "spec")
+    if document.get("kind") in ("Deployment", "StatefulSet", "DaemonSet", "Job") and pod is not None:
+        if pod.get("serviceAccountName", "default") != "default" or pod.get("automountServiceAccountToken"):
+            refuse(f"layer ory: {name(document)} runs as another account, or mounts a token")
+
 # The same generators over the same files as gtr's: AKS runs gtr's Ory.
 gtr_ory = {
     d["metadata"]["name"]: d.get("data")
@@ -397,7 +408,7 @@ gtr_ory = {
     if d.get("kind") == "ConfigMap" and d["metadata"].get("namespace") == "ory"
 }
 for document in documents.get("ory", []):
-    if document.get("kind") == "ConfigMap" and not document["metadata"]["name"].startswith("ory-database-"):
+    if document.get("kind") == "ConfigMap":
         if gtr_ory.get(document["metadata"]["name"]) != document.get("data"):
             refuse(f"layer ory: {name(document)} is not gtr's")
 

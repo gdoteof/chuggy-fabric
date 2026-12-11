@@ -5,10 +5,11 @@
 # the names dumped, one a line. A directory without `databases` is a run that
 # did not finish, and encrypt.sh refuses it.
 #
-# Every database the admin can connect to is dumped, chuggy's and Ory's alike,
-# but Azure's own two, which it cannot. The admin is not a superuser: the
-# roles are dumped without their passwords, which are the Key Vault's, and a
-# table it cannot read fails the run naming the table.
+# Every database $PGUSER can connect to is dumped, chuggy's and Ory's alike,
+# but Azure's own two, which it cannot. It is `postgres_backup`, which reads
+# every table through `pg_read_all_data` and is no superuser: the roles are
+# dumped without their passwords, which are the Key Vault's, and a table it
+# cannot read fails the run naming the table.
 #
 # Each archive is read back whole before the next is taken, so a dump that
 # exits 0 over an archive that does not restore fails here, not at a restore.

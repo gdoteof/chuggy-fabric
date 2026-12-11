@@ -1434,8 +1434,9 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     for gtr
     cluster/aks/platform/           Traefik and the two disk classes
     cluster/aks/tunnel/             cloudflared
-    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI, and
-                                    the Job making their databases
+    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI
+    cluster/aks/postgres-setup/     the Jobs making databases on the Azure
+                                    Postgres, and nothing else
     cluster/aks/monitoring/         gtr's Prometheus, Grafana, Loki and
                                     Alloy, with Alertmanager
     cluster/aks/headlamp/           gtr's Headlamp
@@ -1478,7 +1479,6 @@ empty or sensitive: a credential goes in a Secret.
 | `KEY_VAULT_URI` | `key_vault_uri` | the Key Vault's URI |
 | `BLOB_ENDPOINT` | `storage_blob_endpoint` | the storage account's Blob endpoint |
 | `POSTGRES_HOST` | `postgres_fqdn` | the Postgres flexible server's host name |
-| `POSTGRES_ADMIN_LOGIN` | `postgres_admin_login` | the Postgres server's admin login |
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 | `STORAGE_ACCOUNT_NAME` | `storage_account_name` | the storage account's name, which holds the Blob container `loki` |
 | `LOKI_CLIENT_ID` | `loki_client_id` | the client ID of the identity Loki writes that container as |
@@ -1543,22 +1543,23 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `headlamp-oidc-oidc-client-secret` | `headlamp` | `headlamp-oidc` | `OIDC_CLIENT_SECRET` |
 | `chug-gy-oidc-client-secret` | `chug-gy` | `chug-gy-oidc` | `client-secret` |
 | `chug-gy-oidc-session-key` | `chug-gy` | `chug-gy-oidc` | `session-key` |
-| `hydra-owner-password` | `ory` | `hydra` | `owner-password` |
-| `hydra-app-password` | `ory` | `hydra` | `app-password` |
+| `hydra-owner-password` | `ory`, `postgres-setup` | `hydra` | `owner-password` |
+| `hydra-app-password` | `ory`, `postgres-setup` | `hydra` | `app-password` |
 | `hydra-secrets-system` | `ory` | `hydra` | `secrets-system` |
 | `hydra-secrets-cookie` | `ory` | `hydra` | `secrets-cookie` |
 | `hydra-secrets-pagination` | `ory` | `hydra` | `secrets-pagination` |
-| `kratos-owner-password` | `ory` | `kratos` | `owner-password` |
-| `kratos-app-password` | `ory` | `kratos` | `app-password` |
+| `kratos-owner-password` | `ory`, `postgres-setup` | `kratos` | `owner-password` |
+| `kratos-app-password` | `ory`, `postgres-setup` | `kratos` | `app-password` |
 | `kratos-secrets-default` | `ory` | `kratos` | `secrets-default` |
 | `kratos-secrets-cookie` | `ory` | `kratos` | `secrets-cookie` |
 | `kratos-secrets-cipher` | `ory` | `kratos` | `secrets-cipher` |
 | `kratos-github-app-portal-client-client-secret` | `ory` | `kratos-github-app-portal-client` | `client-secret` |
-| `keto-owner-password` | `ory` | `keto` | `owner-password` |
-| `keto-app-password` | `ory` | `keto` | `app-password` |
+| `keto-owner-password` | `ory`, `postgres-setup` | `keto` | `owner-password` |
+| `keto-app-password` | `ory`, `postgres-setup` | `keto` | `app-password` |
 | `ory-ui-cookie-secret` | `ory` | `ory-ui` | `cookie-secret` |
 | `ory-ui-csrf-cookie-secret` | `ory` | `ory-ui` | `csrf-cookie-secret` |
-| `postgres-admin-password` | `ory`, `postgres-backup` | `postgres-admin` | `password` |
+| `postgres-admin-password` | `postgres-setup` | `postgres-admin` | `password` |
+| `postgres-backup-password` | `postgres-backup`, `postgres-setup` | `postgres-backup` | `password` |
 | `spend-check-mail-server` | `milestone` | `spend-check-mail` | `server` |
 | `spend-check-mail-username` | `milestone` | `spend-check-mail` | `username` |
 | `spend-check-mail-password` | `milestone` | `spend-check-mail` | `password` |
@@ -1578,10 +1579,14 @@ are not here. Ory's rows are what gtr's operator creates by hand in `ory`
 (cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
-once. `postgres-admin-password` is Terraform's, the server administrator's,
-and lands in `ory`, for the Job that makes Ory's databases, and in
-`postgres-backup`, for [the backup](#postgres-backup), and no other: whoever
-reads Secrets in either holds the server. The three `postgres-backup-r2-*` are
+once. The six passwords also land in `postgres-setup`, without the DSNs, for
+the Job that gives them to the roles. `postgres-admin-password` is
+Terraform's, the server administrator's, and lands in `postgres-setup` and no
+other namespace: whoever reads Secrets there holds the server, and nothing
+there serves. `postgres-backup-password` is `postgres_backup`'s, the role
+[the backup](#postgres-backup) dumps as, which reads every table and writes
+none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
+the Job that sets it. The three `postgres-backup-r2-*` are
 the R2 credential that section says how to load. The `spend-check-mail` rows
 are the mail relay [the spend check](#the-credit-milestone) alerts through.
 
@@ -1638,14 +1643,31 @@ Secret a workload under `cluster/aks/` reads to one of them.
 - **Ory.** `ory` is an overlay naming gtr's files under `cluster/apps/`, which
   Flux builds as kustomize does with `--load-restrictor LoadRestrictionsNone`,
   so its generated configuration is gtr's to the byte. Its four Deployments run
-  two replicas one per zone, each with a disruption budget keeping one, and
-  read the Azure server, PostgreSQL 16 or later, over TLS. The Job
-  `ory-database` makes each database and its two roles as
-  `cluster/apps/ory-namespace.yaml` describes, as the administrator, who on
-  Azure is no superuser: `cluster/aks/ory/database.sql` says what that
-  changes. It can run again; to run it, delete it and the layer makes it
-  again. Kratos's registration hook calls `chuggy-access-plane` in `chuggy`,
-  which is not here yet, so a registration fails until it is.
+  two replicas one per zone, each with a disruption budget keeping one, as
+  the service account `default`, which mounts no token, and read the Azure
+  server, PostgreSQL 16 or later, over TLS. Their databases are made in
+  `postgres-setup`, below. Kratos's registration hook calls
+  `chuggy-access-plane` in `chuggy`, which is not here yet, so a registration
+  fails until it is.
+- **Database setup.** Every Job that makes a database or a role on the Azure
+  server runs in `postgres-setup`, chuggy's included when it moves there, a
+  Job and a script each, because it runs as the administrator and that
+  namespace is the one the administrator's password is written into. Nothing
+  else runs there: its NetworkPolicy admits no ingress and egress only to DNS
+  and to port 5432 outside the cluster, and its service account mounts no
+  token. The Job `ory-database` makes Hydra's, Kratos's and Keto's databases
+  and their two roles each as `cluster/apps/ory-namespace.yaml` describes,
+  and `postgres_backup`, the role the backup dumps as. The administrator is
+  no superuser on Azure, and a new database's `public` schema is
+  `azure_pg_admin`'s: `cluster/aks/postgres-setup/ory.sql` says what that
+  changes, and fails the Job when a grant on `public` granted nothing. Every
+  script can run again. A Job's pod template cannot change, so each script is
+  a ConfigMap named for its content: an edit to it is a new template, which
+  the layer's `force` applies by deleting the Job and creating it again, and
+  the Job runs again. To run one again without an edit, as after a password
+  changes in the vault, delete it, and the layer makes it again within five
+  minutes. `tests/postgres-setup.py` holds the namespace to this and runs
+  the script twice against a local PostgreSQL that answers as Azure's does.
 - **Monitoring.** `monitoring` is gtr's three releases, with Alertmanager,
   which routes to no receiver yet. Prometheus, Alertmanager and Loki run two
   replicas one per zone. Grafana runs one: its database is SQLite on a
@@ -1735,11 +1757,13 @@ Azure's continuous backup restores the server inside Azure, and is lost with
 the account. The `postgres-backup` layer keeps a copy outside it, daily at
 03:17 UTC, in one pod of three steps:
 
-1. `dump` dumps every database the admin can connect to, chuggy's and Ory's
-   and `postgres`, but not Azure's `azure_maintenance` and `azure_sys`, each
-   with `pg_dump` in custom format and read back whole, and the roles,
-   without their passwords, which are the vault's. The admin is not a
-   superuser on Azure: a table it cannot read fails the run, naming it.
+1. `dump` dumps every database `postgres_backup` can connect to, chuggy's and
+   Ory's and `postgres`, but not Azure's `azure_maintenance` and `azure_sys`,
+   each with `pg_dump` in custom format and read back whole, and the roles,
+   without their passwords, which are the vault's. `postgres_backup` is a
+   role of its own, which [`postgres-setup`](#what-differs-from-k3s) makes: a
+   member of `pg_read_all_data` with CONNECT on every database, and no
+   superuser. A table it cannot read fails the run, naming it.
 2. `encrypt` tars them and encrypts the tar with age to every key in
    `cluster/aks/postgres-backup/recipients.txt`, and removes the plaintext.
 3. `upload` writes it to the R2 bucket `chuggy-postgres-backups` as
@@ -1809,7 +1833,8 @@ from the terminal and stored without a trailing newline:
       az keyvault secret set --vault-name chuggy-production \
         --name postgres-backup-r2-secret-access-key --file /dev/stdin --output none
 
-`postgres-admin-password` is Terraform's, and is already there.
+`postgres-backup-password`, the dump's role's, is already there, and the
+server administrator's password is not in this namespace.
 
 **The keys.** Each private key is made on a machine that is offline, and
 stays there:
@@ -1885,8 +1910,9 @@ since the credential could have planted one:
 5. Give each role its password from the vault: the copy carries none.
 
 `tests/postgres-backup.py` runs the scripts as the rendered pods give them
-against a local PostgreSQL and a local S3 store, and holds the bucket's two
-rules to the prefix the pods write.
+against a local PostgreSQL and a local S3 store, dumping as a role made as
+`postgres_backup` is, and holds the bucket's two rules to the prefix the pods
+write.
 
 ### Bootstrap
 
@@ -1969,6 +1995,7 @@ ConfigMap:
     flux diff kustomization headlamp --path ./cluster/aks/headlamp
     flux diff kustomization milestone --path ./cluster/aks/milestone
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup
+    flux diff kustomization postgres-setup --path ./cluster/aks/postgres-setup
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either.

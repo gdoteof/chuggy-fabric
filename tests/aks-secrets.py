@@ -18,10 +18,11 @@ every key gtr's read there: on AKS those directories are overlaid, not
 rewritten. A GitHub App's key
 lands in `chuggy` alone. Each Key Vault secret is named `<Secret>-<key>`, lower
 case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
-Terraform's server administrator, lands in `ory`, where the Job that makes the
-databases reads it, and `postgres-backup`, whose backup dumps every database,
-and in no other. A key a template composes, as Ory's DSNs are, merges over the
-mapped keys with engine v2 and names only them.
+Terraform's server administrator, lands in `postgres-setup`, where the Jobs
+that make databases read it, and in no other; `postgres-backup-password`, the
+role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
+other. A key a template composes, as Ory's DSNs are, merges over the mapped
+keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
 `${KEY_VAULT_URI}` as the controller's workload identity, and every
@@ -63,10 +64,14 @@ MINTED = {
     ("chuggy-admit", "chuggy-admit-token"),
 }
 APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker"}
-# Terraform's Postgres administrator, into the namespaces whose Jobs read it:
-# the one that makes the databases and roles, cluster/aks/ory/database.yaml,
-# and the backup that dumps every database, cluster/aks/postgres-backup/.
-CONFINED = {"postgres-admin-password": {"ory", "postgres-backup"}}
+# Terraform's Postgres administrator, into the one namespace whose Jobs read
+# it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
+# and the role the backup dumps as, there, where a Job makes it, and where the
+# backup reads it, cluster/aks/postgres-backup/.
+CONFINED = {
+    "postgres-admin-password": {"postgres-setup"},
+    "postgres-backup-password": {"postgres-setup", "postgres-backup"},
+}
 WHOLE = "*"
 
 failures = []

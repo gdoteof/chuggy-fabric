@@ -1,0 +1,16 @@
+# What the `postgres-setup` layer applies on AKS: the namespace every Job that
+# makes a database on the Azure Postgres server runs in, and those Jobs. Today
+# one, Ory's (./ory.yaml), which also makes the role the backup dumps as.
+# chuggy's goes here beside it, a Job and a script of its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ory.yaml
+# Each Job's script. Hashed, so an edit to it is a new pod template, which a
+# Job refuses and the layer's `force` replaces: the Job runs again.
+configMapGenerator:
+  - name: ory-database
+    namespace: postgres-setup
+    files:
+      - setup.sql=ory.sql
