@@ -71,6 +71,8 @@ only by their own directory.
     infra/azure/                    the Azure environment in Terraform: its
                                     network and the AKS cluster, one root
                                     module per cloud
+    infra/cloudflare/               the Cloudflare tokens workloads use, each
+                                    written into the Azure Key Vault
 
     tests/state-and-secrets.nix     boots the four chuggy-* modules and checks
                                     what they kept and what they synchronised
@@ -2011,26 +2013,13 @@ with an account token able to administer the bucket:
     npx wrangler r2 bucket lifecycle set chuggy-postgres-backups \
       --file cluster/aks/postgres-backup/r2/lifecycle.json
 
-Then an API token with **Object Read & Write** on `chuggy-postgres-backups`
-alone. Its S3 credential is the token's ID and the SHA-256 of its value, and
-an operator loads three Key Vault secrets from it, none printed. Each is read
-from the terminal and stored without a trailing newline:
-
-| Key Vault secret | Value |
-|---|---|
-| `postgres-backup-r2-endpoint` | `https://<account id>.r2.cloudflarestorage.com` |
-| `postgres-backup-r2-access-key-id` | the token's ID |
-| `postgres-backup-r2-secret-access-key` | the SHA-256, in hex, of the token's value |
-
-    read -rs value && printf '%s' "$value" |
-      az keyvault secret set --vault-name chuggy-production \
-        --name postgres-backup-r2-endpoint --file /dev/stdin --output none
-    read -rs value && printf '%s' "$value" |
-      az keyvault secret set --vault-name chuggy-production \
-        --name postgres-backup-r2-access-key-id --file /dev/stdin --output none
-    read -rs value && printf '%s' "$value" | sha256sum | cut -c1-64 | tr -d '\n' |
-      az keyvault secret set --vault-name chuggy-production \
-        --name postgres-backup-r2-secret-access-key --file /dev/stdin --output none
+The credential is the token `chuggy-postgres-backup`, which
+[`infra/cloudflare`](infra/cloudflare/README.md) makes: Object Read & Write on
+`chuggy-postgres-backups` alone, and only from the cluster's egress address,
+so a stolen copy is of no use outside the cluster. Its apply writes the three
+Key Vault secrets the mapping reads, `postgres-backup-r2-endpoint`,
+`postgres-backup-r2-access-key-id` and `postgres-backup-r2-secret-access-key`,
+and nobody reads them on the way.
 
 `postgres-backup-password`, the dump's role's, is already there, and the
 server administrator's password is not in this namespace.
@@ -2083,7 +2072,11 @@ volume held in that pod's memory, which only `restore` mounts and which the
 script empties once it has decrypted. It is in no Secret and on no disk.
 
 **Restoring for real**, into a new server, is the same steps run by hand from
-a machine that holds a key and an R2 credential that can read. A copy is
+a machine that holds a key and an R2 credential that can read. The backup's
+own works only from the cluster: make one with Object Read on
+`chuggy-postgres-backups`, in `infra/cloudflare` while Azure stands, or in
+Cloudflare's dashboard when it does not, since the token administrator is in
+its Key Vault. A copy is
 chosen by when R2 received it and by its contents, never by its name alone,
 since the credential could have planted one:
 
