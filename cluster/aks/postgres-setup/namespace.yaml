@@ -1,0 +1,56 @@
+# Where every Job that makes a database on the Azure Postgres server runs, and
+# nothing else: the one namespace the server administrator's password,
+# `postgres-admin`, is written into. Whoever reads Secrets here holds the
+# server, so nothing that serves runs beside it.
+#
+# EGRESS TO POSTGRES AND DNS, AND NO INGRESS. The server's address is in a
+# subnet of the virtual network Terraform does not report, so Postgres is port
+# 5432 at any address outside the cluster's pod and service ranges
+# (infra/azure/aks.tf); the resolver is the cluster's, which the host name
+# needs, since it resolves only through the server's private zone.
+#
+# NO TOKEN. Nothing here speaks to the API server, so the namespace's service
+# account mounts none, and each Job's pod says so too.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: postgres-setup
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: postgres-setup
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-setup-reaches-postgres-alone
+  namespace: postgres-setup
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 5432 }

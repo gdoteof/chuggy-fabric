@@ -3,13 +3,18 @@
 # uploaded to R2 (upload.sh), each a container of one pod, in that order.
 #
 # THE PLAINTEXT NEVER REACHES THE CONTAINER THAT HOLDS THE R2 CREDENTIAL, nor
-# the R2 credential the one that holds the admin password: `dump` writes the
+# the R2 credential the one that holds the database password: `dump` writes the
 # dumps into `plain`, `encrypt` seals them into `sealed` and empties `plain`,
 # and `upload` mounts `sealed` alone.
 #
-# The admin password and the R2 credential are Secrets the `secrets` layer
-# writes from the Key Vault (../secrets/postgres-backup.yaml). Every container
-# runs as the postgres image's user, so each reads what the one before wrote.
+# IT DUMPS AS `postgres_backup`, not as the server's administrator: a role in
+# `pg_read_all_data` with CONNECT on every database, which reads every table
+# and writes nothing. The Job in ../postgres-setup/ makes it, and the
+# administrator's password is not in this namespace.
+#
+# Its password and the R2 credential are Secrets the `secrets` layer writes
+# from the Key Vault (../secrets/postgres-backup.yaml). Every container runs
+# as the postgres image's user, so each reads what the one before wrote.
 ---
 apiVersion: v1
 kind: Namespace
@@ -80,7 +85,7 @@ spec:
               env:
                 - { name: PGHOST, value: "${POSTGRES_HOST}" }
                 - { name: PGPORT, value: "5432" }
-                - { name: PGUSER, value: "${POSTGRES_ADMIN_LOGIN}" }
+                - { name: PGUSER, value: postgres_backup }
                 # Azure's server refuses a connection without TLS. Its
                 # certificate is not verified: the image carries no CA
                 # bundle, and the host resolves only inside the network.
@@ -88,7 +93,7 @@ spec:
                 - { name: PGCONNECT_TIMEOUT, value: "30" }
                 - name: PGPASSWORD
                   valueFrom:
-                    secretKeyRef: { name: postgres-admin, key: password }
+                    secretKeyRef: { name: postgres-backup, key: password }
                 - { name: DUMP_DIR, value: /plain }
               resources:
                 requests: { cpu: 100m, memory: 128Mi }

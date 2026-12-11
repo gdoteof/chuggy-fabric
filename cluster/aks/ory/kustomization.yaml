@@ -1,13 +1,15 @@
 # What the `ory` layer applies on AKS: Hydra, Kratos, Keto and the
 # self-service UI as gtr runs them, from gtr's own files, against the Azure
-# Postgres server; and the Job that makes their databases and roles there.
+# Postgres server. The Job that makes their databases and roles there is the
+# `postgres-setup` layer's, so the server administrator's password is not
+# written beside these internet-facing servers.
 #
 # GTR'S FILES, NOT A COPY. Each resource below and each generator's input is a
 # file under cluster/apps/, named by path: kustomize-controller builds with no
 # load restriction inside the source, so a file outside this directory is read
-# as one inside it. What differs here is a patch, in ./aks.yaml, and nothing
-# else. gtr's `apps` layer applies the same files with the rest of
-# cluster/apps/.
+# as one inside it. What differs here is a patch, in ./aks.yaml, and the
+# objects ./disruption.yaml and ./service-account.yaml add. gtr's `apps` layer
+# applies the same files with the rest of cluster/apps/.
 #
 # THE GENERATORS ARE cluster/apps/kustomization.yaml's FOUR Ory ones, the same
 # names from the same files, so a pod here mounts what a pod there mounts.
@@ -25,8 +27,8 @@ resources:
   - ../../apps/ory-keto.yaml
   - ../../apps/ory-ui.yaml
   - ../../apps/ory-network-policy.yaml
-  - database.yaml
   - disruption.yaml
+  - service-account.yaml
 patches:
   - path: aks.yaml
 configMapGenerator:
@@ -58,9 +60,3 @@ configMapGenerator:
       - ory_branding.hbs=../../apps/ory/ui/ory_branding.hbs
       - chuggy.css=../../apps/ory/ui/chuggy.css
       - favicon.svg=../../apps/ory/ui/favicon.svg
-  # The Job's script. Hashed, so an edit to it is a new pod template, which a
-  # Job refuses and the layer's `force` replaces: the Job runs again.
-  - name: ory-database
-    namespace: ory
-    files:
-      - setup.sql=database.sql

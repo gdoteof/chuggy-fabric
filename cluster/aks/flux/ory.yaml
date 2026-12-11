@@ -1,10 +1,10 @@
 # What cluster/aks/ory/ declares: Hydra, Kratos, Keto and the self-service UI,
-# from gtr's files, against the Azure Postgres server, and the Job that makes
-# their databases there.
+# from gtr's files, against the Azure Postgres server.
 #
 # NO `dependsOn`. Its pods wait on Secrets the `secrets` layer writes once this
-# layer has made the namespace, and on the databases the Job makes once they
-# are written; each waits by being retried, and nothing is lost meanwhile.
+# layer has made the namespace, and on the databases the `postgres-setup`
+# layer's Job makes; each waits by being retried, and nothing is lost
+# meanwhile.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -18,10 +18,6 @@ spec:
     kind: GitRepository
     name: fabric
   prune: true
-  # A Job's pod template is immutable, so a change to its script is an apply
-  # the API server rejects. With this, kustomize-controller deletes the Job
-  # and creates it again, and it runs again.
-  force: true
   wait: true
   timeout: 10m
   postBuild:
