@@ -1437,6 +1437,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
+                                    R2, and its restore
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `tofu output`
@@ -1470,6 +1472,7 @@ empty or sensitive: a credential goes in a Secret.
 | `KEY_VAULT_URI` | `key_vault_uri` | the Key Vault's URI |
 | `BLOB_ENDPOINT` | `storage_blob_endpoint` | the storage account's Blob endpoint |
 | `POSTGRES_HOST` | `postgres_fqdn` | the Postgres flexible server's host name |
+| `POSTGRES_ADMIN_LOGIN` | `postgres_admin_login` | the Postgres server's admin login |
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
@@ -1530,6 +1533,10 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `headlamp-oidc-oidc-client-secret` | `headlamp` | `headlamp-oidc` | `OIDC_CLIENT_SECRET` |
 | `chug-gy-oidc-client-secret` | `chug-gy` | `chug-gy-oidc` | `client-secret` |
 | `chug-gy-oidc-session-key` | `chug-gy` | `chug-gy-oidc` | `session-key` |
+| `postgres-admin-password` | `postgres-backup` | `postgres-admin` | `password` |
+| `postgres-backup-r2-endpoint` | `postgres-backup` | `postgres-backup-r2` | `endpoint` |
+| `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
+| `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
 
 The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1537,8 +1544,9 @@ vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
 the ticket service, the finalizer, the importer and the worker plane mount,
 in `chuggy` alone. The tokens gtr's host mints from them for a build's pods
-are not here. `postgres-admin-password`, which Terraform writes, is mapped to
-nothing until a layer needs it.
+are not here. `postgres-admin-password`, which Terraform writes, reaches
+`postgres-backup` alone, for [the backup](#postgres-backup), and the three
+`postgres-backup-r2-*` are the R2 credential it says how to load.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1593,6 +1601,136 @@ with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
 are, do not run on the core pool's Arm nodes.
 
+### Postgres backup
+
+Azure's continuous backup restores the server inside Azure, and is lost with
+the account. The `postgres-backup` layer keeps a copy outside it, daily at
+03:17 UTC, in one pod of three steps:
+
+1. `dump` dumps every database the admin can connect to, chuggy's and Ory's
+   and `postgres`, but not Azure's `azure_maintenance` and `azure_sys`, each
+   with `pg_dump` in custom format and read back whole, and the roles,
+   without their passwords, which are the vault's. The admin is not a
+   superuser on Azure: a table it cannot read fails the run, naming it.
+2. `encrypt` tars them and encrypts the tar with age to every key in
+   `cluster/aks/postgres-backup/recipients.txt`, and removes the plaintext.
+3. `upload` writes it to the R2 bucket `chuggy-postgres-backups` as
+   `postgres/<UTC second the dump began>.tar.age`. It alone holds the R2
+   credential, and it never sees the plaintext.
+
+Nothing alerts on a failed run yet, since monitoring is not on AKS:
+`kubectl -n postgres-backup get jobs` shows one, and so does the rehearsal
+below.
+
+**The destination is Cloudflare R2**, which we already use, under an account
+that is not Azure's. Its storage is $0.0185 a GB-month after the first 10, and
+its reads and egress are free. Thirty copies of a 1 GB dump are 30 GB, about
+$0.37 a month; a 10 GB one about $5.37. A day's upload is one or a few writes,
+well within the free million.
+
+**R2 has no write-only credential.** Its narrowest, an Object Read & Write
+token on this one bucket, can also read, list and delete. So:
+
+- reading a copy yields nothing, because it is encrypted to keys the cluster
+  does not hold;
+- deleting or overwriting one is refused for 30 days, whoever asks, because
+  the bucket's lock (`r2/lock.json`) holds every object under `postgres/` that
+  long.
+
+What a stolen credential can do is add objects.
+
+**Retention is 30 daily copies**, enforced by Cloudflare and not by anything
+in the cluster. The lifecycle rule (`r2/lifecycle.json`) deletes a copy at 30
+days, and the lock keeps it until then. Both are set once, from this tree,
+with an account token able to administer the bucket:
+
+    npx wrangler r2 bucket create chuggy-postgres-backups
+    npx wrangler r2 bucket lock set chuggy-postgres-backups \
+      --file cluster/aks/postgres-backup/r2/lock.json
+    npx wrangler r2 bucket lifecycle set chuggy-postgres-backups \
+      --file cluster/aks/postgres-backup/r2/lifecycle.json
+
+Then an API token with **Object Read & Write** on `chuggy-postgres-backups`
+alone. Its S3 credential is the token's ID and the SHA-256 of its value, and
+an operator loads three Key Vault secrets from it, none printed. Each is read
+from the terminal and stored without a trailing newline:
+
+| Key Vault secret | Value |
+|---|---|
+| `postgres-backup-r2-endpoint` | `https://<account id>.r2.cloudflarestorage.com` |
+| `postgres-backup-r2-access-key-id` | the token's ID |
+| `postgres-backup-r2-secret-access-key` | the SHA-256, in hex, of the token's value |
+
+    read -rs value && printf '%s' "$value" |
+      az keyvault secret set --vault-name chuggy-production \
+        --name postgres-backup-r2-endpoint --file /dev/stdin --output none
+    read -rs value && printf '%s' "$value" |
+      az keyvault secret set --vault-name chuggy-production \
+        --name postgres-backup-r2-access-key-id --file /dev/stdin --output none
+    read -rs value && printf '%s' "$value" | sha256sum | cut -c1-64 | tr -d '\n' |
+      az keyvault secret set --vault-name chuggy-production \
+        --name postgres-backup-r2-secret-access-key --file /dev/stdin --output none
+
+`postgres-admin-password` is Terraform's, and is already there.
+
+**The keys.** Each private key is made on a machine that is offline, and
+stays there:
+
+    age-keygen -o chuggy-postgres-backup.key
+
+The public key it prints is added to `recipients.txt` through a pull request.
+Hold two keys, in two places with two people, so that losing one is not
+losing the backups. Until a key is listed, `encrypt` refuses and the run
+fails.
+
+#### Restoring
+
+**The rehearsal** restores the newest copy into a scratch PostgreSQL inside a
+pod, which touches neither the server nor the bucket, and checks it:
+
+- the copy is no older than 26 hours, so it also says whether the daily run
+  is working;
+- it decrypts, which age authenticates;
+- the roles restore, and then each database, with its owners and grants, in
+  one transaction that stops at the first error;
+- every table the copy carries data for is there, and the copy holds at
+  least one row.
+
+**Rehearse it monthly**, on the first, and after any change to this layer or
+to the server's major version. The CronJob `postgres-restore` records that
+schedule, but it is suspended and never fires on its own: it needs a private
+key, which only an operator holds. An operator with one runs:
+
+    job=postgres-restore-$(date -u +%Y%m%d%H%M)
+    kubectl -n postgres-backup create job --from=cronjob/postgres-restore "$job"
+    kubectl -n postgres-backup wait "job/$job" --timeout=15m \
+      --for=jsonpath='{.status.ready}'=1
+    kubectl -n postgres-backup exec -i "job/$job" -c restore -- sh -c \
+      'umask 077; cat >/run/age/identity.part && mv /run/age/identity.part /run/age/identity' \
+      <chuggy-postgres-backup.key
+    kubectl -n postgres-backup logs -f "job/$job" -c restore
+
+It ends `... and held`, with the Job Complete. Otherwise its last line says
+what did not hold, and the Job is Failed.
+
+The key is in the cluster only between the `exec` and the decryption: in a
+volume held in that pod's memory, which only `restore` mounts and which the
+script empties once it has decrypted. It is in no Secret and on no disk.
+
+**Restoring for real**, into a new server, is the same steps run by hand from
+a machine that holds a key and an R2 credential that can read:
+
+1. Download the newest `postgres/*.tar.age`, and extract it with
+   `age --decrypt --identity chuggy-postgres-backup.key <copy> | tar -x`.
+2. Load the roles with `psql --file globals.sql`. Then, for each name in
+   `databases`, run `createdb <name>` and `pg_restore --dbname <name>
+   <name>.dump`.
+3. Give each role its password from the vault: the copy carries none.
+
+`tests/postgres-backup.py` runs the scripts as the rendered pods give them
+against a local PostgreSQL and a local S3 store, and holds the bucket's two
+rules to the prefix the pods write.
+
 ### Bootstrap
 
 An operator runs it once, after merge; nothing in this repository does.
@@ -1629,6 +1767,7 @@ ConfigMap:
     flux diff kustomization tunnel --path ./cluster/aks/tunnel
     flux diff kustomization external-secrets --path ./cluster/aks/external-secrets
     flux diff kustomization secrets --path ./cluster/aks/secrets
+    flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either.

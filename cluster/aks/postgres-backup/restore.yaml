@@ -1,0 +1,123 @@
+# The restore rehearsal: the newest copy in R2 downloaded (download.sh),
+# decrypted, and restored into a scratch PostgreSQL inside the pod and checked
+# (restore.sh). It touches neither the Azure server nor the bucket's objects.
+#
+# SUSPENDED, AND RUN BY AN OPERATOR, because it needs an age identity, which is
+# held offline: `kubectl create job --from=cronjob/postgres-restore`, and the
+# identity sent into the running pod, as README.md says under "Postgres
+# backup". The schedule is the rehearsal's, which an operator keeps; it never
+# fires on its own.
+#
+# The identity lands in `identity`, a volume held in memory that only the
+# `restore` container mounts, and is removed once the copy is decrypted. No
+# Secret carries it.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-restore
+  namespace: postgres-backup
+spec:
+  schedule: "0 10 1 * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A second try would wait for an identity again.
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: fetch-age
+              image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+              command: [sh, /scripts/fetch-age.sh]
+              env:
+                - { name: TOOLS_DIR, value: /tools }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tools, mountPath: /tools }
+            - name: download
+              image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+              command: [sh, /scripts/download.sh]
+              env:
+                - { name: SEALED_DIR, value: /sealed }
+                - { name: BUCKET, value: chuggy-postgres-backups }
+                - { name: PREFIX, value: postgres/ }
+                - { name: RCLONE_CONFIG_R2_TYPE, value: s3 }
+                - { name: RCLONE_CONFIG_R2_PROVIDER, value: Cloudflare }
+                - { name: RCLONE_CONFIG_R2_NO_CHECK_BUCKET, value: "true" }
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: endpoint }
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: access-key-id }
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: secret-access-key }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: sealed, mountPath: /sealed }
+          containers:
+            - name: restore
+              image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              command: [bash, /scripts/restore.sh]
+              env:
+                - { name: AGE, value: /tools/age/age }
+                - { name: AGE_IDENTITY, value: /run/age/identity }
+                - { name: SEALED_DIR, value: /sealed }
+                - { name: SCRATCH_DIR, value: /scratch }
+                # A day's copy, and two hours for the run that writes it.
+                - { name: MAX_AGE_HOURS, value: "26" }
+                - { name: IDENTITY_WAIT_SECONDS, value: "1800" }
+              resources:
+                requests: { cpu: 250m, memory: 512Mi }
+                limits: { memory: 2Gi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tools, mountPath: /tools, readOnly: true }
+                - { name: sealed, mountPath: /sealed, readOnly: true }
+                - { name: identity, mountPath: /run/age }
+                - { name: scratch, mountPath: /scratch }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap: { name: postgres-backup }
+            - { name: tools, emptyDir: {} }
+            - { name: sealed, emptyDir: {} }
+            - name: identity
+              emptyDir: { medium: Memory, sizeLimit: 1Mi }
+            - { name: scratch, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }

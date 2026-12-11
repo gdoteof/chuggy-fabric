@@ -14,6 +14,11 @@
     "type": "string",
     "value": "https://chuggy-production.vault.azure.net/"
   },
+  "postgres_admin_login": {
+    "sensitive": false,
+    "type": "string",
+    "value": "chuggyadmin"
+  },
   "postgres_fqdn": {
     "sensitive": false,
     "type": "string",

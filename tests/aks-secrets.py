@@ -16,9 +16,10 @@ THE MAPPING IS THE ONE gtr's WORKLOADS READ. Every Secret it writes is read in
 that namespace by something gtr's Flux or an AKS layer applies, and carries
 every key gtr's read there: on AKS those directories are overlaid, not
 rewritten. A GitHub App's key
-lands in `chuggy` alone. Each Key Vault secret is named `<Secret>-<key>`, lower
-case, `_` as `-`, which Key Vault accepts, and none is
-`postgres-admin-password`, which Terraform writes and nothing maps yet.
+lands in `chuggy` alone, and the Postgres admin's password, which Terraform
+writes as `postgres-admin-password`, in `postgres-backup` alone. Each Key
+Vault secret is named `<Secret>-<key>`, lower case, `_` as `-`, which Key
+Vault accepts.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
 `${KEY_VAULT_URI}` as the controller's workload identity, and every
@@ -60,7 +61,8 @@ MINTED = {
     ("chuggy-admit", "chuggy-admit-token"),
 }
 APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker"}
-UNMAPPED = {"postgres-admin-password"}
+# The Postgres admin, which dumps every database, and the namespace that does.
+ADMIN = ("postgres-admin", "postgres-backup")
 WHOLE = "*"
 
 failures = []
@@ -206,8 +208,6 @@ def mapping(where, spec, namespaces):
     for entry in spec.get("data") or []:
         key = entry.get("secretKey")
         remote = (entry.get("remoteRef") or {}).get("key")
-        if remote in UNMAPPED:
-            refuse(f"{where} maps `{remote}`, which stays unmapped until a layer needs it")
         if remote != vault_name(secret, key) or not re.fullmatch(r"[0-9a-zA-Z-]{1,127}", remote or ""):
             refuse(f"{where} reads {secret}/{key} from `{remote}`, not `{vault_name(secret, key)}`")
         for namespace in namespaces:
@@ -267,6 +267,8 @@ if store:
 for (namespace, secret) in written:
     if secret in APP_KEYS and namespace != "chuggy":
         refuse(f"{secret}, a GitHub App's private key, is written into {namespace}")
+    if secret == ADMIN[0] and namespace != ADMIN[1]:
+        refuse(f"{secret}, the Postgres admin's password, is written into {namespace}")
 
 # --- what the AKS layers' workloads read ------------------------------------
 

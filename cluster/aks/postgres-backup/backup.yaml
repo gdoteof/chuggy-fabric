@@ -1,0 +1,166 @@
+# The daily copy of the Azure Postgres, stored outside Azure: every database
+# dumped (dump.sh), encrypted with age to recipients.txt (encrypt.sh), and
+# uploaded to R2 (upload.sh), each a container of one pod, in that order.
+#
+# THE PLAINTEXT NEVER REACHES THE CONTAINER THAT HOLDS THE R2 CREDENTIAL, nor
+# the R2 credential the one that holds the admin password: `dump` writes the
+# dumps into `plain`, `encrypt` seals them into `sealed` and empties `plain`,
+# and `upload` mounts `sealed` alone.
+#
+# The admin password and the R2 credential are Secrets the `secrets` layer
+# writes from the Key Vault (../secrets/postgres-backup.yaml). Every container
+# runs as the postgres image's user, so each reads what the one before wrote.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: postgres-backup
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Nothing connects to a backup or a restore: each dials out to Postgres, to R2
+# and, for age, to GitHub.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-backup-admits-nothing
+  namespace: postgres-backup
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: postgres-backup
+spec:
+  schedule: "17 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A run missed by more than this is skipped and the next day's taken.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 14400
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: fetch-age
+              image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+              command: [sh, /scripts/fetch-age.sh]
+              env:
+                - { name: TOOLS_DIR, value: /tools }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tools, mountPath: /tools }
+            - name: dump
+              image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              command: [bash, /scripts/dump.sh]
+              env:
+                - { name: PGHOST, value: "${POSTGRES_HOST}" }
+                - { name: PGPORT, value: "5432" }
+                - { name: PGUSER, value: "${POSTGRES_ADMIN_LOGIN}" }
+                # Azure's server refuses a connection without TLS. Its
+                # certificate is not verified: the image carries no CA
+                # bundle, and the host resolves only inside the network.
+                - { name: PGSSLMODE, value: require }
+                - { name: PGCONNECT_TIMEOUT, value: "30" }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: postgres-admin, key: password }
+                - { name: DUMP_DIR, value: /plain }
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 1Gi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: plain, mountPath: /plain }
+                - { name: tmp, mountPath: /tmp }
+            - name: encrypt
+              image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              command: [bash, /scripts/encrypt.sh]
+              env:
+                - { name: AGE, value: /tools/age/age }
+                - { name: RECIPIENTS, value: /scripts/recipients.txt }
+                - { name: DUMP_DIR, value: /plain }
+                - { name: SEALED_DIR, value: /sealed }
+              resources:
+                requests: { cpu: 100m, memory: 32Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tools, mountPath: /tools, readOnly: true }
+                - { name: plain, mountPath: /plain }
+                - { name: sealed, mountPath: /sealed }
+                - { name: tmp, mountPath: /tmp }
+          containers:
+            - name: upload
+              image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+              command: [sh, /scripts/upload.sh]
+              env:
+                - { name: SEALED_DIR, value: /sealed }
+                - { name: BUCKET, value: chuggy-postgres-backups }
+                - { name: PREFIX, value: postgres/ }
+                - { name: RCLONE_CONFIG_R2_TYPE, value: s3 }
+                - { name: RCLONE_CONFIG_R2_PROVIDER, value: Cloudflare }
+                # The token reaches objects in this bucket alone, so rclone
+                # must not try to make it.
+                - { name: RCLONE_CONFIG_R2_NO_CHECK_BUCKET, value: "true" }
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: endpoint }
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: access-key-id }
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: { name: postgres-backup-r2, key: secret-access-key }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: sealed, mountPath: /sealed, readOnly: true }
+          volumes:
+            - name: scripts
+              configMap: { name: postgres-backup }
+            - { name: tools, emptyDir: {} }
+            - { name: plain, emptyDir: {} }
+            - { name: sealed, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }

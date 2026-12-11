@@ -30,6 +30,7 @@ SETTINGS = {
     "KEY_VAULT_URI": "key_vault_uri",
     "BLOB_ENDPOINT": "storage_blob_endpoint",
     "POSTGRES_HOST": "postgres_fqdn",
+    "POSTGRES_ADMIN_LOGIN": "postgres_admin_login",
     "EXTERNAL_SECRETS_CLIENT_ID": "external_secrets_client_id",
 }
 
