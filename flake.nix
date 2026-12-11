@@ -530,6 +530,11 @@
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
+        # And the credit milestone's spend check, the script its pod runs,
+        # over Cost Management responses: a dip, a day posting late, a
+        # category missing and a run restarting.
+        spend-check = import ./tests/spend-check.nix { inherit pkgs; };
+
         # And the daily copy of its Postgres: dumped, encrypted, uploaded and
         # restored by the scripts its pods mount, against a local PostgreSQL
         # and S3 store.

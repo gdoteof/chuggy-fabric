@@ -34,6 +34,11 @@
     "type": "string",
     "value": "chuggyproduction.azurecr.io"
   },
+  "spend_check_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "22222222-2222-2222-2222-222222222222"
+  },
   "storage_account_name": {
     "sensitive": false,
     "type": "string",
@@ -43,5 +48,10 @@
     "sensitive": false,
     "type": "string",
     "value": "https://chuggyproduction.blob.core.windows.net/"
+  },
+  "subscription_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "33333333-3333-3333-3333-333333333333"
   }
 }

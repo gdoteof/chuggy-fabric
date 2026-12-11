@@ -1442,6 +1442,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/milestone/          the credit milestone's daily spend check
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/components/         what a directory gtr applies is rendered
@@ -1481,6 +1482,8 @@ empty or sensitive: a credential goes in a Secret.
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 | `STORAGE_ACCOUNT_NAME` | `storage_account_name` | the storage account's name, which holds the Blob container `loki` |
 | `LOKI_CLIENT_ID` | `loki_client_id` | the client ID of the identity Loki writes that container as |
+| `SUBSCRIPTION_ID` | `subscription_id` | the subscription, whose cost the spend check reads |
+| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the spend check reads that cost as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. A managed identity's
@@ -1556,6 +1559,11 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `ory-ui-cookie-secret` | `ory` | `ory-ui` | `cookie-secret` |
 | `ory-ui-csrf-cookie-secret` | `ory` | `ory-ui` | `csrf-cookie-secret` |
 | `postgres-admin-password` | `ory`, `postgres-backup` | `postgres-admin` | `password` |
+| `spend-check-mail-server` | `milestone` | `spend-check-mail` | `server` |
+| `spend-check-mail-username` | `milestone` | `spend-check-mail` | `username` |
+| `spend-check-mail-password` | `milestone` | `spend-check-mail` | `password` |
+| `spend-check-mail-from` | `milestone` | `spend-check-mail` | `from` |
+| `spend-check-mail-to` | `milestone` | `spend-check-mail` | `to` |
 | `postgres-backup-r2-endpoint` | `postgres-backup` | `postgres-backup-r2` | `endpoint` |
 | `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
 | `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
@@ -1574,7 +1582,8 @@ once. `postgres-admin-password` is Terraform's, the server administrator's,
 and lands in `ory`, for the Job that makes Ory's databases, and in
 `postgres-backup`, for [the backup](#postgres-backup), and no other: whoever
 reads Secrets in either holds the server. The three `postgres-backup-r2-*` are
-the R2 credential that section says how to load.
+the R2 credential that section says how to load. The `spend-check-mail` rows
+are the mail relay [the spend check](#the-credit-milestone) alerts through.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1673,6 +1682,52 @@ with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
 `cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
 are, do not run on the core pool's Arm nodes.
+
+### The credit milestone
+
+The $25,000 credit milestone needs five Azure service categories each spending
+at least $1 every day for 60 days in a row, by 7 June 2027; one day under $1
+restarts that category's count. Azure's budgets alert only on going over, so
+the `milestone` layer runs `spend-check`, a CronJob in `milestone`, at 12:00
+UTC each day. It reads the subscription's actual cost a day by service name
+from the Cost Management query API, as the service account `spend-check`, which
+Terraform federates with an identity that reads cost and nothing else; its
+client ID is `SPEND_CHECK_CLIENT_ID`, and the subscription `SUBSCRIPTION_ID`.
+
+It reads settled days only: usage posts a day or two late, so the last day it
+reads is three days before the run, and each day is that last day once. It
+watches six categories, by Cost Management's `ServiceName`: `Virtual Machines`,
+`Azure Database for PostgreSQL`, `Azure Kubernetes Service`, `Container
+Registry`, `Log Analytics` and `Storage`. The seventh, the spare, joins
+`WATCHED` in `cluster/aks/milestone/spend-check.py` once NAT Gateway,
+Application Insights or Azure OpenAI is chosen. Each run:
+
+- **records** every category's run, the watched ones and any other the
+  subscription spent on: one JSON line each, with that day's cost and its
+  count of consecutive days at or above $1 ending there (`run`, and
+  `run_reaches_window` when the count reaches back over the 90 days it reads).
+  Loki keeps them 90 days; in Grafana's Explore,
+  `{namespace="milestone", app="spend-check"} | json` lists them.
+- **alerts** both superadmins when a watched category spent under $1.50 that
+  day: under $1 has restarted its count, and under $1.50 is a dip close to it.
+  A category with no row that day spent nothing.
+
+**The alert path is mail from the check itself**, through any relay that takes
+STARTTLS, not Grafana's alerting. Alertmanager here routes to no receiver, and
+Grafana has no SMTP of its own either, so that path would need the same relay
+and an alert rule over these lines besides; mailing from the pod that saw the
+dip is one step and one Secret. The relay's `host:port`, account, sender and
+the superadmins' addresses, comma-separated, are the Key Vault's
+`spend-check-mail-*` (the mapping above), and so out of this public
+repository. External Secrets reads them once they are loaded and their names
+are in `external_secrets_reads` (infra/azure/identities.tf), as for any
+mapping. Until then the pod still runs and records, as the relay is optional
+to it: a day without a dip passes, and a day with one fails for want of the
+relay. A run that cannot read the cost or send the mail fails, and the
+chart's `KubeJobFailed` shows it in Prometheus, which is
+[found by looking](#alerts-evaluate-and-go-nowhere). A run missed altogether
+does not mail that day's dip; the next run's counts still show it.
+`tests/spend-check.py` runs the check over responses in the API's shape.
 
 ### Postgres backup
 
@@ -1865,6 +1920,8 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+The `spend-check-mail-*` values are the mail relay's, as
+[the credit milestone](#the-credit-milestone) says.
 
 The API server checks Headlamp's id_tokens through a JWT authenticator that
 mirrors gtr's `chuggy.k3s.jwtAuthenticators`, under the prefix AKS requires.
@@ -1908,6 +1965,7 @@ ConfigMap:
     flux diff kustomization ory --path ./cluster/aks/ory
     flux diff kustomization monitoring --path ./cluster/aks/monitoring
     flux diff kustomization headlamp --path ./cluster/aks/headlamp
+    flux diff kustomization milestone --path ./cluster/aks/milestone
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup
 
 A new Flux release is the first command again, and a change to

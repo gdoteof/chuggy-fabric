@@ -1,0 +1,264 @@
+[
+ {
+  "id": "subscriptions/33333333-3333-3333-3333-333333333333/providers/Microsoft.CostManagement/query/00000000-0000-0000-0000-000000000000",
+  "name": "00000000-0000-0000-0000-000000000000",
+  "type": "Microsoft.CostManagement/query",
+  "properties": {
+   "nextLink": null,
+   "columns": [
+    {
+     "name": "Cost",
+     "type": "Number"
+    },
+    {
+     "name": "UsageDate",
+     "type": "Number"
+    },
+    {
+     "name": "ServiceName",
+     "type": "String"
+    },
+    {
+     "name": "Currency",
+     "type": "String"
+    }
+   ],
+   "rows": [
+    [
+     6.12,
+     20261201,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261201,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261201,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261201,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261201,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261202,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261202,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261202,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261202,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261202,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261203,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261203,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261203,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261203,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261203,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261204,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261204,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261204,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261204,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261204,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261205,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261205,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261205,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261205,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261205,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261206,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261206,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261206,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261206,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261206,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261207,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261207,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261207,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     2.76,
+     20261207,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261207,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261208,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261208,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.76,
+     20261208,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261208,
+     "Storage",
+     "USD"
+    ]
+   ]
+  }
+ }
+]
