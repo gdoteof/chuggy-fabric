@@ -159,7 +159,7 @@ Azure role assignment the account layer makes; anyone else needs one too.
   restored or searched as a job when an audit asks. The Kubernetes audit log,
   about 1.5 GB a day and most of the volume, is on the Basic plan. Intake,
   audit logs included, stops past `log_daily_quota_gb`, 5 GB, until the
-  workspace's daily reset at 08:00 UTC, and an alert emails every superadmin
+  workspace's daily reset at 16:00 UTC, and an alert emails every superadmin
   when it does (the account layer's action group `operators`).
 - Postgres accepts SCRAM passwords only, not md5.
 - `prevent_destroy` on the cluster, the registry, the vault, the storage
@@ -198,11 +198,13 @@ List prices in Central US, before credits:
 | What | A day |
 |---|---|
 | Container Registry, Premium | $1.67, plus $0.10 a GiB a month stored |
-| Postgres, 2 vCores | $1.84 on Burstable `B2s`, plus storage at about $0.12 for 32 GiB; $4.82 on General Purpose `D2ds_v5`, and twice that with a standby |
-| Log Analytics | $2.76 a GiB ingested on Analytics, about a fifth of that on Basic, which the Kubernetes audit log's 1.5 GiB a day uses; the first 31 days kept are free, and the year's rest $0.02 a GiB a month |
-| Private endpoints | $0.24 each, three, plus about $0.02 for their DNS zones |
+| Postgres, 2 vCores | $1.84 on Burstable `B2s`, plus storage at about $0.14 for 32 GiB; $4.82 on General Purpose `D2ds_v5`, and twice that with a standby |
+| Log Analytics | $2.76 a GiB ingested on Analytics, about a fifth of that on Basic, which the Kubernetes audit log's 1.5 GiB a day uses; the first 31 days kept are free, and the year's rest $0.025 a GiB a month |
+| Private endpoints | $0.24 each, three, plus about $0.05 for their three DNS zones |
 | Outbound address | $0.12, one static Standard public IP, which replaced the one AKS made |
-| Build pools | nothing when idle; under $0.20 an hour a node while building |
+| AKS control plane, Standard tier | $2.40 |
+| Core nodes, 2 to 6 | about $3.00 each: $2.35 for a `D2ps_v7` and $0.65 for its 128 GiB Premium OS disk |
+| Build pools | nothing when idle; about $0.22 an hour a node while building, its OS disk included |
 | Key Vault, storage | cents |
 | Milestone and backup records and alerts | cents: the endpoint and rules are free, the records a few KB a day, and each alert rule about $0.02 |
 

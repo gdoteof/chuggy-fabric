@@ -12,7 +12,7 @@ resource "azurerm_log_analytics_workspace" "main" {
 
   # A ceiling on a runaway source, several times the expected volume. Past
   # it, ingestion stops, audit logs included, until the workspace's daily
-  # reset (08:00 UTC for this one).
+  # reset (16:00 UTC for this one).
   daily_quota_gb = var.log_daily_quota_gb
 
   lifecycle {
