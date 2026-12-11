@@ -66,6 +66,12 @@ variable "builder_max_count" {
   type        = number
 }
 
+variable "spend_check_reporting" {
+  description = "Whether the spend check reports to Log Analytics yet: the alert on a missed run fires on an empty table, so it waits for the first record."
+  type        = bool
+  default     = false
+}
+
 variable "log_retention_days" {
   description = "How many days the Log Analytics workspace keeps what it collects."
   type        = number

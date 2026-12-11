@@ -117,3 +117,13 @@ output "registry_front_client_id" {
   description = "The client ID the read-only registry front for members' runners reads the registry with."
   value       = azurerm_user_assigned_identity.workload["registry-front"].client_id
 }
+
+output "logs_ingestion_endpoint" {
+  description = "The data collection endpoint the cluster's workloads send records to Log Analytics through."
+  value       = azurerm_monitor_data_collection_endpoint.main.logs_ingestion_endpoint
+}
+
+output "spend_check_rule_id" {
+  description = "The immutable ID of the data collection rule the spend check's records go in by, as the ingestion API names it."
+  value       = azurerm_monitor_data_collection_rule.spend_check.immutable_id
+}
