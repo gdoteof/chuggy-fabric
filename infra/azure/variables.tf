@@ -38,3 +38,69 @@ variable "core_max_count" {
   description = "The most nodes the core pool scales up to."
   type        = number
 }
+
+variable "builder_arm64_vm_size" {
+  description = "The size of the Arm build pool's nodes, which build the linux/arm64 half of every image."
+  type        = string
+}
+
+variable "builder_arm64_zones" {
+  description = "The availability zones the Arm build pool may place nodes in."
+  type        = list(string)
+  default     = ["1", "2", "3"]
+}
+
+variable "builder_amd64_vm_size" {
+  description = "The size of the x86 build pool's nodes, which build the linux/amd64 half of every image."
+  type        = string
+}
+
+variable "builder_amd64_zones" {
+  description = "The availability zones the x86 build pool may place nodes in. Empty places them in the region without choosing a zone."
+  type        = list(string)
+  default     = []
+}
+
+variable "builder_max_count" {
+  description = "The most nodes each build pool scales up to. Both scale down to none when nothing is building."
+  type        = number
+}
+
+variable "log_retention_days" {
+  description = "How many days the Log Analytics workspace keeps what it collects."
+  type        = number
+  default     = 30
+}
+
+variable "postgres_version" {
+  description = "The Postgres major version. It matches the server the data comes from, so moving is a dump and restore."
+  type        = string
+}
+
+variable "postgres_sku" {
+  description = "The Postgres server's compute size. Only the General Purpose and Memory Optimized tiers can take a standby."
+  type        = string
+}
+
+variable "postgres_storage_mb" {
+  description = "The Postgres server's storage, in MiB. It grows on its own when nearly full and never shrinks."
+  type        = number
+}
+
+variable "postgres_zone" {
+  description = "The availability zone the Postgres primary runs in."
+  type        = string
+  default     = "1"
+}
+
+variable "postgres_standby_zone" {
+  description = "The zone a standby runs in, which turns on high availability with it. Null runs no standby."
+  type        = string
+  default     = null
+}
+
+variable "postgres_backup_retention_days" {
+  description = "How many days of point-in-time restore the Postgres server keeps."
+  type        = number
+  default     = 14
+}
