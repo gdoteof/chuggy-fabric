@@ -98,7 +98,7 @@ List prices in West US 2, before credits:
 
 The cluster takes what only Terraform knows from these outputs, never from
 Git: `registry_login_server`, `key_vault_uri`, `storage_blob_endpoint`,
-`storage_account_name`, `loki_container`, `postgres_host`,
+`storage_account_name`, `loki_container`, `postgres_fqdn`,
 `postgres_admin_login`, `postgres_admin_password_secret` and
 `oidc_issuer_url`.
 

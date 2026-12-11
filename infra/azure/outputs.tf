@@ -63,7 +63,7 @@ output "log_analytics_workspace_id" {
   value       = azurerm_log_analytics_workspace.main.id
 }
 
-output "postgres_host" {
+output "postgres_fqdn" {
   description = "The Postgres server's host name, which resolves only inside the virtual network."
   value       = azurerm_postgresql_flexible_server.main.fqdn
 }
