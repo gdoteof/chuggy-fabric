@@ -23,9 +23,12 @@ the dashboard and held in the Key Vault as `cloudflare-token-admin`:
   token that may make tokens may make one with any permission on the
   account, so it is as much as the account itself, and it is bounded instead:
 - **only from the operators' addresses** (`operator_ip_ranges` in the Azure
-  account layer). Adding an operator's address is an update of the token by
-  the API, which the token itself may make, from an address it already
-  admits;
+  account layer) **and the cluster's egress address**, the addresses the AKS
+  API admits. The cluster's is there so that the filter can always be
+  changed: an operator's address is dynamic, and a token that no longer
+  admits it would otherwise need the dashboard. No workload in the cluster
+  can read the token, so admitting the cluster's address lets in no one who
+  does not already hold it;
 - **read from the Key Vault alone**, which records every read in Log
   Analytics (`AuditEvent`); Cloudflare's audit log records every token it
   makes or changes.
@@ -34,6 +37,20 @@ It expires 2027-12-11. Its value is rolled, and its expiry moved, by the API
 with the token itself; the dashboard is needed again only if it is lost or
 expires. It is not in this Terraform: a token cannot be made by itself, and a
 plan that changed it could lock it out.
+
+## When an operator's address changes
+
+Apply the account layer and infra/azure with the new address, as the account
+layer's README says (Azure Resource Manager admits any address, and
+infra/azure's README has the commands that admit a new one before then),
+and then:
+
+    ./admit-operators.sh
+
+It sets the filter to the addresses the AKS API admits, sending the request
+from a pod in the cluster (`admit-operators.py`), which the filter admits
+whatever the operator's address. The token goes to the pod on its standard
+input and is in no pod spec, argument or file.
 
 ## Running it
 
