@@ -28,6 +28,14 @@ Nothing here names the tenant or subscription. A plan against any other
 subscription fails while reading the state account (`providers.tf`) before
 it proposes a change.
 
+**Work from an operator's address.** The AKS API, and the data planes of the
+Key Vault, registry and storage account, admit only the addresses in the
+account layer's `operator_ip_ranges`, which this reads from that layer's state
+(`account.tf`). From anywhere else, `kubectl` is refused and a plan fails
+reading the Key Vault secret Terraform keeps. Add the address in the account
+layer and apply it, then apply here. Azure Resource Manager is not restricted,
+so the portal and `az` commands that manage resources still work.
+
 To reach the cluster's API:
 
 ```sh
@@ -41,10 +49,17 @@ Azure role assignment the account layer makes; anyone else needs one too.
 
 ## What it makes
 
-- A virtual network, `10.60.0.0/16`, with two subnets: `nodes`, and `postgres`,
-  which is delegated to Azure Database for PostgreSQL. The `postgres` subnet
-  and its private DNS zone exist ahead of the server because a server cannot
-  change subnet after it is made.
+- A virtual network, `10.60.0.0/16`, with three subnets: `nodes`; `postgres`,
+  which is delegated to Azure Database for PostgreSQL; and `endpoints`. The
+  `postgres` subnet and its private DNS zone exist ahead of the server because
+  a server cannot change subnet after it is made.
+- Private endpoints in `endpoints` for the Key Vault, the registry and Blob
+  storage, each with a `privatelink` DNS zone linked to the network, so the
+  cluster reaches all three at private addresses (`private-endpoints.tf`).
+  Each one's public endpoint denies everything but operators' addresses,
+  with no exception for Azure's trusted services. Postgres has no public
+  endpoint at all. Members' runners never reach the registry: they pull
+  through the cluster's own read-only front, as on gtr.
 - An AKS cluster on the Standard tier, with:
   - Azure CNI in overlay mode with Cilium. Pods and services use k3s's
     ranges, `10.42.0.0/16` and `10.43.0.0/16`, which the NetworkPolicies
@@ -57,6 +72,8 @@ Azure role assignment the account layer makes; anyone else needs one too.
     lands on them. The x86 pool is placed in the region without a zone: this
     subscription may not place Intel or AMD v5 sizes in a zone in West US 2.
   - Sign-in through Entra with Azure RBAC, and workload identity.
+  - An API that admits operators' addresses alone, and, by AKS, the
+    cluster's own outbound address.
   - Patch and node-image upgrades in a Sunday 09:00 to 13:00 UTC window.
   - Outbound traffic through the cluster's load balancer. Inbound traffic
     comes through the Cloudflare tunnel, not the load balancer.
@@ -81,15 +98,18 @@ Azure role assignment the account layer makes; anyone else needs one too.
   migrations make. It runs without a standby until `postgres_standby_zone`
   is set: Microsoft has yet to allow a zone-redundant standby for this
   subscription in West US 2.
-- A Log Analytics workspace keeping 30 days of audit logs:
+- A Log Analytics workspace keeping a year of audit logs:
   - the Kubernetes API's (`kube-audit-admin`, which leaves out reads);
   - Postgres's, with pgaudit logging DDL and role changes;
   - every Key Vault secret access;
   - the Container Registry's sign-ins and repository events.
 
-  Its intake, audit logs included, stops past `log_daily_quota_gb`, 5 GB,
-  until the workspace's daily reset at 08:00 UTC. The AKS audit log alone is
-  about 1.5 GB a day.
+  Each is searchable for 30 days and kept for the rest of the year, to be
+  restored or searched as a job when an audit asks. The Kubernetes audit log,
+  about 1.5 GB a day and most of the volume, is on the Basic plan. Intake,
+  audit logs included, stops past `log_daily_quota_gb`, 5 GB, until the
+  workspace's daily reset at 08:00 UTC, and an alert emails every superadmin
+  when it does (the account layer's action group `operators`).
 - Postgres accepts SCRAM passwords only, not md5.
 - `prevent_destroy` on the cluster, the registry, the vault, the storage
   account, the Postgres server and the audit workspace: a plan that would
@@ -112,7 +132,8 @@ List prices in West US 2, before credits:
 |---|---|
 | Container Registry, Premium | $1.67, plus $0.10 a GiB a month stored |
 | Postgres, 2 vCores | $4.27, plus storage at about $0.12 for 32 GiB |
-| Log Analytics | $2.30 a GiB ingested, about 1.2 GiB a day so far; the first 31 days kept are free |
+| Log Analytics | $2.30 a GiB ingested on Analytics, about $0.50 on Basic, which the Kubernetes audit log's 1.5 GiB a day uses; the first 31 days kept are free, and the year's rest $0.02 a GiB a month |
+| Private endpoints | $0.24 each, three, plus about $0.02 for their DNS zones |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
 
