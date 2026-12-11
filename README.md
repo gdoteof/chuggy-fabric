@@ -1467,8 +1467,10 @@ in it against `tests/aks-tofu-output.json`, a sample of the outputs below.
 
 What only Terraform knows is not written here: this repository is public. Every
 layer under `cluster/aks/flux/` substitutes `${NAME}` in what it renders from
-the ConfigMap `azure-settings` in `flux-system`, and a layer that finds no
-ConfigMap fails rather than applying an empty value. `cluster/aks/settings.py`
+the ConfigMap `azure-settings` in `flux-system`. A layer that finds no
+ConfigMap fails rather than applying an empty value, and so does one naming a
+setting the ConfigMap lacks: AKS's kustomize-controller runs with
+`StrictPostBuildSubstitutions` (`cluster/aks/flux-system/`). `cluster/aks/settings.py`
 renders it from `tofu output -json`, and refuses an output that is missing,
 empty or sensitive: a credential goes in a Secret.
 
@@ -1482,15 +1484,32 @@ empty or sensitive: a credential goes in a Secret.
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 | `STORAGE_ACCOUNT_NAME` | `storage_account_name` | the storage account's name, which holds the Blob container `loki` |
 | `LOKI_CLIENT_ID` | `loki_client_id` | the client ID of the identity Loki writes that container as |
-| `SUBSCRIPTION_ID` | `subscription_id` | the subscription, whose cost the spend check reads |
-| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the spend check reads that cost as |
+| `SUBSCRIPTION_ID` | `subscription_id` | the subscription, whose cost the milestone's spend check reads |
+| `TOKEN_MINTER_CLIENT_ID` | `token_minter_client_id` | the client ID of the identity the GitHub App token minter reads its keys as |
+| `BUILD_PUSH_CLIENT_ID` | `build_push_client_id` | the client ID of the identity builds in `chuggy-build` push as |
+| `RELEASE_PUBLISH_CLIENT_ID` | `release_publish_client_id` | the client ID of the identity chuggy's publish steps in `chuggy-publish` push as |
+| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost as |
+| `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
-`aks-entry-point` check holds the two to each other. A managed identity's
-client ID is one row each, added with the workload that federates with it. The ConfigMap is created again whenever an output changes.
+`aks-entry-point` check holds the two to each other. Every output a layer
+reads or will read is a row, those for workloads still to come included, so the
+ConfigMap is whole before a layer names one. A managed identity's client ID is
+one row each.
+
+`settings.py`'s output is the ConfigMap's one source, applied under the field
+manager `azure-settings`, and again whenever an output changes:
+
+    tofu -chdir=infra/azure output -json |
+      python3 cluster/aks/settings.py |
+      kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
+
+`--force-conflicts` takes over any key another manager has set. A key dropped
+from `SETTINGS` is then removed, since no manager owns it any longer, and a
+layer still naming it fails.
 
 Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
-`${...}` that names no setting becomes empty: a Grafana dashboard's
+`${...}` that names no setting fails the layer: a Grafana dashboard's
 `${datasource}` or a script's `${1}`, reused from `cluster/apps/`. Such an
 object carries `kustomize.toolkit.fluxcd.io/substitute: disabled` in its
 overlay here, and the check refuses a layer with one that does not.
@@ -1504,12 +1523,23 @@ kind its own HelmRelease installs: `external-secrets` installs the operator,
 and `secrets`, which waits on it, declares the store and the mapping.
 
 The operator runs as the service account `external-secrets` in the namespace
-`external-secrets`, which Terraform federates with a managed identity holding
-Key Vault Secrets User on the vault and nothing else, and whose client ID is
-`EXTERNAL_SECRETS_CLIENT_ID`. The ClusterSecretStore `key-vault` reads
-`KEY_VAULT_URI` as that identity, and serves only the namespaces below: an
-ExternalSecret anywhere else is refused, since it would read any secret in the
-vault.
+`external-secrets`, which Terraform federates with a managed identity whose
+client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
+User on each Key Vault secret in the table below, one role assignment each
+(`external_secrets_reads` in `infra/azure/identities.tf`), and on nothing else:
+the vault's other secrets, such as `postgres-admin-password`, are out of its
+reach. A row added here is read only once its secret is loaded and its name is
+added there; until then its ExternalSecret fails to sync. The
+ClusterSecretStore `key-vault` reads `KEY_VAULT_URI` as that identity, and
+serves only the namespaces below: an ExternalSecret anywhere else is refused,
+since it would read any secret the table names. For the same reason, no
+namespace role may create an ExternalSecret: the chart's aggregation into `edit`
+and `admin` is off, no Role or ClusterRole here grants it, and so only a
+cluster administrator, or the controller for a ClusterExternalSecret, makes
+one. Azure's own roles for the cluster are another matter: "Azure Kubernetes
+Service RBAC Admin" carries every Kubernetes action, so holding it on one of
+the namespaces below reads every secret in the table. Grant it at the
+cluster's scope, to superadmins, or not at all.
 
 Each Secret is a ClusterExternalSecret, which makes its ExternalSecret in the
 namespace once a layer has made the namespace: until then there is nothing to
@@ -1947,10 +1977,11 @@ It is an AKS preview feature, added by an operator and not by Terraform:
     az aks get-credentials --resource-group chuggy-production --name chuggy-production
     kubelogin convert-kubeconfig -l azurecli
 
-    kubectl apply --server-side -f cluster/flux-system/gotk-components.yaml
+    kubectl kustomize --load-restrictor=LoadRestrictionsNone cluster/aks/flux-system |
+      kubectl apply --server-side -f -
     tofu -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
-      kubectl apply --server-side -f -
+      kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
 
 The `secrets` layer writes `cloudflared-tunnel` once the `tunnel` layer has
@@ -1958,20 +1989,23 @@ made its namespace. A cluster where an operator created that Secret by hand has
 it taken over, with the vault's value.
 
 Then a server-side dry run of each layer, substituted from the cluster's own
-ConfigMap:
+ConfigMap, and failing, as the controller does, on a setting it lacks:
 
-    flux diff kustomization platform --path ./cluster/aks/platform
-    flux diff kustomization tunnel --path ./cluster/aks/tunnel
-    flux diff kustomization external-secrets --path ./cluster/aks/external-secrets
-    flux diff kustomization secrets --path ./cluster/aks/secrets
-    flux diff kustomization ory --path ./cluster/aks/ory
-    flux diff kustomization monitoring --path ./cluster/aks/monitoring
-    flux diff kustomization headlamp --path ./cluster/aks/headlamp
-    flux diff kustomization milestone --path ./cluster/aks/milestone
-    flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup
+    flux diff kustomization platform --path ./cluster/aks/platform --strict-substitute
+    flux diff kustomization tunnel --path ./cluster/aks/tunnel --strict-substitute
+    flux diff kustomization external-secrets --path ./cluster/aks/external-secrets --strict-substitute
+    flux diff kustomization secrets --path ./cluster/aks/secrets --strict-substitute
+    flux diff kustomization ory --path ./cluster/aks/ory --strict-substitute
+    flux diff kustomization monitoring --path ./cluster/aks/monitoring --strict-substitute
+    flux diff kustomization headlamp --path ./cluster/aks/headlamp --strict-substitute
+    flux diff kustomization milestone --path ./cluster/aks/milestone --strict-substitute
+    flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup --strict-substitute
 
 A new Flux release is the first command again, and a change to
-`bootstrap.yaml` the last: no Flux object applies either.
+`bootstrap.yaml` the last: no Flux object applies either. Applying
+`cluster/flux-system/gotk-components.yaml` itself, as gtr's bootstrap does,
+replaces kustomize-controller's arguments and drops strict substitution; the
+`aks-entry-point` check holds `cluster/aks/flux-system/` to the gate.
 
 ## Monitoring
 

@@ -1,0 +1,24 @@
+# The Flux install on AKS: gtr's vendored install, with one difference.
+# kustomize-controller runs with strict post-build substitution, so a layer
+# naming a `${SETTING}` that the `azure-settings` ConfigMap lacks fails,
+# rather than being applied with the value substituted empty and reporting
+# Ready. On gtr no layer substitutes, so the gate would change nothing there
+# and is left off.
+#
+# The install it reads is outside this directory, so it renders only with
+# kustomize's load restrictor off (README.md, "The AKS cluster", Bootstrap):
+#
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone cluster/aks/flux-system
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../flux-system/gotk-components.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+      namespace: flux-system
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --feature-gates=StrictPostBuildSubstitutions=true

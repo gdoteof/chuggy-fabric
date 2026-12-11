@@ -16,7 +16,9 @@ spec:
   wait: true
   timeout: 5m
   # Not optional: a layer that finds no settings fails, rather than applying
-  # a manifest with a value substituted empty.
+  # a manifest with a value substituted empty. A setting missing from the
+  # ConfigMap fails it too, under the strict substitution
+  # cluster/aks/flux-system/ turns on.
   postBuild:
     substituteFrom:
       - kind: ConfigMap
