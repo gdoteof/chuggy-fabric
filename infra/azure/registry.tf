@@ -37,8 +37,8 @@ resource "azurerm_container_registry" "main" {
   }
 }
 
-# Nodes pull any repository as the cluster's kubelet identity. Pushes are
-# granted per repository, beside each pushing identity.
+# Nodes pull any repository as the cluster's kubelet identity. The build
+# system's identities are granted per repository, below.
 resource "azurerm_role_assignment" "kubelet_acr_pull" {
   scope                = azurerm_container_registry.main.id
   role_definition_name = "Container Registry Repository Reader"
@@ -54,26 +54,15 @@ resource "azurerm_role_assignment" "kubelet_acr_pull" {
 # repository is on both identities' write lists.
 #
 # Each grant is a role on the registry with a condition: every action the
-# role grants is allowed only on the named repositories.
+# role grants, as Azure defines the role, is allowed only on the named
+# repositories. A role that gained an action outside the condition's reach, a
+# control-plane one, stops the plan.
 locals {
   registry_pushes = jsondecode(file("${path.module}/registry-pushes.json"))
 
   registry_roles = {
     read  = "Container Registry Repository Reader"
     write = "Container Registry Repository Writer"
-  }
-
-  registry_role_actions = {
-    read = [
-      "Microsoft.ContainerRegistry/registries/repositories/metadata/read",
-      "Microsoft.ContainerRegistry/registries/repositories/content/read",
-    ]
-    write = [
-      "Microsoft.ContainerRegistry/registries/repositories/metadata/read",
-      "Microsoft.ContainerRegistry/registries/repositories/content/read",
-      "Microsoft.ContainerRegistry/registries/repositories/metadata/write",
-      "Microsoft.ContainerRegistry/registries/repositories/content/write",
-    ]
   }
 
   registry_grants = merge([
@@ -85,6 +74,13 @@ locals {
       } if length(lookup(lists, access, [])) > 0
     }
   ]...)
+}
+
+data "azurerm_role_definition" "registry" {
+  for_each = local.registry_roles
+
+  name  = each.value
+  scope = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
 }
 
 resource "azurerm_role_assignment" "registry_repositories" {
@@ -100,7 +96,7 @@ resource "azurerm_role_assignment" "registry_repositories" {
   condition = join("\n", [
     "(",
     " (",
-    join("\n  AND\n", [for action in local.registry_role_actions[each.value.access] : "  !(ActionMatches{'${action}'})"]),
+    join("\n  AND\n", [for action in sort(data.azurerm_role_definition.registry[each.value.access].permissions[0].data_actions) : "  !(ActionMatches{'${action}'})"]),
     " )",
     " OR",
     " (",
@@ -113,4 +109,20 @@ resource "azurerm_role_assignment" "registry_repositories" {
     " )",
     ")",
   ])
+
+  lifecycle {
+    # The file names, beside each identity, the account it is federated
+    # with: a grant whose identity is not that account's, the build's and the
+    # publisher's swapped, stops the plan rather than letting a build write a
+    # release.
+    precondition {
+      condition     = local.registry_pushes[each.value.identity].account == "${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}"
+      error_message = "registry-pushes.json names ${local.registry_pushes[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."
+    }
+
+    precondition {
+      condition     = length(data.azurerm_role_definition.registry[each.value.access].permissions[0].actions) == 0
+      error_message = "${local.registry_roles[each.value.access]} grants control-plane actions, which a repository condition does not reach."
+    }
+  }
 }

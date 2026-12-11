@@ -1921,8 +1921,9 @@ A trailing `/` is every repository under it. The publisher reads `staging/`
 and pushes nothing there; the builder neither reads nor pushes anything else.
 These rows are what Terraform grants each identity by repository, from
 `infra/azure/registry-pushes.json` (`infra/azure/registry.tf`): the builder
-writes `staging/`, and the publisher reads `staging/` and writes its row. `tests/aks-build-system.py` holds every image a
-run writes to its identity's row, and the rows apart.
+writes `staging/`, and the publisher reads `staging/` and writes its row.
+`tests/aks-build-system.py` holds every image a run writes to its identity's
+row, and the rows apart.
 
 **How an image reaches a release repository.** A build, in `chuggy-build`,
 pushes the commit's image to its staging repository, tagged with the commit.
