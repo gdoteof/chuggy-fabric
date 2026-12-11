@@ -1865,7 +1865,9 @@ since the credential could have planted one:
 
 1. List the copies with the times R2 received them, newest last:
    `rclone lsf --use-server-modtime --format tp --time-format unix
-   r2:chuggy-postgres-backups/postgres/ | sort -n`. Take the newest whose name
+   r2:chuggy-postgres-backups/postgres/ | sort -n`, with rclone 1.76 or later,
+   as the pods run: an older one prints `unix` for the time, and `sort` then
+   orders the copies by the names the credential chose. Take the newest whose name
    is the UTC second a backup run began, at most four hours before R2 received
    it. Where a day holds more than one copy, or a copy no `upload` log
    (`kubectl -n postgres-backup logs job/<backup job> -c upload`) names, the
