@@ -40,6 +40,7 @@ THE SERVICES GTR RUNS RUN HERE AS THE TICKET FOR THEM SAYS. `ory`,
 StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
 the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
 replicas required one per zone, each Ory Deployment with a disruption budget.
+Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
 Ory's generated configuration is gtr's, byte for byte. Loki stores to the
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
@@ -380,6 +381,10 @@ for deployment in ("hydra", "kratos", "keto", "ory-ui"):
 stack = values_of("monitoring", "kube-prometheus-stack")
 spread("Prometheus", dig(stack, "prometheus", "prometheusSpec") or {})
 spread("Alertmanager", dig(stack, "alertmanager", "alertmanagerSpec") or {})
+# A rolling update's new pod, on another node, waits on the disk the old pod
+# holds attached, and the old pod waits on it to be Ready.
+if dig(stack, "grafana", "deploymentStrategy", "type") != "Recreate":
+    refuse("Grafana, one replica on a ReadWriteOnce disk, is not replaced by Recreate")
 headlamp = values_of("headlamp", "headlamp")
 spread("Headlamp", headlamp)
 

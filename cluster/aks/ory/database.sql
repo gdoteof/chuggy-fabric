@@ -13,7 +13,9 @@
 -- or BYPASSRLS in a role's attributes, even to deny them, and a role it makes
 -- has none of them. It may make a database owned by another role only as a
 -- member of that role, so it takes each owner role, without inheriting its
--- privileges, and does the owner's grants as the owner.
+-- privileges, and does the owner's grants as the owner. The owner creates the
+-- extensions too: they are trusted, so the database's owner may, and the
+-- administrator, holding no CREATE on the database, may not.
 \set ON_ERROR_STOP on
 \getenv hydra_owner_password HYDRA_OWNER_PASSWORD
 \getenv hydra_app_password HYDRA_APP_PASSWORD
@@ -62,8 +64,8 @@ SELECT format('CREATE DATABASE %I OWNER %I', d.name, d.owner)
 
 \c hydra
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 SET ROLE hydra_owner;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 GRANT CONNECT ON DATABASE hydra TO hydra_owner, hydra_app_login;
 GRANT USAGE, CREATE ON SCHEMA public TO hydra_owner;
 GRANT USAGE ON SCHEMA public TO hydra_app;
@@ -77,9 +79,9 @@ COMMIT;
 
 \c kratos
 BEGIN;
+SET ROLE kratos_owner;
 CREATE EXTENSION IF NOT EXISTS btree_gin;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-SET ROLE kratos_owner;
 GRANT CONNECT ON DATABASE kratos TO kratos_owner, kratos_app_login;
 GRANT USAGE, CREATE ON SCHEMA public TO kratos_owner;
 GRANT USAGE ON SCHEMA public TO kratos_app;
