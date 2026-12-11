@@ -21,10 +21,11 @@ lands in `chuggy` alone, and the admit App's in no Secret: no ExternalSecret
 reads `chuggy-github-app-admit-private-key`, which only the minter reads, as
 gtr's host copies the admit key into no Secret. Each Key Vault secret is named `<Secret>-<key>`, lower
 case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
-Terraform's server administrator, lands in `ory`, where the Job that makes the
-databases reads it, and `postgres-backup`, whose backup dumps every database,
-and in no other. A key a template composes, as Ory's DSNs are, merges over the
-mapped keys with engine v2 and names only them.
+Terraform's server administrator, lands in `postgres-setup`, where the Jobs
+that make databases read it, and in no other; `postgres-backup-password`, the
+role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
+other. A key a template composes, as Ory's DSNs are, merges over the mapped
+keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
 `${KEY_VAULT_URI}` as the controller's workload identity, and every
@@ -37,11 +38,29 @@ kinds.
 THE README's TABLE IS THE MAPPING, row for row, under "Secrets from the Key
 Vault".
 
+WHAT READS THEM IS NARROWED, AND NOTHING HERE WIDENS IT AGAIN. Every RBAC
+object a layer renders is read as tests/aks-secret-readers.py reads a cluster,
+and a reader of Secrets it makes is one cluster/aks/secret-readers.json
+allows. A chart's own RBAC is not rendered here, so its release's values are
+read instead, for each setting that would widen it: Traefik reading
+Secrets in namespaces other than those its RoleBindings grant, or all of
+them, which are those whose Ingresses it serves; kube-state-metrics'
+`secrets` collector; Grafana's and Loki's RBAC cluster-wide, or a sidecar
+searching beyond `monitoring`; the Prometheus operator's instances beyond
+`monitoring`; Alloy reading Secrets at all; and the post-render patch that
+takes Secrets out of Traefik's, the operator's and the External Secrets
+certificate controller's ClusterRoles, missing or no longer guarded by its
+`test`.
+
 WHAT THIS CANNOT SEE: that the vault holds each value, which an operator
 loads; that a chart reads the Secret its values name, beyond Grafana's
-`existingSecret`; and what AKS accepts, which is a server-side dry run.
+`existingSecret`; what a chart's RBAC is at its pinned version, and so whether
+a post-render patch's `test` still holds, which the release learns when Flux
+renders it; and what AKS accepts, which is a server-side dry run. Who reads
+Secrets on the live cluster is tests/aks-secret-readers.py's, run against it.
 """
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -63,10 +82,14 @@ MINTER = ("github-app-token-minter", "github-app-token-minter", "tokens.json")
 APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker", "chuggy-github-app-admit"}
 # The admit App's key: the minter reads it, and nothing maps it.
 UNMAPPED = "chuggy-github-app-admit-private-key"
-# Terraform's Postgres administrator, into the namespaces whose Jobs read it:
-# the one that makes the databases and roles, cluster/aks/ory/database.yaml,
-# and the backup that dumps every database, cluster/aks/postgres-backup/.
-CONFINED = {"postgres-admin-password": {"ory", "postgres-backup"}}
+# Terraform's Postgres administrator, into the one namespace whose Jobs read
+# it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
+# and the role the backup dumps as, there, where a Job makes it, and where the
+# backup reads it, cluster/aks/postgres-backup/.
+CONFINED = {
+    "postgres-admin-password": {"postgres-setup"},
+    "postgres-backup-password": {"postgres-setup", "postgres-backup"},
+}
 WHOLE = "*"
 
 failures = []
@@ -364,6 +387,129 @@ for (namespace, secret), keys in sorted(written.items()):
     for key in sorted(gtr[(namespace, secret)] - {WHOLE}):
         if key not in keys:
             refuse(f"gtr's workloads read {namespace}/{secret}/{key}, which the mapping does not write")
+
+# --- who reads them ----------------------------------------------------------
+
+spec_ = importlib.util.spec_from_file_location("secret_readers", ROOT / "tests" / "aks-secret-readers.py")
+secret_readers = importlib.util.module_from_spec(spec_)
+spec_.loader.exec_module(secret_readers)
+allowlist = json.loads((AKS / "secret-readers.json").read_text())
+permitted = {entry["subject"]: set(entry["namespaces"]) for entry in allowlist["readers"]}
+
+rbac = [d for d in everything if d.get("kind") in ("ClusterRole", "Role", "ClusterRoleBinding", "RoleBinding")]
+for subject, namespaces in sorted(secret_readers.readers(rbac).items()):
+    for namespace in sorted(namespaces):
+        if not ({secret_readers.EVERYWHERE, namespace} & permitted.get(subject, set())):
+            refuse(f"the AKS layers let {subject} read Secrets in {namespace}, which cluster/aks/secret-readers.json does not allow")
+
+
+def release(chart):
+    found = [d for d in everything if d.get("kind") == "HelmRelease" and ((d.get("spec") or {}).get("chart") or {}).get("spec", {}).get("chart") == chart]
+    if len(found) != 1:
+        refuse(f"the AKS layers release {chart} {len(found)} times, not once")
+        return {}, {}
+    return found[0].get("spec") or {}, (found[0].get("spec") or {}).get("values") or {}
+
+
+def at(values, *path):
+    for key in path:
+        values = values.get(key) if isinstance(values, dict) else None
+    return values
+
+
+def strips(spec, chart, cluster_role):
+    """Whether the release's post-render patch takes every read of Secrets
+    out of the ClusterRole, behind a `test` that the rule is the one meant."""
+    for renderer in spec.get("postRenderers") or []:
+        for patch in (renderer.get("kustomize") or {}).get("patches") or []:
+            target = patch.get("target") or {}
+            if (target.get("kind"), target.get("name")) != ("ClusterRole", cluster_role):
+                continue
+            ops = yaml.safe_load(patch.get("patch") or "") or []
+            for test, change in zip(ops, ops[1:]):
+                if test.get("op") != "test" or not secret_readers.reading([test.get("value") or {}]):
+                    continue
+                path = test.get("path")
+                if change == {"op": "remove", "path": path}:
+                    return
+                rule = dict(test["value"], resources=change.get("value"))
+                if change.get("op") == "replace" and change.get("path") == f"{path}/resources" and not secret_readers.reading([rule]):
+                    return
+    refuse(f"{chart}'s release does not patch Secrets out of the ClusterRole {cluster_role}, behind a `test` of the rule")
+
+
+# Traefik: the namespaces each provider watches are those it is bound to read
+# Secrets in, which are those whose Ingresses it routes.
+spec, values = release("traefik")
+providers = [at(values, "providers", p, "namespaces") for p in ("kubernetesIngress", "kubernetesCRD")]
+watched = set(providers[0] or [])
+if not all(providers) or set(providers[1]) != watched:
+    refuse(f"Traefik's providers watch {providers}, not one list of namespaces each: an empty one is every namespace")
+if spec:
+    strips(spec, "traefik", "traefik-kube-system")
+TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "kube-system"}
+granted = set()
+for binding in rbac:
+    if (binding.get("roleRef") or {}).get("name") != "traefik-reads-secrets":
+        continue
+    if binding.get("kind") != "RoleBinding" or binding.get("subjects") != [TRAEFIK]:
+        refuse(f"{binding.get('kind')} {binding['metadata']['name']} binds traefik-reads-secrets other than as a RoleBinding of Traefik alone")
+        continue
+    granted.add(binding["metadata"].get("namespace"))
+served = {d["metadata"].get("namespace") for d in everything if d.get("kind") in ("Ingress", "IngressRoute")}
+for document in everything:
+    if document.get("kind") != "HelmRelease":
+        continue
+    stack = [(document.get("spec") or {}).get("values") or {}]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            ingress = value.get("ingress")
+            if isinstance(ingress, dict) and ingress.get("enabled") is True:
+                served.add(document["spec"].get("targetNamespace") or document["metadata"].get("namespace"))
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+if not (watched == granted == served):
+    refuse(
+        f"Traefik watches {sorted(watched)}, reads Secrets in {sorted(granted)} and routes Ingresses in "
+        f"{sorted(served)}: one namespace list, or it routes nothing until it can read them"
+    )
+
+# kube-prometheus-stack: kube-state-metrics, Grafana and the operator.
+spec, values = release("kube-prometheus-stack")
+collectors = at(values, "kube-state-metrics", "collectors")
+if not isinstance(collectors, list) or "secrets" in collectors or "secrets" in (at(values, "kube-state-metrics", "collectorsExtra") or []):
+    refuse("kube-state-metrics' collectors are not a list without `secrets`; the chart's default lists every Secret")
+if secret_readers.reading(at(values, "kube-state-metrics", "rbac", "extraRules")):
+    refuse("kube-state-metrics' extra rules read Secrets")
+if at(values, "grafana", "rbac", "namespaced") is not True or at(values, "grafana", "rbac", "extraClusterRoleRules") or at(values, "grafana", "rbac", "namespaces"):
+    refuse("Grafana's RBAC is not a Role in `monitoring` alone")
+if at(values, "grafana", "sidecar", "dashboards", "searchNamespace") != "monitoring":
+    refuse("Grafana's dashboards sidecar does not search `monitoring` alone; the chart's default is every namespace")
+for name, sidecar in (at(values, "grafana", "sidecar") or {}).items():
+    if isinstance(sidecar, dict) and sidecar.get("searchNamespace") not in (None, "monitoring"):
+        refuse(f"Grafana's {name} sidecar searches {sidecar['searchNamespace']}, not `monitoring`")
+for key in ("prometheusInstanceNamespaces", "alertmanagerInstanceNamespaces", "alertmanagerConfigNamespaces", "thanosRulerInstanceNamespaces"):
+    if at(values, "prometheusOperator", key) != ["monitoring"]:
+        refuse(f"the Prometheus operator's {key} is not [monitoring]; unset, it watches Secrets in every namespace")
+if spec:
+    strips(spec, "kube-prometheus-stack", "kube-prometheus-stack-operator")
+
+# Loki's rules sidecar.
+spec, values = release("loki")
+if at(values, "rbac", "namespaced") is not True or at(values, "sidecar", "rules", "searchNamespace") not in (None, "monitoring"):
+    refuse("Loki's RBAC is not a Role in `monitoring`, or its rules sidecar searches beyond it")
+
+# Alloy.
+spec, values = release("alloy")
+if not at(values, "rbac", "rules") or secret_readers.reading(at(values, "rbac", "rules")) or secret_readers.reading(at(values, "rbac", "clusterRules")):
+    refuse("Alloy's rules are the chart's default, or read Secrets; its configuration reads none")
+
+# External Secrets' certificate controller.
+spec, values = release("external-secrets")
+if spec:
+    strips(spec, "external-secrets", "external-secrets-cert-controller")
 
 # --- the README -------------------------------------------------------------
 

@@ -20,5 +20,6 @@ resources:
   - ory.yaml
   - platform.yaml
   - postgres-backup.yaml
+  - postgres-setup.yaml
   - secrets.yaml
   - tunnel.yaml

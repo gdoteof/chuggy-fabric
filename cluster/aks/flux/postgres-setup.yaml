@@ -1,0 +1,29 @@
+# What cluster/aks/postgres-setup/ declares: the namespace every Job that
+# makes a database on the Azure Postgres server runs in, the one namespace the
+# server administrator's password is written into, and those Jobs.
+#
+# NO `dependsOn`. Its Jobs read Secrets the `secrets` layer writes once this
+# layer has made the namespace, and wait for them by being retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: postgres-setup
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/postgres-setup
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  # A Job's pod template is immutable, so a change to its script is an apply
+  # the API server rejects. With this, kustomize-controller deletes the Job
+  # and creates it again, and it runs again.
+  force: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

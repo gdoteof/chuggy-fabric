@@ -540,6 +540,11 @@
         };
         aks-token-minter = import ./tests/aks-token-minter.nix { inherit pkgs; };
 
+        # And who reads them: every subject an RBAC listing lets read a
+        # Secret, held to cluster/aks/secret-readers.json, over a fixture
+        # and over it with Traefik reading every namespace's.
+        aks-secret-readers = import ./tests/aks-secret-readers.nix { inherit pkgs; };
+
         # And the credit milestone's spend check, the script its pod runs,
         # over Cost Management responses: a dip, a day posting late, a
         # category missing and a run restarting.
@@ -549,6 +554,12 @@
         # restored by the scripts its pods mount, against a local PostgreSQL
         # and S3 store.
         postgres-backup = import ./tests/postgres-backup.nix { inherit pkgs; };
+
+        # And the Jobs that make its databases, in the one namespace its
+        # administrator's password reaches: each database's `public` its
+        # owner's before anything is granted on it, run against a local
+        # PostgreSQL that answers as Azure's does.
+        postgres-setup = import ./tests/postgres-setup.nix { inherit pkgs; };
 
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to

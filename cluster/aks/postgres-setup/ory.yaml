@@ -1,20 +1,20 @@
 # The Job that makes Hydra's, Kratos's and Keto's databases and roles on the
-# Azure Postgres server (./database.sql), which gtr's operator does by hand in
-# the `postgres-0` pod (cluster/apps/ory-namespace.yaml).
+# Azure Postgres server (./ory.sql), which gtr's operator does by hand in the
+# `postgres-0` pod (cluster/apps/ory-namespace.yaml), and the role the backup
+# dumps as.
 #
 # IT RUNS AS THE SERVER'S ADMINISTRATOR. Its login is Terraform's, written in
 # infra/azure/postgres.tf and so not a secret; its password is the Key Vault
 # secret `postgres-admin-password`, which the `secrets` layer writes into
-# `postgres-admin` here and in no other namespace. So whoever reads Secrets in
-# `ory` holds the server: every database on it, chuggy's when it moves there.
-# They already hold the identity provider, Hydra's system secret among it.
+# `postgres-admin` here and in no other namespace (./namespace.yaml).
 #
-# Each role's password is the one its service's Secret carries (`hydra`,
-# `kratos` and `keto`, each with `owner-password` and `app-password`), so the
-# DSN a server connects with and the password the role is given are one vault
-# value. A password changed in the vault reaches the Secret within the hour,
-# and the role only when this runs again: README.md, "The AKS cluster", says
-# how.
+# Each role's password is the one its service's Secret carries in `ory`, the
+# same vault value written here: `hydra`, `kratos` and `keto`, each with
+# `owner-password` and `app-password` and nothing else, and `postgres-backup`,
+# the backup's. So the DSN a server connects with and the password the role is
+# given are one vault value. A password changed in the vault reaches the Secret
+# within the hour, and the role only when this runs again: README.md, "The AKS
+# cluster", says how.
 #
 # Ory's own pods wait for it without being told: their `migrate` init
 # containers fail and are run again until the database is there.
@@ -27,7 +27,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: ory-database
-  namespace: ory
+  namespace: postgres-setup
 spec:
   backoffLimit: 6
   template:
@@ -35,6 +35,7 @@ spec:
       labels: { app: ory-database }
     spec:
       restartPolicy: OnFailure
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         # The image's `postgres` user.
@@ -78,6 +79,9 @@ spec:
             - name: KETO_APP_PASSWORD
               valueFrom:
                 secretKeyRef: { name: keto, key: app-password }
+            - name: POSTGRES_BACKUP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-backup, key: password }
           volumeMounts:
             - name: script
               mountPath: /etc/ory-database

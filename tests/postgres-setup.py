@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Hold the AKS `postgres-setup` layer to what it renders, and run its Ory Job's
+script as the rendered pod gives it, against a PostgreSQL made to answer as
+Azure's does.
+
+    postgres-setup.py <repository root> <tofu output -json sample> <work directory>
+
+THE NAMESPACE HOLDS THE SERVER'S ADMINISTRATOR, so what runs there is held of
+the render of cluster/aks/postgres-setup, substituted from the sample as Flux
+substitutes it: every object is in `postgres-setup`; every workload is a Job,
+whose pod mounts no token and runs as `default`, whose own token is off; its
+NetworkPolicies admit no ingress, and egress to the cluster's DNS on 53 and
+to 5432 outside the pod and service ranges infra/azure/aks.tf gives the
+cluster, and nothing else. Each Job's script is a ConfigMap named for its
+content and the layer forces, so an edit to it makes the Job again and it runs.
+
+EACH DATABASE'S `public` IS ITS OWNER'S BEFORE ANYTHING IS GRANTED ON IT, in
+every script the layer mounts: a `\\c` block that grants on `public` first
+gives it to the database's `<name>_owner`, and then checks with RAISE what the
+grants left. On Azure `public` is azure_pg_admin's, and a grant on it made as
+the owner grants nothing and only warns.
+
+THE SERVER IS AS AZURE'S IS TO THE JOB: the administrator, named as the Job
+names it, is no superuser, may create roles and databases, and is a member of
+`azure_pg_admin`, which owns the database `postgres` and, through template1,
+`public` in every database made after. It may grant `pg_read_all_data`.
+
+THE CASES:
+
+- the Job's run makes Hydra's, Kratos's and Keto's databases, each `public`
+  its owner's; each owner creates a table there, as a migration does, and its
+  app login reads and writes it and may not create one;
+- `postgres_backup` signs in with its password, is a member of
+  `pg_read_all_data` and of nothing else, holds no attribute beyond LOGIN,
+  and reads every table in every database;
+- the administrator holds no CREATE on any of the databases afterwards;
+- a second run succeeds and changes none of it;
+- the script without its ALTER SCHEMA, on a new server's databases, fails the
+  Job, at the check, rather than completing.
+
+WHAT THIS CANNOT SEE: Azure's server, its TLS (PGSSLMODE is the manifest's
+`require` on Azure and off on this socket) and what its administrator may do
+beyond what is made here; the image's psql, 18 where this runs nixpkgs'; and
+that the Ory servers' migrations succeed, which only the cluster shows.
+"""
+
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(sys.argv[1]).resolve()
+SAMPLE = Path(sys.argv[2]).resolve()
+WORK = Path(sys.argv[3]).resolve()
+LAYER = ROOT / "cluster" / "aks" / "postgres-setup"
+NAMESPACE = "postgres-setup"
+JOB = "ory-database"
+DATABASES = ("hydra", "kratos", "keto")
+BACKUP = "postgres_backup"
+WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
+
+BOOTSTRAP = "bootstrap"
+ADMIN_PASSWORD = "admin-password"
+
+failures = []
+
+
+def refuse(message):
+    failures.append(message)
+    print(f"FAIL {message}", file=sys.stderr)
+
+
+def stop(message):
+    raise SystemExit(f"postgres-setup: {message}")
+
+
+# ------------------------------------------------------------- the render ----
+
+
+def render():
+    result = subprocess.run(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(LAYER)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        stop(f"{LAYER} does not render: {result.stderr.strip()}")
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "cluster" / "aks"))
+    import settings  # noqa: E402
+
+    sample = json.loads(SAMPLE.read_text())
+    values = {variable: sample[output]["value"] for variable, output in settings.SETTINGS.items()}
+    text = json.dumps([d for d in yaml.safe_load_all(result.stdout) if d])
+    for variable, value in values.items():
+        text = text.replace("${" + variable + "}", value)
+    return json.loads(text)
+
+
+DOCUMENTS = render()
+
+
+def where(document):
+    metadata = document.get("metadata") or {}
+    return f"{document.get('kind')} {metadata.get('namespace', '')}/{metadata.get('name')}"
+
+
+def of_kind(kind):
+    return [d for d in DOCUMENTS if d.get("kind") == kind]
+
+
+for document in DOCUMENTS:
+    metadata = document.get("metadata") or {}
+    if document.get("kind") == "Namespace":
+        if metadata.get("name") != NAMESPACE:
+            refuse(f"the layer makes the namespace {metadata.get('name')}, not {NAMESPACE}")
+    elif metadata.get("namespace") != NAMESPACE:
+        refuse(f"{where(document)} is not in {NAMESPACE}")
+
+accounts = {d["metadata"]["name"]: d for d in of_kind("ServiceAccount")}
+if set(accounts) != {"default"} or accounts["default"].get("automountServiceAccountToken") is not False:
+    refuse(f"the layer's service accounts are {sorted(accounts)}, not `default` alone without a token")
+
+CONFIGMAPS = {d["metadata"]["name"]: d for d in of_kind("ConfigMap")}
+jobs = {}
+for document in DOCUMENTS:
+    if document.get("kind") not in WORKLOADS:
+        continue
+    if document["kind"] != "Job":
+        refuse(f"{where(document)} runs in {NAMESPACE}, where nothing but a Job may")
+        continue
+    jobs[document["metadata"]["name"]] = document
+    pod = document["spec"]["template"]["spec"]
+    if pod.get("automountServiceAccountToken") is not False:
+        refuse(f"{where(document)}'s pod does not refuse a token")
+    if pod.get("serviceAccountName", "default") != "default":
+        refuse(f"{where(document)} runs as {pod['serviceAccountName']}, not `default`")
+    for volume in pod.get("volumes") or []:
+        name = (volume.get("configMap") or {}).get("name")
+        if name is None:
+            continue
+        # kustomize's generator appends the content's hash: an edit to the
+        # script is a new name, so a new pod template.
+        if name not in CONFIGMAPS or not re.fullmatch(r".+-[a-z0-9]{10}", name):
+            refuse(f"{where(document)} mounts ConfigMap {name}, which is not one generated from its content")
+if JOB not in jobs:
+    stop(f"the layer renders no Job {JOB}")
+
+flux = [
+    d
+    for d in yaml.safe_load_all((ROOT / "cluster" / "aks" / "flux" / "postgres-setup.yaml").read_text())
+    if d
+]
+if not any(
+    d.get("kind") == "Kustomization"
+    and d["spec"].get("path") == "./cluster/aks/postgres-setup"
+    and d["spec"].get("force") is True
+    for d in flux
+):
+    refuse("no layer applies ./cluster/aks/postgres-setup with `force`, so an edited script is refused, not run")
+
+# The cluster's own ranges, which 5432 outside of is the server's.
+aks = (ROOT / "infra" / "azure" / "aks.tf").read_text()
+CLUSTER = {
+    ipaddress.ip_network(re.search(rf'{name}\s*=\s*"([^"]+)"', aks).group(1))
+    for name in ("pod_cidr", "service_cidr")
+}
+DNS = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
+
+policies = of_kind("NetworkPolicy")
+covering = [p for p in policies if p["spec"].get("podSelector") == {}]
+if not any({"Ingress", "Egress"} <= set(p["spec"].get("policyTypes") or []) for p in covering):
+    refuse("no NetworkPolicy selects every pod in the namespace for both ingress and egress")
+for policy in policies:
+    spec = policy["spec"]
+    if spec.get("ingress"):
+        refuse(f"{where(policy)} admits ingress")
+    for rule in spec.get("egress") or []:
+        ports = {(p.get("protocol", "TCP"), p.get("port")) for p in rule.get("ports") or []}
+        peers = rule.get("to") or []
+        if not ports or not peers:
+            refuse(f"{where(policy)} admits egress to every port or every peer: {rule}")
+            continue
+        if ports <= {("UDP", 53), ("TCP", 53)} and all(peer == DNS for peer in peers):
+            continue
+        if ports == {("TCP", 5432)} and all(set(peer) == {"ipBlock"} for peer in peers):
+            for peer in peers:
+                block = peer["ipBlock"]
+                excepted = {ipaddress.ip_network(e) for e in block.get("except") or []}
+                inside = ipaddress.ip_network(block["cidr"])
+                for network in CLUSTER:
+                    if network.overlaps(inside) and not any(network.subnet_of(e) for e in excepted):
+                        refuse(f"{where(policy)} admits 5432 inside the cluster's {network}")
+            continue
+        refuse(f"{where(policy)} admits egress that is neither DNS nor Postgres: {rule}")
+
+# ------------------------------------------------------------- the scripts ---
+
+
+def held_in_order(name, script):
+    """Each `\\c` block that grants on public gives public to the database's
+    owner first, and checks the grants after them."""
+    blocks = re.split(r"^\\c\s+(\S+)\s*$", script, flags=re.M)
+    granting = 0
+    for database, block in zip(blocks[1::2], blocks[2::2]):
+        lines = block.splitlines()
+        grants = [i for i, line in enumerate(lines) if re.match(r"\s*GRANT\b.*\bON SCHEMA public\b", line)]
+        if not grants:
+            continue
+        granting += 1
+        alters = [
+            i
+            for i, line in enumerate(lines)
+            if re.fullmatch(rf"\s*ALTER SCHEMA public OWNER TO {re.escape(database)}_owner;\s*", line)
+        ]
+        if not alters or alters[0] > grants[0]:
+            refuse(f"{name}: \\c {database} grants on public before giving it to {database}_owner")
+        if not any("RAISE EXCEPTION" in line for line in lines[grants[-1]:]):
+            refuse(f"{name}: \\c {database} does not check what its grants on public left")
+    return granting
+
+
+for name, configmap in CONFIGMAPS.items():
+    for key, script in (configmap.get("data") or {}).items():
+        if key.endswith(".sql") and "ON SCHEMA public" in script and not held_in_order(f"{name}/{key}", script):
+            refuse(f"{name}/{key} grants on public outside a \\c block")
+
+# ------------------------------------------------------------- the server ----
+
+POD = jobs[JOB]["spec"]["template"]["spec"]
+CONTAINER = POD["containers"][0]
+ENV = {e["name"]: e for e in CONTAINER.get("env") or []}
+ADMIN = ENV["PGUSER"]["value"]
+PORT = "5432"
+
+
+def secret_value(secret, key):
+    return f"{secret}-{key}-value"
+
+
+def server(label):
+    data = WORK / label / "data"
+    sockets = WORK / label / "run"
+    sockets.mkdir(parents=True)
+    pwfile = WORK / label / "pwfile"
+    pwfile.write_text("bootstrap-password\n")
+    subprocess.run(
+        ["initdb", "--pgdata", str(data), "--username", BOOTSTRAP, "--pwfile", str(pwfile),
+         "--auth", "scram-sha-256", "--no-locale", "--encoding", "UTF8"],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        ["pg_ctl", "--pgdata", str(data), "--log", str(WORK / label / "server.log"), "--wait",
+         "-o", f"-c listen_addresses= -c unix_socket_directories={sockets} -c port={PORT}", "start"],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    sql(sockets, f"""
+        CREATE ROLE azure_pg_admin NOLOGIN;
+        GRANT pg_read_all_data TO azure_pg_admin WITH ADMIN OPTION;
+        CREATE ROLE {ADMIN} LOGIN CREATEDB CREATEROLE PASSWORD '{ADMIN_PASSWORD}';
+        GRANT azure_pg_admin TO {ADMIN};
+        ALTER DATABASE postgres OWNER TO azure_pg_admin;
+    """)
+    sql(sockets, "ALTER SCHEMA public OWNER TO azure_pg_admin;", database="template1")
+    sql(sockets, "ALTER SCHEMA public OWNER TO azure_pg_admin;")
+    return data, sockets
+
+
+def stop_server(data):
+    subprocess.run(
+        ["pg_ctl", "--pgdata", str(data), "--mode", "immediate", "stop"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def sql(sockets, text, database="postgres", user=BOOTSTRAP, password="bootstrap-password", check=True):
+    completed = subprocess.run(
+        ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database],
+        input=text,
+        env={**os.environ, "PGHOST": str(sockets), "PGPORT": PORT, "PGPASSWORD": password},
+        capture_output=True,
+        text=True,
+    )
+    if check and completed.returncode != 0:
+        stop(f"psql as {user} on {database} failed: {completed.stderr}")
+    return completed
+
+
+def run_job(label, sockets, script=None):
+    """The Job's container as the manifest gives it: its command, its script as
+    the ConfigMap's bytes, and every environment value it writes."""
+    mounts = WORK / label / "mounts"
+    if mounts.exists():
+        shutil.rmtree(mounts)
+    paths = {}
+    for volume in POD.get("volumes") or []:
+        directory = mounts / volume["name"]
+        directory.mkdir(parents=True)
+        for key, value in (CONFIGMAPS[volume["configMap"]["name"]].get("data") or {}).items():
+            (directory / key).write_text(value if script is None else script)
+        paths[volume["name"]] = directory
+    local = {
+        m["mountPath"].rstrip("/"): paths[m["name"]] for m in CONTAINER.get("volumeMounts") or []
+    }
+
+    def localise(value):
+        for path, directory in local.items():
+            if path in value:
+                return value.replace(path, str(directory))
+        return value
+
+    environment = {"PATH": os.environ["PATH"]}
+    for name, entry in ENV.items():
+        if "value" in entry:
+            environment[name] = entry["value"]
+        else:
+            ref = entry["valueFrom"]["secretKeyRef"]
+            environment[name] = (
+                ADMIN_PASSWORD if ref["name"] == "postgres-admin" else secret_value(ref["name"], ref["key"])
+            )
+    environment.update({"PGHOST": str(sockets), "PGPORT": PORT, "PGSSLMODE": "disable"})
+    argv = [localise(a) for a in (CONTAINER.get("command") or []) + (CONTAINER.get("args") or [])]
+    return subprocess.run(argv, env=environment, capture_output=True, text=True)
+
+
+def password_of(role):
+    """The Secret value the Job gives `role`, read off the env it maps."""
+    variable = {
+        f"{d}_owner": f"{d.upper()}_OWNER_PASSWORD" for d in DATABASES
+    } | {f"{d}_app_login": f"{d.upper()}_APP_PASSWORD" for d in DATABASES} | {BACKUP: "POSTGRES_BACKUP_PASSWORD"}
+    ref = ENV[variable[role]]["valueFrom"]["secretKeyRef"]
+    return secret_value(ref["name"], ref["key"])
+
+
+def state(sockets):
+    """What a second run must leave as the first did."""
+    return sql(sockets, """
+        SELECT string_agg(format('%s %s %s %s %s', r.rolname, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+                 (SELECT string_agg(m.roleid::regrole::text, ',' ORDER BY m.roleid::regrole::text)
+                    FROM pg_auth_members m WHERE m.member = r.oid)), '; ' ORDER BY r.rolname)
+          FROM pg_roles r WHERE r.rolname !~ '^pg_';
+        SELECT string_agg(format('%s %s %s', datname, datdba::regrole, datacl), '; ' ORDER BY datname)
+          FROM pg_database;
+    """).stdout
+
+
+def cases():
+    data, sockets = server("azure")
+    try:
+        first = run_job("first", sockets)
+        if first.returncode != 0:
+            refuse(f"the Job failed on a server answering as Azure's:\n{first.stdout}{first.stderr}")
+            return
+        after = state(sockets)
+        for database in DATABASES:
+            owner = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
+                        database=database).stdout.strip()
+            if owner != f"{database}_owner":
+                refuse(f"{database}: public is {owner}'s, not {database}_owner's")
+            migrated = sql(
+                sockets,
+                "CREATE TABLE public.migrated (id int PRIMARY KEY); INSERT INTO public.migrated VALUES (1);",
+                database=database, user=f"{database}_owner", password=password_of(f"{database}_owner"),
+                check=False,
+            )
+            if migrated.returncode != 0:
+                refuse(f"{database}: its owner cannot migrate: {migrated.stderr.strip()}")
+                continue
+            served = sql(
+                sockets, "INSERT INTO public.migrated VALUES (2); SELECT count(*) FROM public.migrated;",
+                database=database, user=f"{database}_app_login", password=password_of(f"{database}_app_login"),
+                check=False,
+            )
+            if served.returncode != 0 or served.stdout.strip() != "2":
+                refuse(f"{database}: its app login cannot serve: {served.stderr.strip()}")
+            created = sql(
+                sockets, "CREATE TABLE public.not_mine (id int);",
+                database=database, user=f"{database}_app_login", password=password_of(f"{database}_app_login"),
+                check=False,
+            )
+            if created.returncode == 0:
+                refuse(f"{database}: its app login may create a table")
+            read = sql(sockets, "SELECT count(*) FROM public.migrated;",
+                       database=database, user=BACKUP, password=password_of(BACKUP), check=False)
+            if read.returncode != 0 or read.stdout.strip() != "2":
+                refuse(f"{database}: {BACKUP} cannot read it: {read.stderr.strip()}")
+            create = sql(sockets, f"SELECT has_database_privilege('{ADMIN}', '{database}', 'CREATE')",
+                         database=database).stdout.strip()
+            if create != "f":
+                refuse(f"{database}: the administrator keeps CREATE on it")
+
+        backup = sql(sockets, f"""
+            SELECT r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
+                   (SELECT string_agg(m.roleid::regrole::text, ',') FROM pg_auth_members m
+                     WHERE m.member = r.oid)
+              FROM pg_roles r WHERE r.rolname = '{BACKUP}'
+        """).stdout.strip()
+        if backup != "t|f|f|f|f|f|pg_read_all_data":
+            refuse(f"{BACKUP} is {backup!r}: not a login in pg_read_all_data alone, with no other attribute")
+
+        second = run_job("second", sockets)
+        if second.returncode != 0:
+            refuse(f"the Job does not run again:\n{second.stdout}{second.stderr}")
+        elif state(sockets) != after:
+            refuse(f"a second run changed the server:\n{after}\n{state(sockets)}")
+    finally:
+        stop_server(data)
+
+    data, sockets = server("unowned")
+    try:
+        script = CONFIGMAPS[POD["volumes"][0]["configMap"]["name"]]["data"]
+        (text,) = script.values()
+        without = re.sub(r"^ALTER SCHEMA public OWNER TO \w+;\n", "", text, flags=re.M)
+        if without == text:
+            refuse("the script gives public to no owner")
+        unowned = run_job("unowned", sockets, script=without)
+        if unowned.returncode == 0 or "schema public is not as" not in unowned.stderr:
+            refuse(f"without its ALTER SCHEMA the Job did not fail at its check:\n{unowned.stdout}{unowned.stderr}")
+    finally:
+        stop_server(data)
+
+
+WORK.mkdir(parents=True, exist_ok=True)
+cases()
+for failure in failures:
+    print(failure, file=sys.stderr)
+if failures:
+    sys.exit(1)
+print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, and {JOB} run twice on an Azure-like server, held")

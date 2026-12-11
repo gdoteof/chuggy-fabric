@@ -22,10 +22,13 @@ supplies is stood in for and nothing else is:
 
 A variable from a source this does not know is refused rather than skipped.
 
-THE SERVER IS AS AZURE'S IS TO THE BACKUP: its admin, named as the sample
-names it, is not a superuser, signs in with a password, and reads every table
-through `pg_read_all_data`. It holds two databases owned by other roles, one
-with a grant to a third, and `azure_sys`, which the backup must not dump.
+THE SERVER IS AS AZURE'S IS TO THE BACKUP: the role the dump signs in as,
+named as the rendered `dump` container names it, is made as
+cluster/aks/postgres-setup/ory.sql makes `postgres_backup`: a login with a
+password, a member of `pg_read_all_data` and of nothing else, and no
+superuser, so a table it could not read on Azure fails here too. The server
+holds two databases owned by other roles, one with a grant to a third, and
+`azure_sys`, which the backup must not dump.
 
 THE CASES:
 
@@ -62,7 +65,7 @@ WHAT THIS CANNOT SEE: the images, whose shell, tools and PostgreSQL 18 clients
 this runs with nixpkgs' (bash and GNU coreutils where the rclone image has
 busybox, a PostgreSQL an earlier major); rclone is the release the pods' image
 is tagged with, which this holds, but not that image's build; Azure's server,
-its TLS and what its admin may read; R2, its token and its lock; and the
+its TLS and what `pg_read_all_data` reads there; R2, its token and its lock; and the
 download of age.
 """
 
@@ -88,7 +91,7 @@ RETENTION_SECONDS = 30 * 24 * 3600
 
 BOOTSTRAP = "bootstrap"
 BOOTSTRAP_PASSWORD = "bootstrap-password"
-ADMIN_PASSWORD = "admin-password"
+BACKUP_PASSWORD = "backup-password"
 ACCESS_KEY = "backupaccesskey0001"
 SECRET_KEY = "backupsecretkey00000000000000001"
 MARKER = "plaintext-row-marker"
@@ -237,7 +240,11 @@ PORT = "5432"
 for container in containers_of("postgres-backup"):
     if env_value(container, "PGPORT"):
         PORT = env_value(container, "PGPORT")
-ADMIN = SETTINGS["POSTGRES_ADMIN_LOGIN"]
+BACKUP = next(
+    (env_value(c, "PGUSER") for c in containers_of("postgres-backup") if c["name"] == "dump"), None
+)
+if not BACKUP or not re.fullmatch(r"[a-z_][a-z0-9_]*", BACKUP):
+    refuse(f"the dump signs in as {BACKUP!r}, not a role named in the manifest")
 
 
 def postgres(sql, database="postgres", user=BOOTSTRAP, password=BOOTSTRAP_PASSWORD):
@@ -269,8 +276,8 @@ def start_server():
         check=True, stdout=subprocess.DEVNULL,
     )
     postgres(f"""
-        CREATE ROLE {ADMIN} LOGIN CREATEDB CREATEROLE PASSWORD '{ADMIN_PASSWORD}';
-        GRANT pg_read_all_data TO {ADMIN};
+        CREATE ROLE {BACKUP} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{BACKUP_PASSWORD}';
+        GRANT pg_read_all_data TO {BACKUP};
         CREATE ROLE chuggy_owner;
         CREATE ROLE chuggy_api;
         CREATE ROLE kratos;
@@ -488,7 +495,7 @@ def main():
     start_server()
     store, endpoint = start_store()
     SECRETS = {
-        ("postgres-admin", "password"): ADMIN_PASSWORD,
+        ("postgres-backup", "password"): BACKUP_PASSWORD,
         ("postgres-backup-r2", "endpoint"): endpoint,
         ("postgres-backup-r2", "access-key-id"): ACCESS_KEY,
         ("postgres-backup-r2", "secret-access-key"): SECRET_KEY,

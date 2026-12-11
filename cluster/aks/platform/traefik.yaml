@@ -10,6 +10,23 @@
 # Traefik on the node; here the tunnel in ../tunnel/ reaches it from inside
 # the cluster, and nothing comes through Azure's load balancer
 # (infra/azure/README.md).
+#
+# IT READS SECRETS ONLY IN THE NAMESPACES WHOSE INGRESSES IT SERVES, listed
+# below as each provider's `namespaces`. The chart's ClusterRole lets it read
+# every Secret in the cluster, and the chart cannot narrow that without
+# `rbac.namespaced`, which also stops Traefik reading IngressClasses, so every
+# Ingress naming `ingressClassName: traefik` would go unrouted. So the release
+# keeps its ClusterRole and a post-render patch takes the Secrets out of it;
+# the ClusterRole `traefik-reads-secrets` below grants them back, bound by a
+# RoleBinding in each namespace listed, which that namespace's layer applies
+# (../ory/, ../monitoring/, ../headlamp/). Traefik waits for every listed
+# namespace's Secrets before it routes anything, so a namespace is listed here
+# in the same change that binds it there. tests/aks-secrets.py holds the list,
+# the bindings and the Ingresses to each other.
+#
+# WITHOUT AN INGRESS STATUS. The published Service is in `kube-system`, which
+# Traefik no longer watches, so it writes no address into an Ingress's status.
+# Nothing here reads one: the tunnel reaches Traefik by its Service's name.
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
@@ -53,6 +70,13 @@ spec:
     service:
       spec:
         type: ClusterIP
+    providers:
+      kubernetesIngress:
+        namespaces: [headlamp, monitoring, ory]
+        publishedService:
+          enabled: false
+      kubernetesCRD:
+        namespaces: [headlamp, monitoring, ory]
     # Two, on two nodes, so a node drained for an upgrade does not take every
     # public hostname with it.
     deployment:
@@ -68,3 +92,32 @@ spec:
                 app.kubernetes.io/name: traefik
                 app.kubernetes.io/instance: traefik-kube-system
             topologyKey: kubernetes.io/hostname
+  # The chart's ClusterRole without its Secrets. `test` fails the render
+  # rather than removing another rule, should a chart release move it.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: ClusterRole
+              name: traefik-kube-system
+            patch: |
+              - op: test
+                path: /rules/2
+                value:
+                  apiGroups: [""]
+                  resources: [secrets]
+                  verbs: [get, list, watch]
+              - op: remove
+                path: /rules/2
+---
+# What Traefik reads in each namespace it serves, granted there and nowhere
+# else by that namespace's RoleBinding: bound by a ClusterRoleBinding, it would
+# be every Secret again.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: traefik-reads-secrets
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]

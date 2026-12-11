@@ -1,0 +1,28 @@
+# The Secrets the Prometheus operator writes and watches, in `monitoring`
+# alone: each Prometheus's and Alertmanager's configuration, and the web
+# configuration beside it. ./aks.yaml takes them out of the chart's
+# ClusterRole and confines the operator's instances here.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kube-prometheus-stack-operator-secrets
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kube-prometheus-stack-operator-secrets
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kube-prometheus-stack-operator-secrets
+subjects:
+  - kind: ServiceAccount
+    name: kube-prometheus-stack-operator
+    namespace: monitoring
