@@ -1234,6 +1234,42 @@ for i, arg in enumerate(argv):
             report(name + "-pull", f"was refused and unpacked {sorted(p.name for p in directory.iterdir())}")
 
 
+    def crafted(self, name, entries, refused, form=tarfile.USTAR_FORMAT):
+        """Pull an archive no stage wrote: each entry a TarInfo, its data
+        `{}\\n` when a file, or None for a block of zeroes, which BusyBox
+        tar skips and reads on after. It is refused, saying so, and nothing
+        is unpacked, in the directory or out of it."""
+        crafted = b""
+        for info in entries:
+            if info is None:
+                crafted += bytes(512)
+                continue
+            one = io.BytesIO()
+            with tarfile.open(fileobj=one, mode="w", format=form) as archive:
+                data = b"{}\n" if info.isreg() else b""
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            crafted += one.getvalue().rstrip(bytes(1))
+            crafted += bytes(-len(crafted) % 512)
+        crafted += bytes(1024)
+        artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
+        digest = "sha256:" + "e" * 64
+        completed, _, _, _, _, root = self.run(
+            name,
+            "publish-worker-contract",
+            "pull",
+            {"commit": COMMIT, "repository": "kasofsk/chuggy", "staging": artifact},
+            state={
+                "repositories": {artifact: [digest]},
+                "tags": {f"{artifact}:{COMMIT}": digest},
+                "manifests": {digest: {"type": OCI_IMAGE, "config": None, "entries": [], "file": crafted.hex()}},
+            },
+        )
+        if self.expect(name, completed, refused):
+            if (root / "escape").exists() or ((root / "handoff").exists() and any((root / "handoff").iterdir())):
+                report(name, "was refused and unpacked something")
+
+
 def aks_cases(aks):
     aks.half("aks-half-arm64-native", "arm64", "aarch64", target="chat")
     aks.half("aks-half-amd64-native", "amd64", "x86_64")
@@ -1286,28 +1322,22 @@ def aks_cases(aks):
 
     aks.handoff("aks-handoff", lambda d: (d / "release.json").write_text("{}\n"))
     aks.handoff("aks-handoff-link", lambda d: ((d / "release.json").write_text("{}\n"), (d / "key").symlink_to("/etc/passwd")), refused="is not a directory of regular files")
-    crafted = io.BytesIO()
-    with tarfile.open(fileobj=crafted, mode="w") as archive:
-        for entry in ("release.json", "../escape"):
-            info = tarfile.TarInfo(entry)
-            info.size = 3
-            archive.addfile(info, io.BytesIO(b"{}\n"))
-    artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
-    digest = "sha256:" + "e" * 64
-    completed, _, _, _, _, root = aks.run(
-        "aks-handoff-out-of-its-directory",
-        "publish-worker-contract",
-        "pull",
-        {"commit": COMMIT, "repository": "kasofsk/chuggy", "staging": artifact},
-        state={
-            "repositories": {artifact: [digest]},
-            "tags": {f"{artifact}:{COMMIT}": digest},
-            "manifests": {digest: {"type": OCI_IMAGE, "config": None, "entries": [], "file": crafted.getvalue().hex()}},
-        },
-    )
-    if aks.expect("aks-handoff-out-of-its-directory", completed, "names an entry outside its directory"):
-        if (root / "escape").exists() or ((root / "handoff").exists() and any((root / "handoff").iterdir())):
-            report("aks-handoff-out-of-its-directory", "was refused and unpacked something")
+    aks.handoff("aks-handoff-long-name", lambda d: ((d / "release.json").write_text("{}\n"), (d / ("n" * 120)).mkdir(), (d / ("n" * 120) / ("m" * 110)).write_text("{}\n")))
+
+    def entry(name, kind=tarfile.REGTYPE, link=""):
+        info = tarfile.TarInfo(name)
+        info.type, info.linkname = kind, link
+        return info
+
+    outside = "names an entry outside its directory"
+    aks.crafted("aks-handoff-out-of-its-directory", [entry("release.json"), entry("../escape")], outside)
+    aks.crafted("aks-handoff-absolute", [entry("release.json"), entry("/escape")], outside)
+    aks.crafted("aks-handoff-up-from-a-subdirectory", [entry("release.json"), entry("pack/../../escape")], outside)
+    aks.crafted("aks-handoff-long-name-out", [entry("release.json"), entry("../" + "a" * 120)], outside, tarfile.GNU_FORMAT)
+    aks.crafted("aks-handoff-pax-name-out", [entry("release.json"), entry("../" + "a" * 120)], outside, tarfile.PAX_FORMAT)
+    aks.crafted("aks-handoff-after-a-zero-block", [entry("release.json"), None, entry("../escape")], outside)
+    aks.crafted("aks-handoff-symlink-out", [entry("release.json"), entry("key", tarfile.SYMTYPE, "../../etc/passwd")], "is not a directory of regular files")
+    aks.crafted("aks-handoff-hardlink-out", [entry("release.json"), entry("key", tarfile.LNKTYPE, "../escape")], "is not a directory of regular files")
 
 
 def main():
