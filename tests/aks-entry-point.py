@@ -57,6 +57,12 @@ which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
 one.
 
+NO KEY HAS WHITESPACE IN IT. No field, label, annotation or data key of any
+kind does, so a key that does is YAML read otherwise than written: in a flow
+mapping, `{ description: An image, with no tag. }` is a description and a key
+`with no tag.`, which kustomize renders and the API server's schema refuses,
+the whole layer with it.
+
 WHAT THIS CANNOT SEE: the Traefik chart's render, which is helm-controller's;
 that AKS accepts any of it, which is a server-side dry run against the
 cluster; and that gtr's render is unchanged, which tests/gtr-render-unchanged.sh
@@ -335,6 +341,24 @@ for layer in layers:
 
 for layer, rendered_layer in documents.items():
     held_for_aks(f"layer {layer}", rendered_layer, SETTINGS)
+
+
+def spaced_keys(value, path):
+    """Each key under VALUE with whitespace in it, by its path."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if not isinstance(key, str) or any(c.isspace() for c in key):
+                yield f"{path}.{key!r}"
+            yield from spaced_keys(inner, f"{path}.{key}")
+    elif isinstance(value, list):
+        for i, inner in enumerate(value):
+            yield from spaced_keys(inner, f"{path}[{i}]")
+
+
+for layer, rendered_layer in documents.items():
+    for document in rendered_layer:
+        for key in spaced_keys(document, ""):
+            refuse(f"layer {layer}: {document.get('kind')} {(document.get('metadata') or {}).get('namespace') or ''}/{(document.get('metadata') or {}).get('name')} has the key {key}, which no Kubernetes field, label or data key is")
 
 everything = [document for rendered_layer in documents.values() for document in rendered_layer]
 
