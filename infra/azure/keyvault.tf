@@ -14,6 +14,15 @@ resource "azurerm_key_vault" "main" {
   purge_protection_enabled   = true
   soft_delete_retention_days = 90
 
+  # The cluster reads it through its private endpoint (private-endpoints.tf),
+  # which this does not restrict. The public endpoint admits operators'
+  # addresses alone, and no Azure service by exception.
+  network_acls {
+    default_action = "Deny"
+    bypass         = "None"
+    ip_rules       = local.operator_ip_ranges
+  }
+
   lifecycle {
     prevent_destroy = true
   }

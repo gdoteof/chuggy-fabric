@@ -16,6 +16,16 @@ resource "azurerm_storage_account" "main" {
   default_to_oauth_authentication = true
   allow_nested_items_to_be_public = false
 
+  # The cluster reaches Blob storage through its private endpoint
+  # (private-endpoints.tf). The public endpoint admits operators' addresses
+  # alone, and no Azure service by exception. Storage takes a lone address
+  # here, not a /32.
+  network_rules {
+    default_action = "Deny"
+    bypass         = ["None"]
+    ip_rules       = [for cidr in local.operator_ip_ranges : trimsuffix(cidr, "/32")]
+  }
+
   lifecycle {
     prevent_destroy = true
   }
