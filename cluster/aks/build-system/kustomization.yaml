@@ -1,0 +1,241 @@
+# What the `build-system` layer applies: Tekton; the namespaces and the two
+# push identities (platform.yaml); the builds (build.yaml) and the publishes
+# (publish.yaml); the triggers that start them (triggers.yaml); the sources
+# the triggers read; and gtr's two admits, reading the publishes.
+#
+# gtr's FILES ARE RESOURCES HERE WHERE THEY ARE THE SAME OBJECTS, and are
+# patched below where AKS differs: Tekton's release, the sources in
+# cluster/flux/sources.yaml but the release registry's, and the admits. Every
+# other file is this directory's own, because what differs is how an image is
+# built and pushed, and gtr's must stay as gtr renders it until cutover
+# (tests/gtr-render-unchanged.sh).
+#
+# A FILE THAT IS NOT IN `resources` IS NOT APPLIED. runs/ holds the run files
+# and the trigger lists, which `trigger-runs` carries and the triggers create
+# from; runs/build-track-record-run.yaml is a person's to create.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../build-system/vendor/tekton-v1.12.0/release.yaml
+  - ../../flux/sources.yaml
+  - sources.yaml
+  - platform.yaml
+  - build.yaml
+  - publish.yaml
+  - triggers.yaml
+  - ../../build-system/worker-admit.yaml
+  - ../../build-system/chug-gy-admit.yaml
+
+patches:
+  # Tekton's kinds describe its `$(...)` syntax, and `$$` escapes it, which
+  # Flux's substitution would read as its own.
+  - target:
+      kind: CustomResourceDefinition
+    patch: |-
+      - op: add
+        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1substitute
+        value: disabled
+  # A pod Tekton starts in a namespace whose pod security is `restricted`,
+  # `chuggy-publish`, has Tekton's own containers in it, which carry a
+  # security context only with this.
+  - target:
+      kind: ConfigMap
+      name: feature-flags
+      namespace: tekton-pipelines
+    patch: |-
+      - op: replace
+        path: /data/set-security-context
+        value: "true"
+  # The release artifact's source is gtr's registry; a layer that applies
+  # chuggy's release on AKS will read the Container Registry's.
+  - patch: |-
+      $patch: delete
+      apiVersion: source.toolkit.fluxcd.io/v1
+      kind: OCIRepository
+      metadata:
+        name: chuggy-release
+        namespace: flux-system
+  # The admits read the publishes, which are in `chuggy-publish`, and reach
+  # the API server on 443.
+  - target:
+      kind: Role
+      name: (worker|chug-gy)-admit-reads-runs
+    patch: |-
+      - op: replace
+        path: /metadata/namespace
+        value: chuggy-publish
+  - target:
+      kind: RoleBinding
+      name: (worker|chug-gy)-admit-reads-runs
+    patch: |-
+      - op: replace
+        path: /metadata/namespace
+        value: chuggy-publish
+  - target:
+      kind: NetworkPolicy
+      name: (worker|chug-gy)-admit-egress
+    patch: |-
+      - op: test
+        path: /spec/egress/1/ports/0/port
+        value: 6443
+      - op: replace
+        path: /spec/egress/1/ports/0/port
+        value: 443
+      # gtr's API server rule admits everything but the pod and service
+      # ranges, which here includes the node's metadata service and
+      # 168.63.129.16: these pods hold chuggy-admit-token, and those would
+      # hand them the node's identities too. The API server is reached as
+      # platform.yaml's egress reaches it.
+      - op: test
+        path: /spec/egress/1/to
+        value:
+          - ipBlock: { cidr: 0.0.0.0/0, except: [10.42.0.0/16, 10.43.0.0/16] }
+      - op: replace
+        path: /spec/egress/1/to
+        value:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+          - ipBlock:
+              cidr: 10.0.0.0/8
+              except: [10.42.0.0/16, 10.43.0.0/16]
+      - op: test
+        path: /spec/egress/2/to/0/ipBlock/except/5
+        value: 192.168.0.0/16
+      - op: add
+        path: /spec/egress/2/to/0/ipBlock/except/-
+        value: 168.63.129.16/32
+  # Suspended until cutover, as the triggers are (triggers.yaml): an admit
+  # here and gtr's would open two pull requests for one image.
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: worker-admit
+        namespace: chuggy-admit
+      spec:
+        suspend: true
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                initContainers:
+                  - name: read
+                    env:
+                      - { name: RUNS_NAMESPACE, value: chuggy-publish }
+                      - { name: TASK, value: publish-image }
+                      - { name: WORKER_IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chuggy/worker" }
+                      - { name: RUNTIME_IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chuggy/worker-runtime" }
+                      - { name: CHAT_IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chuggy/chat" }
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: chug-gy-admit
+        namespace: chuggy-admit
+      spec:
+        suspend: true
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                initContainers:
+                  - name: read
+                    env:
+                      - { name: RUNS_NAMESPACE, value: chuggy-publish }
+                      - { name: TASK, value: publish-image }
+                      - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+
+configMapGenerator:
+  # What a build's steps run. No hash, because a Task is not a kind kustomize
+  # rewrites a ConfigMap's name in.
+  - name: build-scripts
+    namespace: chuggy-build
+    files:
+      - ../../build-system/fetch.sh
+      - ../../build-system/contract-gh.sh
+      - ../../build-system/contract-prepare.sh
+      - ../../build-system/runner-prepare.sh
+      - ../../build-system/report.sh
+      - acr-login.sh
+      - build-half.sh
+      - image.sh
+      - handoff.sh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  # What a publish's steps run. No hash, for the same reason.
+  - name: publish-scripts
+    namespace: chuggy-publish
+    files:
+      - ../../build-system/fetch.sh
+      - ../../build-system/report.sh
+      - ../../build-system/contract-release.mjs
+      - ../../build-system/runner-release.mjs
+      - acr-login.sh
+      - image.sh
+      - handoff.sh
+      - publish.sh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  # What the triggers run. Hashed, and kustomize rewrites the CronJobs'
+  # volumes to the name.
+  - name: trigger-scripts
+    namespace: chuggy-triggers
+    files:
+      - triggers.sh
+      - ../../build-system/trigger.sh
+      - run-trigger.sh
+      - follow-trigger.sh
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  # What they start, and the lists of what each starts. Substituted, for the
+  # registry's name.
+  - name: trigger-runs
+    namespace: chuggy-triggers
+    files:
+      - runs/build-triggers
+      - runs/publish-triggers
+      - runs/build-chuggy-release-run.yaml
+      - runs/build-worker-run.yaml
+      - runs/build-worker-runtime-run.yaml
+      - runs/build-chat-run.yaml
+      - runs/build-chug-gy-run.yaml
+      - runs/build-chuggy-docs-run.yaml
+      - runs/build-track-record-run.yaml
+      - runs/stage-worker-contract-run.yaml
+      - runs/stage-runner-release-chuggy-linux-run.yaml
+      - runs/stage-runner-release-chuggy-darwin-run.yaml
+      - runs/publish-chuggy-release-run.yaml
+      - runs/publish-worker-run.yaml
+      - runs/publish-worker-runtime-run.yaml
+      - runs/publish-chat-run.yaml
+      - runs/publish-chug-gy-run.yaml
+      - runs/publish-chuggy-docs-run.yaml
+      - runs/publish-track-record-run.yaml
+      - runs/publish-worker-contract-run.yaml
+      - runs/publish-runner-release-chuggy-linux-run.yaml
+      - runs/publish-runner-release-chuggy-darwin-run.yaml
+  # gtr's admits' scripts, as gtr generates them.
+  - name: worker-admit
+    namespace: chuggy-admit
+    files:
+      - ../../build-system/worker-admit-read.sh
+      - ../../build-system/worker-admit-prepare.sh
+      - ../../build-system/admit-publish.sh
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  - name: chug-gy-admit
+    namespace: chuggy-admit
+    files:
+      - ../../build-system/chug-gy-admit-read.sh
+      - ../../build-system/chug-gy-admit-prepare.sh
+      - ../../build-system/admit-publish.sh
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

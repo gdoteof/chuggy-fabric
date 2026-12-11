@@ -1,0 +1,38 @@
+# A build the trigger `build-trigger` creates, and the only manifest for one.
+# NOT APPLIED: kustomization.yaml generates it into `trigger-runs`, and the
+# trigger writes each `@name@` into it (README.md, "The build system").
+# triggers.yaml holds what this may be, by admission.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: build-chuggy-docs-
+  namespace: chuggy-build
+  annotations:
+    fabric.chuggy.dev/docs-inputs: "@source-inputs@"
+spec:
+  pipelineRef:
+    name: build-image
+  params:
+  - name: url
+    value: "@source-url@"
+  - name: commit
+    value: "@source-commit@"
+  - name: image
+    value: ${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs
+  - name: dockerfile
+    value: Dockerfile
+  timeouts:
+    pipeline: 2h0m0s
+  taskRunTemplate:
+    serviceAccountName: builder
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        chuggy.dev/node-role: builder
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: chuggy.dev/node-role
+          operator: Equal
+          value: builder
+          effect: NoSchedule

@@ -148,6 +148,10 @@ def read_by(documents):
     for document in documents:
         if str(document.get("apiVersion", "")).startswith(ESO_GROUP):
             continue
+        # A kind's schema describes `secretName` and `secretKeyRef`, and reads
+        # nothing.
+        if document.get("kind") == "CustomResourceDefinition":
+            continue
         metadata = document.get("metadata") or {}
         namespace = metadata.get("namespace")
         # A HelmRelease's workloads run in its target namespace.
@@ -365,6 +369,22 @@ for (namespace, secret) in written:
 # --- what the AKS layers' workloads read ------------------------------------
 
 aks = read_by(everything)
+# A Tekton Task names a Secret by its run's parameter, as
+# `chuggy-runner-release-token-$(params.package)`: it reads each Secret the
+# name can be in its namespace, and is refused if that is none.
+for (namespace, secret), keys in sorted(aks.items(), key=str):
+    if "$(params." not in secret:
+        continue
+    del aks[(namespace, secret)]
+    pattern = re.compile("".join(
+        "[a-z0-9-]+" if part.startswith("$(params.") else re.escape(part)
+        for part in re.split(r"(\$\(params\.[a-z0-9-]+\))", secret)
+    ) + "$")
+    named = [s for n, s in list(MINTED) + list(written) if n == namespace and pattern.match(s)]
+    if not named:
+        refuse(f"a workload in {namespace} reads a Secret named {secret}, and nothing writes one there")
+    for name in named:
+        aks[(namespace, name)] |= keys
 for (namespace, secret), keys in sorted(aks.items(), key=str):
     if (namespace, secret) in MINTED:
         for key in sorted(keys - {WHOLE} - MINTED[(namespace, secret)]):

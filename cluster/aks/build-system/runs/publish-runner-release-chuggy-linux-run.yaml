@@ -1,0 +1,26 @@
+# A publish the trigger `publish-trigger` creates for a build that
+# succeeded, and the only manifest for one. NOT APPLIED: kustomization.yaml
+# generates it into `trigger-runs`, and follow-trigger.sh writes each
+# `@name@` into it. triggers.yaml holds what this may be, by admission.
+apiVersion: tekton.dev/v1
+kind: TaskRun
+metadata:
+  generateName: publish-runner-release-chuggy-linux-
+  namespace: chuggy-publish
+  annotations:
+    fabric.chuggy.dev/build-run: "@build-run@"
+spec:
+  taskRef:
+    name: publish-runner-release
+    kind: Task
+  params:
+  - name: commit
+    value: "@commit@"
+  - name: package
+    value: chuggy-linux
+  - name: staging
+    value: ${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release
+  timeout: 30m0s
+  serviceAccountName: release-publisher
+  podTemplate:
+    automountServiceAccountToken: false

@@ -1,0 +1,161 @@
+# Where the build system runs on AKS: the namespace every build runs in, the
+# namespace chuggy's releases are published from, the triggers' namespace, and
+# who each pod there is.
+#
+# TWO IDENTITIES, ONE NAMESPACE EACH, because whatever may create a pod or a
+# TaskRun in a namespace may run it as any service account there.
+#
+# - `builder` in `chuggy-build` pushes as BUILD_PUSH_CLIENT_ID. Every build
+#   runs here, chuggy's included, and a build runs the code of the commit it
+#   was given: a Dockerfile's RUN, an `npm ci`. It pushes under `staging/`
+#   alone (README.md, "The build system").
+# - `release-publisher` in `chuggy-publish` pushes as
+#   RELEASE_PUBLISH_CLIENT_ID: chuggy's release artifact and every image a
+#   release names, each copied from `staging/` by digest. No step here runs a
+#   repository's code, and the release tokens are here and nowhere else.
+#
+# NOTHING IN `chuggy-build` CAN START ANYTHING IN `chuggy-publish`. No
+# RoleBinding anywhere names a subject in `chuggy-build`, its service accounts
+# mount no token, and the identity a build pushes as is not a Kubernetes
+# credential: the API server refuses its audience. What creates runs in
+# `chuggy-publish` is `publish-trigger` in `chuggy-triggers`, alone
+# (triggers.yaml), and it reads runs in `chuggy-build` without being able to
+# write there. tests/aks-build-system.py holds each of those.
+#
+# WHERE A POD MAY GO is gtr's platform.yaml's rule on AKS's ranges: the
+# cluster's DNS, and HTTPS at every public address, which is GitHub, npm and
+# every registry a Dockerfile pulls from; and, for the pods that push or pull
+# here, HTTPS at the private addresses outside the pod and service ranges,
+# where the Container Registry's private endpoint is. Its subnet is an input
+# of infra/azure that no output reports, so the rule names the private range
+# and not the subnet. Never the instance metadata service or Azure's host
+# address, 169.254.169.254 and 168.63.129.16, through which a pod would act
+# as its node.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-build
+  labels:
+    # Rootless BuildKit maps ids with two capabilities and runs without a
+    # seccomp or AppArmor profile, which only `privileged` admits.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: builder
+  namespace: chuggy-build
+  annotations:
+    azure.workload.identity/client-id: "${BUILD_PUSH_CLIENT_ID}"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-build
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-publish
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: release-publisher
+  namespace: chuggy-publish
+  annotations:
+    azure.workload.identity/client-id: "${RELEASE_PUBLISH_CLIENT_ID}"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-publish
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chuggy-build
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: build-egress
+  namespace: chuggy-build
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: tekton.dev/taskRun, operator: Exists }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chuggy-publish
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: publish-egress
+  namespace: chuggy-publish
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: tekton.dev/taskRun, operator: Exists }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
