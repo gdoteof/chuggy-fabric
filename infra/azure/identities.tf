@@ -145,12 +145,12 @@ resource "azurerm_role_assignment" "external_secrets" {
 }
 
 # The GitHub App keys the token minter signs with (cluster/aks/github-app-
-# token-minter): it reads these and no other secret. The admit App's key
-# joins once it is loaded; it goes into no Kubernetes Secret, so External
-# Secrets never reads it.
+# token-minter): it reads these and no other secret. The admit App's key goes
+# into no Kubernetes Secret, so External Secrets never reads it.
 locals {
   token_minter_reads = toset([
     "chuggy-github-app-portal-private-key",
+    "chuggy-github-app-admit-private-key",
   ])
 }
 
