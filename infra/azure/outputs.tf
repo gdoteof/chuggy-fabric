@@ -127,3 +127,13 @@ output "spend_check_rule_id" {
   description = "The immutable ID of the data collection rule the spend check's records go in by, as the ingestion API names it."
   value       = azurerm_monitor_data_collection_rule.spend_check.immutable_id
 }
+
+output "postgres_backup_client_id" {
+  description = "The client ID the Postgres backup's report signs in with."
+  value       = azurerm_user_assigned_identity.workload["postgres-backup"].client_id
+}
+
+output "postgres_backup_rule_id" {
+  description = "The immutable ID of the data collection rule the Postgres backup's records go in by, as the ingestion API names it."
+  value       = azurerm_monitor_data_collection_rule.postgres_backup.immutable_id
+}

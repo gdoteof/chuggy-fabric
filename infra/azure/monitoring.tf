@@ -182,3 +182,31 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_near_cap" {
 
   tags = local.tags
 }
+
+# Records the cluster's workloads send to the workspace through the Logs
+# Ingestion API, each by a data collection rule of its own, as its workload
+# identity: the milestone's spend check (milestone.tf) and the Postgres
+# backup's report (postgres-backup.tf). The endpoint is free, and public: it
+# takes only an Entra token that a rule's role admits.
+resource "azurerm_monitor_data_collection_endpoint" "main" {
+  name                          = local.name
+  resource_group_name           = azurerm_resource_group.main.name
+  location                      = var.location
+  public_network_access_enabled = true
+  tags                          = local.tags
+}
+
+# Sending records by a rule it is assigned on, and nothing else: no read of
+# the workspace. Monitoring Metrics Publisher would also carry
+# Microsoft.Support/*.
+resource "azurerm_role_definition" "records_writer" {
+  name        = "${local.name} records writer"
+  scope       = azurerm_resource_group.main.id
+  description = "Sends records through a data collection rule, and nothing else."
+
+  permissions {
+    data_actions = ["Microsoft.Insights/Telemetry/Write"]
+  }
+
+  assignable_scopes = [azurerm_resource_group.main.id]
+}

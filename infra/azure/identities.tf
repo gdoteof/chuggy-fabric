@@ -52,6 +52,12 @@ locals {
       namespace       = "milestone"
       service_account = "spend-check"
     }
+    # The daily Postgres backup's last step, which sends one record once a
+    # copy is in R2, and does nothing else as it (postgres-backup.tf).
+    postgres-backup = {
+      namespace       = "postgres-backup"
+      service_account = "postgres-backup"
+    }
   }
 }
 

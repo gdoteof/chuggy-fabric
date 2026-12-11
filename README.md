@@ -1502,6 +1502,8 @@ empty or sensitive: a credential goes in a Secret.
 | `LOGS_INGESTION_ENDPOINT` | `logs_ingestion_endpoint` | the data collection endpoint the cluster's workloads send records to Log Analytics through |
 | `SPEND_CHECK_RULE_ID` | `spend_check_rule_id` | the immutable ID of the data collection rule the spend check's records go in by |
 | `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
+| `POSTGRES_BACKUP_CLIENT_ID` | `postgres_backup_client_id` | the client ID of the identity the Postgres backup's report sends its record as |
+| `POSTGRES_BACKUP_RULE_ID` | `postgres_backup_rule_id` | the immutable ID of the data collection rule the Postgres backup's records go in by |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. Every output a layer
@@ -2039,7 +2041,7 @@ sends no record of that day; the next run's counts still show a dip in it.
 
 Azure's continuous backup restores the server inside Azure, and is lost with
 the account. The `postgres-backup` layer keeps a copy outside it, daily at
-03:17 UTC, in one pod of three steps:
+03:17 UTC, in one pod of four steps:
 
 1. `dump` dumps every database `postgres_backup` can connect to, chuggy's and
    Ory's and `postgres`, but not Azure's `azure_maintenance` and `azure_sys`,
@@ -2053,10 +2055,30 @@ the account. The `postgres-backup` layer keeps a copy outside it, daily at
 3. `upload` writes it to the R2 bucket `chuggy-postgres-backups` as
    `postgres/<UTC second the dump began>.tar.age`. It alone holds the R2
    credential, and it never sees the plaintext.
+4. `report` sends one record, the object's key and its size, to the table
+   `PostgresBackup_CL` in the audit workspace, through the data collection
+   rule `POSTGRES_BACKUP_RULE_ID` (`infra/azure/postgres-backup.tf`), as the
+   workload identity `postgres-backup`. It runs only after the three before
+   it exited 0, and it alone is given that identity's token: the identity
+   can send records by that one rule and do nothing else.
 
-Nothing alerts on a failed run yet, since monitoring is not on AKS:
-`kubectl -n postgres-backup get jobs` shows one, and so does the rehearsal
-below.
+**A day with no record mails the operators.** The Azure Monitor alert
+`chuggy-production-postgres-backup-missing` fires when no record of an
+uploaded copy has arrived in 30 hours, the longest a good run can take to
+report, and again each day until one does. It is evaluated in Azure, not in
+the cluster, so a run that fails at any step, a CronJob that never fires and
+a cluster that is down all reach the operators the same way.
+`kubectl -n postgres-backup get jobs` shows a failed run, and so does the
+rehearsal below. Until `recipients.txt` names a key every run fails at
+`encrypt`, and the alert says so daily.
+
+A run whose `report` fails is not run again: its copy is already in R2, and a
+second would read as a planted one (below). Only a node lost while `report`
+runs leaves its exit unknown, and that run is retried. So the alert can also
+mean a copy that is there but was not reported, which `kubectl -n
+postgres-backup logs -l batch.kubernetes.io/job-name=<backup job> -c upload`
+names. That includes a day the audit workspace's intake cap stopped its record,
+which the cap's own alert says first.
 
 **The destination is Cloudflare R2**, which we already use, under an account
 that is not Azure's. Its storage is $0.0185 a GB-month after the first 10, and

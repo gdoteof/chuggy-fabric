@@ -18,6 +18,7 @@ configMapGenerator:
       - dump.sh
       - encrypt.sh
       - upload.sh
+      - report.py
       - download.sh
       - restore.sh
       - recipients.txt

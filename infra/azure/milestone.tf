@@ -42,16 +42,6 @@ resource "azurerm_log_analytics_workspace_table_custom_log" "spend_check" {
   }
 }
 
-# Free. Its ingestion endpoint is public and takes only an Entra token that
-# a rule's role admits.
-resource "azurerm_monitor_data_collection_endpoint" "main" {
-  name                          = local.name
-  resource_group_name           = azurerm_resource_group.main.name
-  location                      = var.location
-  public_network_access_enabled = true
-  tags                          = local.tags
-}
-
 resource "azurerm_monitor_data_collection_rule" "spend_check" {
   name                        = "${local.name}-spend-check"
   resource_group_name         = azurerm_resource_group.main.name
@@ -90,20 +80,6 @@ resource "azurerm_monitor_data_collection_rule" "spend_check" {
   }
 
   depends_on = [azurerm_log_analytics_workspace_table_custom_log.spend_check]
-}
-
-# Sending records by this rule, and nothing else: no read of the workspace.
-# Monitoring Metrics Publisher would also carry Microsoft.Support/*.
-resource "azurerm_role_definition" "records_writer" {
-  name        = "${local.name} records writer"
-  scope       = azurerm_resource_group.main.id
-  description = "Sends records through a data collection rule, and nothing else."
-
-  permissions {
-    data_actions = ["Microsoft.Insights/Telemetry/Write"]
-  }
-
-  assignable_scopes = [azurerm_resource_group.main.id]
 }
 
 resource "azurerm_role_assignment" "spend_check_records" {

@@ -15,6 +15,11 @@ supplies is stood in for and nothing else is:
 - the server's address, which is a socket here;
 - the two Secrets, whose values are this suite's;
 - the R2 endpoint, which is `rclone serve s3` on a loopback port;
+- Entra's token endpoint and the Logs Ingestion API, which are one HTTP
+  server on a loopback port here, and what the workload identity webhook
+  gives a container it does not skip: the four `AZURE_*` variables, the
+  client ID the service account's annotation names among them, and the
+  service account's token as a file;
 - `fetch-age`, which downloads age, and which this runs nothing of: age is put
   where it would have put it;
 - recipients.txt, which in git carries no key, so a key this suite makes is
@@ -30,12 +35,26 @@ superuser, so a table it could not read on Azure fails here too. The server
 holds two databases owned by other roles, one with a grant to a third, and
 `azure_sys`, which the backup must not dump.
 
+THE IDENTITY, read from the render: the backup's pod is labelled for the
+webhook, runs as the service account annotated with the client ID
+POSTGRES_BACKUP_CLIENT_ID fills, mounts no Kubernetes API token, and skips
+every container but the one that runs report.py, which is the pod's only
+container, so it runs after every other has exited 0, and so a run that fails
+before it reports nothing. A failed report fails the Job outright, by its
+`podFailurePolicy`, rather than running the pod again for a second copy. The
+restore's pod is not labelled. The record's keys are the columns infra/azure/postgres-backup.tf
+declares, and its stream the rule's: the rule drops a key it does not declare
+without a word.
+
 THE CASES:
 
 - the committed recipients.txt, which names no key, fails the run before
   anything is uploaded;
 - a run uploads one object under the prefix, which is age's and carries no
-  row's plaintext, and leaves the plaintext volume empty;
+  row's plaintext, and leaves the plaintext volume empty; and reports it,
+  once, by the rule's stream, with a token Entra gave for the Logs Ingestion
+  scope in exchange for the service account's: the object's key and its size
+  in bytes;
 - the rehearsal restores it, waiting for an identity that arrives late,
   restores every database but Azure's with every row, removes the identity,
   and says it held;
@@ -46,7 +65,10 @@ THE CASES:
   under a later name is passed over, and the rehearsal holds;
 - a whole, decryptable copy planted under a name for a time to come, or
   under a past day's, fails the rehearsal at the download, and one named for
-  a time to come fails it at the restore as well, when the download lets it by.
+  a time to come fails it at the restore as well, when the download lets it by;
+- a report the Logs Ingestion API answers 503, and then drops the connection
+  on without an answer, is sent a third time and the run holds; one it
+  refuses with 403 fails the run.
 
 The download's window is the backup's: it takes no copy received later after
 its name than the backup's `activeDeadlineSeconds`, and the two containers
@@ -61,9 +83,10 @@ as Last-Modified the mtime the client sends, where R2 gives the second it
 received the object. A case sets when a copy was received by uploading it
 from a file with that mtime.
 
-WHAT THIS CANNOT SEE: the images, whose shell, tools and PostgreSQL 18 clients
-this runs with nixpkgs' (bash and GNU coreutils where the rclone image has
-busybox, a PostgreSQL an earlier major); rclone is the release the pods' image
+WHAT THIS CANNOT SEE: the images, whose shell, tools, PostgreSQL 18 clients and
+Python this runs with nixpkgs' (bash and GNU coreutils where the rclone image
+has busybox, a PostgreSQL an earlier major); the webhook itself, and Entra and
+Azure Monitor; rclone is the release the pods' image
 is tagged with, which this holds, but not that image's build; Azure's server,
 its TLS and what `pg_read_all_data` reads there; R2, its token and its lock; and the
 download of age.
@@ -78,6 +101,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
@@ -159,6 +184,77 @@ def env_value(container, name):
 def containers_of(cronjob):
     pod = pod_of(cronjob)
     return list(pod.get("initContainers") or []) + list(pod.get("containers") or [])
+
+
+# ----------------------------------------------------------- the identity --
+# The webhook gives the identity's token to every container of a labelled pod
+# that `skip-containers` does not name, init containers included.
+
+USE = "azure.workload.identity/use"
+SKIP = "azure.workload.identity/skip-containers"
+CLIENT_ID = "azure.workload.identity/client-id"
+MONITOR_SCOPE = "https://monitor.azure.com//.default"
+
+
+def template_of(cronjob):
+    return CRONJOBS[cronjob]["spec"]["jobTemplate"]["spec"]["template"]
+
+
+def signs_in(cronjob, name):
+    """Whether the webhook gives `name`, a container of the CronJob's pod, the
+    identity's token."""
+    metadata = template_of(cronjob).get("metadata") or {}
+    if (metadata.get("labels") or {}).get(USE) != "true":
+        return False
+    skipped = set(filter(None, (metadata.get("annotations") or {}).get(SKIP, "").split(";")))
+    return name not in skipped
+
+
+def client_id_of(cronjob):
+    pod = pod_of(cronjob)
+    namespace = CRONJOBS[cronjob]["metadata"]["namespace"]
+    accounts = [
+        d for d in DOCUMENTS
+        if d.get("kind") == "ServiceAccount"
+        and d["metadata"]["name"] == pod.get("serviceAccountName")
+        and d["metadata"].get("namespace") == namespace
+    ]
+    if len(accounts) != 1:
+        refuse(f"{cronjob} runs as {pod.get('serviceAccountName')!r}, which the layer does not render once")
+    return (accounts[0]["metadata"].get("annotations") or {}).get(CLIENT_ID)
+
+
+backup_pod = pod_of("postgres-backup")
+reporters = [c for c in containers_of("postgres-backup") if "/scripts/report.py" in (c.get("command") or [])]
+if len(reporters) != 1:
+    refuse(f"{len(reporters)} containers of the backup run report.py")
+REPORTER = reporters[0]["name"]
+if [c["name"] for c in backup_pod.get("containers") or []] != [REPORTER]:
+    report("identity", f"{REPORTER} is not the backup pod's only container, so it may run before the upload ends")
+for container in containers_of("postgres-backup"):
+    if signs_in("postgres-backup", container["name"]) != (container["name"] == REPORTER):
+        report("identity", f"the webhook {'gives' if container['name'] != REPORTER else 'does not give'} "
+               f"{container['name']} the backup identity's token")
+if client_id_of("postgres-backup") != SETTINGS["POSTGRES_BACKUP_CLIENT_ID"]:
+    report("identity", "the backup's service account is not annotated with POSTGRES_BACKUP_CLIENT_ID")
+if backup_pod.get("automountServiceAccountToken") is not False:
+    report("identity", "the backup's pod mounts a Kubernetes API token")
+fails_job = {"action": "FailJob", "onExitCodes": {"containerName": REPORTER, "operator": "NotIn", "values": [0]}}
+policy = CRONJOBS["postgres-backup"]["spec"]["jobTemplate"]["spec"].get("podFailurePolicy") or {}
+if (policy.get("rules") or [None])[0] != fails_job:
+    report("identity", f"a failed {REPORTER} does not fail the Job first thing, so the Job runs the pod again "
+           f"for a second copy: {policy}")
+if any(signs_in("postgres-restore", c["name"]) for c in containers_of("postgres-restore")):
+    report("identity", "the restore's pod is given the backup identity's token")
+
+TERRAFORM = (ROOT / "infra" / "azure" / "postgres-backup.tf").read_text()
+columns = re.search(r"postgres_backup_columns = \{(.*?)\n  \}", TERRAFORM, re.S)
+if not columns:
+    refuse("infra/azure/postgres-backup.tf declares no postgres_backup_columns")
+COLUMNS = dict(re.findall(r'^\s*(\w+)\s*=\s*"(\w+)"', columns.group(1), re.M))
+STREAMS = re.findall(r'stream_name\s*=\s*"([^"]+)"', TERRAFORM)
+if len(STREAMS) != 1:
+    refuse(f"infra/azure/postgres-backup.tf declares the streams {STREAMS}, not one")
 
 
 # --------------------------------------------------------- the bucket rules --
@@ -386,6 +482,105 @@ def objects():
     return sorted(bucket("lsf", "--files-only", f"store:{BUCKET}/{PREFIX}").decode().split())
 
 
+# --------------------------------------------------------------- Azure -----
+# Entra's token endpoint and the Logs Ingestion API, on one loopback port.
+
+TENANT = "00000000-0000-0000-0000-00000000aaaa"
+FEDERATED = "the-service-account-token"
+
+
+class Azure(BaseHTTPRequestHandler):
+    tokens = []
+    sends = []
+    answers = []
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body=b"", headers=()):
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == f"/{TENANT}/oauth2/v2.0/token":
+            form = dict(urllib.parse.parse_qsl(body.decode()))
+            Azure.tokens.append(form)
+            issued = json.dumps({"access_token": f"token-{len(Azure.tokens)}"}).encode()
+            self.answer(200, issued, [("Content-Type", "application/json")])
+        elif url.path.startswith("/dataCollectionRules/"):
+            Azure.sends.append({
+                "path": url.path, "query": dict(urllib.parse.parse_qsl(url.query)),
+                "authorization": self.headers.get("Authorization"), "body": body,
+            })
+            status = Azure.answers.pop(0) if Azure.answers else 204
+            if status == "drop":
+                # Closed with no answer, as a connection reset on the way is.
+                self.close_connection = True
+                return
+            self.answer(status, b"" if status == 204 else b'{"error": "a stand-in answer"}',
+                        [("Retry-After", "0")] if status == 503 else [])
+        else:
+            self.answer(404)
+
+
+def start_azure():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Azure)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    (WORK / "federated-token").write_text(FEDERATED)
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def reset_azure(answers=()):
+    Azure.tokens.clear()
+    Azure.sends.clear()
+    Azure.answers[:] = list(answers)
+
+
+def held_report(case, copy, size):
+    """One send, by the rule's stream, of one record of exactly the table's
+    columns: the copy's key and its size, with the token Entra issued for the
+    Logs Ingestion scope in exchange for the service account's."""
+    if len(Azure.sends) != 1:
+        report(case, f"{len(Azure.sends)} reports were sent, not one")
+        return
+    sent = Azure.sends[0]
+    wanted = f"/dataCollectionRules/{SETTINGS['POSTGRES_BACKUP_RULE_ID']}/streams/{STREAMS[0]}"
+    if sent["path"] != wanted or sent["query"] != {"api-version": "2023-01-01"}:
+        report(case, f"the report went to {sent['path']}?{sent['query']}, not {wanted}")
+    issued = {f"Bearer token-{n}": form for n, form in enumerate(Azure.tokens, 1)}
+    form = issued.get(sent["authorization"])
+    if form is None:
+        report(case, "the report carries no token Entra issued")
+    elif form != {
+        "grant_type": "client_credentials",
+        "client_id": SETTINGS["POSTGRES_BACKUP_CLIENT_ID"],
+        "scope": MONITOR_SCOPE,
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": FEDERATED,
+    }:
+        report(case, f"the report's token was asked for as {form}")
+    try:
+        records = json.loads(sent["body"])
+    except json.JSONDecodeError:
+        report(case, f"the report is not JSON: {sent['body'][:200]!r}")
+        return
+    if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict):
+        report(case, f"the report is not one record: {records}")
+        return
+    record = records[0]
+    if set(record) != set(COLUMNS):
+        report(case, f"the record's keys {sorted(record)} are not the table's columns {sorted(COLUMNS)}")
+    if record.get("Object") != f"{PREFIX}{copy}" or record.get("Bytes") != size:
+        report(case, f"the record says {record.get('Object')!r}, {record.get('Bytes')!r} bytes, "
+               f"where the bucket holds {PREFIX}{copy}, {size} bytes")
+
+
 # -------------------------------------------------------------- the pods ----
 
 
@@ -472,6 +667,15 @@ def run_pod(case, cronjob, recipients=None, identity=None, identity_delay=0.0, e
                 refuse(f"{container['name']} takes {name} from {source}, which this suite has no stand-in for")
         if "PGHOST" in environment:
             environment["PGHOST"] = str(SOCKET)
+        if "LOGS_INGESTION_ENDPOINT" in environment:
+            environment["LOGS_INGESTION_ENDPOINT"] = AZURE
+        if signs_in(cronjob, container["name"]):
+            environment.update({
+                "AZURE_CLIENT_ID": client_id_of(cronjob),
+                "AZURE_TENANT_ID": TENANT,
+                "AZURE_FEDERATED_TOKEN_FILE": str(WORK / "federated-token"),
+                "AZURE_AUTHORITY_HOST": AZURE + "/",
+            })
         environment.update((env_overrides or {}).get(container["name"], {}))
 
         argv = [local(argument) for argument in (container.get("command") or []) + (container.get("args") or [])]
@@ -490,10 +694,11 @@ def run_pod(case, cronjob, recipients=None, identity=None, identity_delay=0.0, e
 
 
 def main():
-    global SECRETS
+    global SECRETS, AZURE
     WORK.mkdir(parents=True, exist_ok=True)
     start_server()
     store, endpoint = start_store()
+    azure, AZURE = start_azure()
     SECRETS = {
         ("postgres-backup", "password"): BACKUP_PASSWORD,
         ("postgres-backup-r2", "endpoint"): endpoint,
@@ -503,6 +708,7 @@ def main():
     try:
         cases(endpoint)
     finally:
+        azure.shutdown()
         store.terminate()
         stop_server()
 
@@ -521,6 +727,7 @@ def cases(endpoint):
         report(case, f"it uploaded {objects()}")
 
     case = "backup"
+    reset_azure()
     ok, output, volumes = run_pod(case, "postgres-backup", recipients=recipients)
     if not ok:
         report(case, f"the run failed:\n{output}")
@@ -537,6 +744,7 @@ def cases(endpoint):
         report(case, "the copy carries plaintext")
     if any(volumes["plain"].iterdir()):
         report(case, f"the plaintext volume still holds {sorted(p.name for p in volumes['plain'].iterdir())}")
+    held_report(case, copy, len(sealed))
 
     case = "rehearsal"
     ok, output, volumes = run_pod(case, "postgres-restore", identity=identity, identity_delay=3)
@@ -614,10 +822,32 @@ def cases(endpoint):
     bucket("deletefile", at(old))
     put(copy, sealed, taken)
 
+    # Each a run of its own, a second later than the last, so its copy is
+    # named for a second of its own.
+    case = "report retried"
+    time.sleep(1.1)
+    before = set(objects())
+    reset_azure([503, "drop"])
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+    added = sorted(set(objects()) - before)
+    if not ok or len(Azure.sends) != 3 or len(added) != 1:
+        report(case, f"a report answered 503 and then dropped was not sent again and held "
+               f"({len(Azure.sends)} sends):\n{output}")
+    else:
+        del Azure.sends[:2]
+        held_report(case, added[0], len(bucket("cat", at(added[0]))))
+
+    case = "report refused"
+    time.sleep(1.1)
+    reset_azure([403])
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+    if ok or "cannot report the copy" not in output or len(Azure.sends) != 1:
+        report(case, f"a report refused with 403 did not fail the run once ({len(Azure.sends)} sends):\n{output}")
+
 
 main()
 for failure in FAILURES:
     print(failure, file=sys.stderr)
 if FAILURES:
     sys.exit(1)
-print("postgres backup: dump, encrypt, upload and restore held")
+print("postgres backup: dump, encrypt, upload, report and restore held")

@@ -153,6 +153,12 @@ Azure role assignment the account layer makes; anyone else needs one too.
   once a run first reports every watched category at $1.50 or more: until
   the platform runs whole, every day is a dip and the milestone's run cannot
   start. No mail credential exists anywhere: the alerts are Azure Monitor's.
+- The Postgres backup's records and alert (`postgres-backup.tf`): the table
+  `PostgresBackup_CL`, kept a year, which the backup's last step sends a
+  record a run to, the copy it uploaded to R2 (two where a send that timed
+  out had arrived and was sent again), through the same endpoint and
+  a rule of its own, as its workload identity; and an Azure Monitor alert to
+  the operators' action group when no record has arrived in 30 hours.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
@@ -172,7 +178,7 @@ List prices in West US 2, before credits:
 | Outbound address | $0.12, one static Standard public IP, which replaced the one AKS made |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
-| Milestone records and alerts | cents: the endpoint and rule are free, the records a few KB a day, and each alert rule about $0.02 |
+| Milestone and backup records and alerts | cents: the endpoint and rules are free, the records a few KB a day, and each alert rule about $0.02 |
 
 ## Workload identities
 
@@ -187,6 +193,7 @@ List prices in West US 2, before credits:
 | `release-publish` | `chuggy-publish/release-publisher` | Container Registry Repository Reader on `staging/`, and Writer on the release repositories `registry-pushes.json` lists |
 | `registry-front` | `chuggy-registry/registry-public` | none yet; Repository Reader on the repositories members' runners pull, once the front names them |
 | `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; `chuggy-production records writer` on the spend check's data collection rule, `Microsoft.Insights/Telemetry/Write` alone, which sends records by it and reads nothing |
+| `postgres-backup` | `postgres-backup/postgres-backup` | `chuggy-production records writer` on the backup's data collection rule, and no other: it sends the record of a run's copy, and reads nothing |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
 A mapping added there needs its secret loaded, then its name added here.
@@ -197,8 +204,9 @@ The cluster takes what only Terraform knows from these outputs, never from
 Git. `cluster/aks/settings.py` turns them into the `azure-settings`
 ConfigMap, and its `SETTINGS` is the list of which it reads: the README's
 "Settings from Terraform" section has the table. `storage_account_name`,
-`subscription_id`, `logs_ingestion_endpoint`, `spend_check_rule_id` and each
-identity's `<name>_client_id` are there for the layers that will read them. The rest are for operators: `loki_container`,
+`subscription_id`, `logs_ingestion_endpoint`, `spend_check_rule_id`,
+`postgres_backup_rule_id` and each identity's `<name>_client_id` are there for
+the layers that will read them. The rest are for operators: `loki_container`,
 `postgres_admin_login`, `postgres_admin_password_secret`,
 `oidc_issuer_url`.
 

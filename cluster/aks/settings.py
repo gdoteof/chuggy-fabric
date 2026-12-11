@@ -41,6 +41,8 @@ SETTINGS = {
     "LOGS_INGESTION_ENDPOINT": "logs_ingestion_endpoint",
     "SPEND_CHECK_RULE_ID": "spend_check_rule_id",
     "REGISTRY_FRONT_CLIENT_ID": "registry_front_client_id",
+    "POSTGRES_BACKUP_CLIENT_ID": "postgres_backup_client_id",
+    "POSTGRES_BACKUP_RULE_ID": "postgres_backup_rule_id",
 }
 
 

@@ -1,6 +1,10 @@
 # The daily copy of the Azure Postgres, stored outside Azure: every database
-# dumped (dump.sh), encrypted with age to recipients.txt (encrypt.sh), and
-# uploaded to R2 (upload.sh), each a container of one pod, in that order.
+# dumped (dump.sh), encrypted with age to recipients.txt (encrypt.sh),
+# uploaded to R2 (upload.sh), and reported to Azure Monitor (report.py), each
+# a container of one pod, in that order. The report runs only when the rest
+# exited 0, and Azure Monitor alerts the operators on a day with no report
+# (infra/azure/postgres-backup.tf), so a run that fails anywhere, or never
+# starts, is heard of.
 #
 # THE PLAINTEXT NEVER REACHES THE CONTAINER THAT HOLDS THE R2 CREDENTIAL, nor
 # the R2 credential the one that holds the database password: `dump` writes the
@@ -15,6 +19,13 @@
 # Its password and the R2 credential are Secrets the `secrets` layer writes
 # from the Key Vault (../secrets/postgres-backup.yaml). Every container runs
 # as the postgres image's user, so each reads what the one before wrote.
+#
+# THE REPORT ALONE SIGNS IN TO AZURE, as the service account `postgres-backup`,
+# which Terraform federates with an identity that sends records by the data
+# collection rule POSTGRES_BACKUP_RULE_ID and does nothing else, and whose
+# client ID is POSTGRES_BACKUP_CLIENT_ID. The webhook mounts its token in every
+# container `azure.workload.identity/skip-containers` does not name, which is
+# `report` alone: what dumps, seals or holds the R2 credential never holds it.
 ---
 apiVersion: v1
 kind: Namespace
@@ -26,7 +37,8 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ---
 # Nothing connects to a backup or a restore: each dials out to Postgres, to R2
-# and, for age, to GitHub.
+# and, for age, to GitHub, and the backup's report to Entra and the Logs
+# Ingestion endpoint.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -35,6 +47,14 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: [Ingress]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres-backup
+  namespace: postgres-backup
+  annotations:
+    azure.workload.identity/client-id: "${POSTGRES_BACKUP_CLIENT_ID}"
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -53,9 +73,29 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 14400
+      # A failed report fails the Job, and is not retried as one: its copy is
+      # already in R2, and the retry would dump and upload a second, which
+      # reads as a planted copy (README.md, "Restoring"). The day's alert
+      # still fires, as no record arrived. Every other failure is retried.
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: report
+              operator: NotIn
+              values: [0]
       template:
+        metadata:
+          labels:
+            app: postgres-backup
+            azure.workload.identity/use: "true"
+          annotations:
+            azure.workload.identity/skip-containers: fetch-age;dump;encrypt;upload
         spec:
+          serviceAccountName: postgres-backup
           restartPolicy: Never
+          # The webhook projects its own token for Entra, into `report`
+          # alone; no container calls the Kubernetes API.
           automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
@@ -129,12 +169,12 @@ spec:
                 - { name: plain, mountPath: /plain }
                 - { name: sealed, mountPath: /sealed }
                 - { name: tmp, mountPath: /tmp }
-          containers:
             - name: upload
               image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
               command: [sh, /scripts/upload.sh]
               env:
                 - { name: SEALED_DIR, value: /sealed }
+                - { name: RECEIPT, value: /receipt/uploaded }
                 - { name: BUCKET, value: chuggy-postgres-backups }
                 - { name: PREFIX, value: postgres/ }
                 - { name: RCLONE_CONFIG_R2_TYPE, value: s3 }
@@ -162,6 +202,26 @@ spec:
               volumeMounts:
                 - { name: scripts, mountPath: /scripts, readOnly: true }
                 - { name: sealed, mountPath: /sealed, readOnly: true }
+                - { name: receipt, mountPath: /receipt }
+          containers:
+            - name: report
+              image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+              command: [python3, -I, /scripts/report.py]
+              env:
+                - { name: RECEIPT, value: /receipt/uploaded }
+                - { name: LOGS_INGESTION_ENDPOINT, value: "${LOGS_INGESTION_ENDPOINT}" }
+                - { name: POSTGRES_BACKUP_RULE_ID, value: "${POSTGRES_BACKUP_RULE_ID}" }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: receipt, mountPath: /receipt, readOnly: true }
           volumes:
             - name: scripts
               configMap: { name: postgres-backup }
@@ -169,3 +229,4 @@ spec:
             - { name: plain, emptyDir: {} }
             - { name: sealed, emptyDir: {} }
             - { name: tmp, emptyDir: {} }
+            - { name: receipt, emptyDir: {} }
