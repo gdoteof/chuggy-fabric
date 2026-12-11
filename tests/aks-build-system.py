@@ -45,7 +45,8 @@ pushes, a trailing `/` a prefix; no repository is on both lists, every image a
 WHAT THIS CANNOT SEE: Azure's role assignments, which grant those
 repositories (infra/azure); RBAC AKS itself binds, among it the aggregation
 of `tekton-aggregate-edit` into `edit`, which is bound to people and not to
-anything here; and that a policy's CEL means what it says, which is the API
+anything here; and that a policy's CEL compiles, which
+tests/aks-admission-policies.py holds, or means what it says, which is the API
 server's.
 """
 
