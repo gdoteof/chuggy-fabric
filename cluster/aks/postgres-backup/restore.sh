@@ -9,15 +9,23 @@
 # into a volume held in memory; it is removed as soon as the copy is
 # decrypted.
 #
-# The checks: the copy is no older than $MAX_AGE_HOURS, by its name; it
-# decrypts, which age authenticates; it holds a finished dump; every role it
-# creates is restored, and each database restores with its owners and grants, in one
-# transaction, stopping at the first error; every table the archive carries
-# data for is there; and the copy holds at least one row.
+# The checks: the copy is named for a second no later than $CLOCK_SKEW_SECONDS
+# from now and no older than $MAX_AGE_HOURS; it decrypts with the identity
+# given, and age refuses a byte changed after encryption; it holds a finished
+# dump; every role it creates is restored, and each database restores with its
+# owners and grants, in one transaction, stopping at the first error; every
+# table the archive carries data for is there; and the copy holds at least one
+# row.
+#
+# NONE OF THIS SAYS WHO WROTE THE COPY. age does not authenticate its sender,
+# the recipients are public, and the R2 credential can upload: a copy planted
+# under the right name restores and holds here. download.sh refuses a newest
+# copy whose name disagrees with when R2 received it, which is what keeps a
+# planted copy from hiding a stopped backup.
 set -o errexit -o nounset -o pipefail
 
 : "${AGE:?}" "${AGE_IDENTITY:?}" "${SEALED_DIR:?}" "${SCRATCH_DIR:?}"
-: "${MAX_AGE_HOURS:?}" "${IDENTITY_WAIT_SECONDS:?}"
+: "${MAX_AGE_HOURS:?}" "${CLOCK_SKEW_SECONDS:?}" "${IDENTITY_WAIT_SECONDS:?}"
 umask 077
 
 refuse() { echo "restore: $*" >&2; exit 1; }
@@ -30,7 +38,10 @@ stamp=$(basename "$copy" .tar.age)
 [[ $stamp =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z$ ]] ||
   refuse "$(basename "$copy") is not named for a UTC second"
 taken=$(date -u -d "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}" +%s)
-age_hours=$(( ($(date -u +%s) - taken) / 3600 ))
+now=$(date -u +%s)
+[ "$taken" -le $((now + CLOCK_SKEW_SECONDS)) ] ||
+  refuse "the newest copy, $stamp, is named for a time to come: no backup run wrote it"
+age_hours=$(( (now - taken) / 3600 ))
 [ "$age_hours" -le "$MAX_AGE_HOURS" ] ||
   refuse "the newest copy, $stamp, is $age_hours hours old: the daily backup is not running"
 

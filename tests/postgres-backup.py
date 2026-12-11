@@ -38,11 +38,25 @@ THE CASES:
   and says it held;
 - an identity that is not a recipient's, no identity, a newest copy that has
   been tampered with, and a newest copy older than the manifest allows each
-  fail the rehearsal.
+  fail the rehearsal;
+- the newest copy is the one the store received last: one received earlier
+  under a later name is passed over, and the rehearsal holds;
+- a whole, decryptable copy planted under a name for a time to come, or
+  under a past day's, fails the rehearsal at the download, and one named for
+  a time to come fails it at the restore as well, when the download lets it by.
+
+The download's window is the backup's: it takes no copy received later after
+its name than the backup's `activeDeadlineSeconds`, and the two containers
+allow the same clock skew.
 
 And the bucket's two rules, r2/lifecycle.json and r2/lock.json, name the
 prefix the pods write and read, delete a copy no earlier than the lock
 releases it, and keep it 30 days, as README.md says.
+
+THE STORE TAKES AN OBJECT'S TIME FROM ITS UPLOADER. `rclone serve s3` gives
+as Last-Modified the mtime the client sends, where R2 gives the second it
+received the object. A case sets when a copy was received by uploading it
+from a file with that mtime.
 
 WHAT THIS CANNOT SEE: the images, whose bash, coreutils, PostgreSQL 18 clients
 and rclone this runs with nixpkgs' (a PostgreSQL an earlier major, rclone a
@@ -175,6 +189,18 @@ elif locks[0].get("condition") != {"type": "Age", "maxAgeSeconds": RETENTION_SEC
     report("bucket", "r2/lock.json does not hold a copy for 30 days")
 
 
+# ------------------------------------------------------ the download window --
+
+download = next(c for c in containers_of("postgres-restore") if c["name"] == "download")
+restore = next(c for c in containers_of("postgres-restore") if c["name"] == "restore")
+deadline = CRONJOBS["postgres-backup"]["spec"]["jobTemplate"]["spec"].get("activeDeadlineSeconds")
+if env_value(download, "MAX_UPLOAD_SECONDS") != str(deadline):
+    report("window", f"the download takes a copy up to {env_value(download, 'MAX_UPLOAD_SECONDS')} seconds "
+           f"after its name, and a backup run lasts up to {deadline}")
+if env_value(download, "CLOCK_SKEW_SECONDS") != env_value(restore, "CLOCK_SKEW_SECONDS"):
+    report("window", "the download and the restore allow different clock skews")
+
+
 # ------------------------------------------------------------- the server ----
 
 SOCKET = WORK / "socket"
@@ -297,6 +323,27 @@ def bucket(*argv, data=None):
 
 def at(name):
     return f"store:{BUCKET}/{PREFIX}{name}"
+
+
+def received(name):
+    """When the store received an object, in unix seconds."""
+    listed = bucket("lsf", "--use-server-modtime", "--format", "t", "--time-format", "unix", at(name))
+    return int(listed.split()[0])
+
+
+def put(name, data, when):
+    """Upload `data` as `name`, received at `when`: the stand-in takes the
+    time from the uploader's mtime."""
+    source = WORK / "upload" / name
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(data)
+    os.utime(source, (when, when))
+    bucket("copyto", str(source), at(name))
+    source.unlink()
+
+
+def stamped(when):
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(when)) + ".tar.age"
 
 
 def objects():
@@ -477,24 +524,59 @@ def cases(endpoint):
     if ok or "no identity arrived" not in output:
         report(case, f"a rehearsal no identity reached did not fail:\n{output}")
 
-    case = "tampered"
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() + 60))
-    tampered = f"{stamp}.tar.age"
     damaged = bytearray(sealed)
     damaged[-100] ^= 0xFF
-    bucket("rcat", at(tampered), data=bytes(damaged))
+    damaged = bytes(damaged)
+    now = time.time()
+    taken = received(copy)
+
+    case = "tampered"
+    tampered = stamped(now + 60)
+    bucket("rcat", at(tampered), data=damaged)
     ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
     if ok or "does not decrypt" not in output:
         report(case, f"a tampered newest copy was not refused:\n{output}")
     bucket("deletefile", at(tampered))
 
+    case = "newest by receipt"
+    later = stamped(now + 86400)
+    put(later, damaged, taken - 3600)
+    ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+    if not ok or f"download: {PREFIX}{copy}\n" not in output or "and held" not in output:
+        report(case, f"a copy received earlier under a later name was taken as the newest:\n{output}")
+    bucket("deletefile", at(later))
+
+    case = "planted for a time to come"
+    put(later, sealed, time.time())
+    ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+    if ok or "named for a time after R2 received it" not in output:
+        report(case, f"a whole copy named for tomorrow was not refused:\n{output}")
+
+    case = "planted past the download"
+    ok, output, _ = run_pod(
+        case, "postgres-restore", identity=identity,
+        env_overrides={"download": {"CLOCK_SKEW_SECONDS": str(2 * 86400)}},
+    )
+    if ok or "named for a time to come" not in output:
+        report(case, f"the restore took a copy named for tomorrow:\n{output}")
+    bucket("deletefile", at(later))
+
+    case = "planted for a past day"
+    old = stamped(now - 3 * 86400)
+    put(old, sealed, time.time())
+    ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+    if ok or "seconds after its name" not in output:
+        report(case, f"a copy received today under a name three days old was not refused:\n{output}")
+    bucket("deletefile", at(old))
+
     case = "stale"
-    old = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - 3 * 86400)) + ".tar.age"
-    bucket("moveto", at(copy), at(old))
+    bucket("deletefile", at(copy))
+    put(old, sealed, now - 3 * 86400)
     ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
     if ok or "hours old" not in output:
         report(case, f"a newest copy three days old was not refused:\n{output}")
-    bucket("moveto", at(old), at(copy))
+    bucket("deletefile", at(old))
+    put(copy, sealed, taken)
 
 
 main()

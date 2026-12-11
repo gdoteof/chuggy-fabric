@@ -1710,7 +1710,17 @@ token on this one bucket, can also read, list and delete. So:
   the bucket's lock (`r2/lock.json`) holds every object under `postgres/` that
   long.
 
-What a stolen credential can do is add objects.
+What a stolen credential can do is add objects, and **an added object can be
+a planted copy**. The recipients are public in Git, and age does not say who
+encrypted a file, so whoever holds the token can upload a well-formed copy of
+any data, under any name. Neither the rehearsal nor a decryption can tell it
+from the backup's. What bounds it is when R2 received it, which the uploader
+does not choose: the rehearsal takes the copy R2 received last, and refuses it
+when its name is a second after that or more than four hours before, the
+longest a backup run lasts. So a copy named for a time to come cannot pass as
+the newest and hide a stopped backup, nor an old copy return as today's. A
+copy planted today under today's name passes; a real restore checks the copy's
+contents as well, below.
 
 **Retention is 30 daily copies**, enforced by Cloudflare and not by anything
 in the cluster. The lifecycle rule (`r2/lifecycle.json`) deletes a copy at 30
@@ -1761,9 +1771,12 @@ fails.
 **The rehearsal** restores the newest copy into a scratch PostgreSQL inside a
 pod, which touches neither the server nor the bucket, and checks it:
 
+- the copy is the one R2 received last, and its name agrees with when R2
+  received it, as above;
 - the copy is no older than 26 hours, so it also says whether the daily run
   is working;
-- it decrypts, which age authenticates;
+- it decrypts with the key sent in, and age refuses a copy with a byte
+  changed after encryption; this says nothing of who encrypted it;
 - the roles restore, and then each database, with its owners and grants, in
   one transaction that stops at the first error;
 - every table the copy carries data for is there, and the copy holds at
@@ -1791,14 +1804,28 @@ volume held in that pod's memory, which only `restore` mounts and which the
 script empties once it has decrypted. It is in no Secret and on no disk.
 
 **Restoring for real**, into a new server, is the same steps run by hand from
-a machine that holds a key and an R2 credential that can read:
+a machine that holds a key and an R2 credential that can read. A copy is
+chosen by when R2 received it and by its contents, never by its name alone,
+since the credential could have planted one:
 
-1. Download the newest `postgres/*.tar.age`, and extract it with
+1. List the copies with the times R2 received them, newest last:
+   `rclone lsf --use-server-modtime --format tp --time-format unix
+   r2:chuggy-postgres-backups/postgres/ | sort -n`. Take the newest whose name
+   is the UTC second a backup run began, at most four hours before R2 received
+   it. Where a day holds more than one copy, or a copy no `upload` log
+   (`kubectl -n postgres-backup logs job/<backup job> -c upload`) names, the
+   token may have been stolen: revoke it before going on.
+2. Download it, and extract it with
    `age --decrypt --identity chuggy-postgres-backup.key <copy> | tar -x`.
-2. Load the roles with `psql --file globals.sql`. Then, for each name in
+3. Before loading it anywhere that serves, restore it into a scratch server
+   as the rehearsal does, and check its contents against what is known of the
+   lost one: the roles and databases are chuggy's and Ory's, and the newest
+   tickets and users are the ones last seen. A copy that disagrees is set
+   aside, and the one received before it taken through these steps instead.
+4. Load the roles with `psql --file globals.sql`. Then, for each name in
    `databases`, run `createdb <name>` and `pg_restore --dbname <name>
    <name>.dump`.
-3. Give each role its password from the vault: the copy carries none.
+5. Give each role its password from the vault: the copy carries none.
 
 `tests/postgres-backup.py` runs the scripts as the rendered pods give them
 against a local PostgreSQL and a local S3 store, and holds the bucket's two
