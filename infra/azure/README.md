@@ -203,7 +203,7 @@ List prices in Central US, before credits:
 | Private endpoints | $0.24 each, three, plus about $0.05 for their three DNS zones |
 | Outbound address | $0.12, one static Standard public IP, which replaced the one AKS made |
 | Load balancer | about $0.60, for its one outbound rule |
-| Persistent volumes | about $0.40 for the seven zone-redundant SSDs monitoring and Ory's setup claim, 67 GiB together |
+| Persistent volumes | about $0.40 for monitoring's seven zone-redundant SSDs (Prometheus, Loki, Alertmanager, Grafana), 67 GiB together |
 | AKS control plane, Standard tier | $2.40 |
 | Core nodes, 2 to 6 | about $3.00 each: $2.35 for a `D2ps_v7` and $0.65 for its 128 GiB Premium OS disk |
 | Build pools | nothing when idle; about $0.22 an hour a node while building, its OS disk included |
