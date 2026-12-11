@@ -1,0 +1,25 @@
+# What cluster/aks/milestone/ declares: the credit milestone's daily spend
+# check. Nothing depends on it.
+#
+# NO `dependsOn`. The `secrets` layer writes its mail Secret once this layer
+# has made the namespace, and its pod starts without it: a run before then
+# records, and fails only when it has a dip to mail.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: milestone
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/milestone
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

@@ -1,0 +1,346 @@
+[
+ {
+  "id": "subscriptions/33333333-3333-3333-3333-333333333333/providers/Microsoft.CostManagement/query/00000000-0000-0000-0000-000000000000",
+  "name": "00000000-0000-0000-0000-000000000000",
+  "type": "Microsoft.CostManagement/query",
+  "properties": {
+   "nextLink": "https://management.azure.com/subscriptions/33333333-3333-3333-3333-333333333333/providers/Microsoft.CostManagement/query?api-version=2023-11-01&$skiptoken=AQAAAA%3D%3D",
+   "columns": [
+    {
+     "name": "PreTaxCost",
+     "type": "Number"
+    },
+    {
+     "name": "UsageDate",
+     "type": "Number"
+    },
+    {
+     "name": "ServiceName",
+     "type": "String"
+    },
+    {
+     "name": "Currency",
+     "type": "String"
+    }
+   ],
+   "rows": [
+    [
+     6.12,
+     20261201,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261201,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261201,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     20261201,
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     20261201,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261201,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261202,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261202,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261202,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     20261202,
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     20261202,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261202,
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     20261203,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261203,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261203,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     20261203,
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     20261203,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261203,
+     "Storage",
+     "USD"
+    ],
+    [
+     0.4,
+     20261204,
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     20261204,
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     20261204,
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     20261204,
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     20261204,
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     20261204,
+     "Storage",
+     "USD"
+    ]
+   ]
+  }
+ },
+ {
+  "id": "subscriptions/33333333-3333-3333-3333-333333333333/providers/Microsoft.CostManagement/query/00000000-0000-0000-0000-000000000000",
+  "name": "00000000-0000-0000-0000-000000000000",
+  "type": "Microsoft.CostManagement/query",
+  "properties": {
+   "nextLink": null,
+   "columns": [
+    {
+     "name": "PreTaxCost",
+     "type": "Number"
+    },
+    {
+     "name": "UsageDate",
+     "type": "Datetime"
+    },
+    {
+     "name": "ServiceName",
+     "type": "String"
+    },
+    {
+     "name": "Currency",
+     "type": "String"
+    }
+   ],
+   "rows": [
+    [
+     6.12,
+     "2026-12-05T00:00:00",
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     "2026-12-05T00:00:00",
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     "2026-12-05T00:00:00",
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     "2026-12-05T00:00:00",
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     "2026-12-05T00:00:00",
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     "2026-12-05T00:00:00",
+     "Storage",
+     "USD"
+    ],
+    [
+     1.0,
+     "2026-12-06T00:00:00",
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     "2026-12-06T00:00:00",
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     "2026-12-06T00:00:00",
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     "2026-12-06T00:00:00",
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     "2026-12-06T00:00:00",
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     "2026-12-06T00:00:00",
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     "2026-12-07T00:00:00",
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     "2026-12-07T00:00:00",
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     "2026-12-07T00:00:00",
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     "2026-12-07T00:00:00",
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     "2026-12-07T00:00:00",
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     "2026-12-07T00:00:00",
+     "Storage",
+     "USD"
+    ],
+    [
+     6.12,
+     "2026-12-08T00:00:00",
+     "Virtual Machines",
+     "USD"
+    ],
+    [
+     4.39,
+     "2026-12-08T00:00:00",
+     "Azure Database for PostgreSQL",
+     "USD"
+    ],
+    [
+     2.4,
+     "2026-12-08T00:00:00",
+     "Azure Kubernetes Service",
+     "USD"
+    ],
+    [
+     1.67,
+     "2026-12-08T00:00:00",
+     "Container Registry",
+     "USD"
+    ],
+    [
+     2.76,
+     "2026-12-08T00:00:00",
+     "Log Analytics",
+     "USD"
+    ],
+    [
+     1.84,
+     "2026-12-08T00:00:00",
+     "Storage",
+     "USD"
+    ]
+   ]
+  }
+ }
+]

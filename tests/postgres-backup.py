@@ -58,10 +58,12 @@ as Last-Modified the mtime the client sends, where R2 gives the second it
 received the object. A case sets when a copy was received by uploading it
 from a file with that mtime.
 
-WHAT THIS CANNOT SEE: the images, whose bash, coreutils, PostgreSQL 18 clients
-and rclone this runs with nixpkgs' (a PostgreSQL an earlier major, rclone a
-release behind); Azure's server, its TLS and what its admin may read; R2, its
-token and its lock; and the download of age.
+WHAT THIS CANNOT SEE: the images, whose shell, tools and PostgreSQL 18 clients
+this runs with nixpkgs' (bash and GNU coreutils where the rclone image has
+busybox, a PostgreSQL an earlier major); rclone is the release the pods' image
+is tagged with, which this holds, but not that image's build; Azure's server,
+its TLS and what its admin may read; R2, its token and its lock; and the
+download of age.
 """
 
 import json
@@ -187,6 +189,33 @@ if [rule.get("prefix") for rule in locks] != [PREFIX]:
     report("bucket", f"r2/lock.json does not lock {PREFIX!r} alone")
 elif locks[0].get("condition") != {"type": "Age", "maxAgeSeconds": RETENTION_SECONDS}:
     report("bucket", "r2/lock.json does not hold a copy for 30 days")
+
+
+# ------------------------------------------------------------- the rclone --
+# The rclone on PATH is the release every rendered rclone container is tagged
+# with: download.sh's `--time-format unix` is a keyword to 1.76 and a literal
+# layout to 1.68. Each such image also carries a digest, which is what the
+# kubelet pulls.
+
+IMAGE = re.compile(r"^(?:(?P<registry>[^/]+[.:][^/]+|localhost)/)?(?P<repository>[^:@]+)"
+                   r"(?::(?P<tag>[^@]+))?(?:@(?P<digest>sha256:[0-9a-f]{64}))?$")
+listed = subprocess.run(["rclone", "version"], capture_output=True, text=True, check=True).stdout.split()
+RCLONE = listed[1].removeprefix("v") if len(listed) > 1 and listed[0] == "rclone" else None
+rclone_containers = 0
+for cronjob in CRONJOBS:
+    for container in containers_of(cronjob):
+        image = IMAGE.match(container.get("image", ""))
+        if not image:
+            refuse(f"{cronjob}/{container['name']}'s image {container.get('image')!r} does not parse")
+        if image["repository"].split("/")[-1] != "rclone":
+            continue
+        rclone_containers += 1
+        if image["tag"] != RCLONE:
+            report("rclone", f"{cronjob}/{container['name']} runs rclone {image['tag']}, and this test {RCLONE}")
+        if not image["digest"]:
+            report("rclone", f"{cronjob}/{container['name']}'s rclone image carries no digest")
+if rclone_containers == 0:
+    refuse("no rendered container runs rclone, so the test's rclone is held to nothing")
 
 
 # ------------------------------------------------------ the download window --

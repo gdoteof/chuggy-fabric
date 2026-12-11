@@ -52,7 +52,7 @@
   "spend_check_client_id": {
     "sensitive": false,
     "type": "string",
-    "value": "00000000-0000-0000-0000-000000000000"
+    "value": "22222222-2222-2222-2222-222222222222"
   },
   "storage_account_name": {
     "sensitive": false,
@@ -67,7 +67,7 @@
   "subscription_id": {
     "sensitive": false,
     "type": "string",
-    "value": "00000000-0000-0000-0000-000000000000"
+    "value": "33333333-3333-3333-3333-333333333333"
   },
   "token_minter_client_id": {
     "sensitive": false,

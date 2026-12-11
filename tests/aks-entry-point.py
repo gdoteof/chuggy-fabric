@@ -44,7 +44,9 @@ Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
 Ory's generated configuration is gtr's, byte for byte. Loki stores to the
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
-the webhook. Alloy tolerates the build pools' taint. Headlamp's binding names
+the webhook. The spend check runs likewise as `spend-check` in `milestone`,
+annotated with SPEND_CHECK_CLIENT_ID, and is given SUBSCRIPTION_ID. Alloy
+tolerates the build pools' taint. Headlamp's binding names
 users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
@@ -463,6 +465,23 @@ if (dig(loki, "serviceAccount", "name"), dig(loki, "serviceAccount", "annotation
 if dig(loki, "singleBinary", "podLabels", "azure.workload.identity/use") != "true":
     refuse("Loki's pods are not labelled for workload identity")
 spread("Loki", dig(loki, "singleBinary") or {})
+
+# The spend check reads cost as the identity Terraform federates with the
+# service account `spend-check` in `milestone`, from pods labelled for the
+# webhook, and reads the subscription SUBSCRIPTION_ID names.
+account = one("ServiceAccount", "milestone", "spend-check")
+if dig(account, "metadata", "annotations") != {"azure.workload.identity/client-id": "${SPEND_CHECK_CLIENT_ID}"}:
+    refuse("ServiceAccount milestone/spend-check is not annotated with SPEND_CHECK_CLIENT_ID alone")
+pod = dig(one("CronJob", "milestone", "spend-check"), "spec", "jobTemplate", "spec", "template") or {}
+if dig(pod, "spec", "serviceAccountName") != "spend-check":
+    refuse("the spend check does not run as the service account spend-check")
+if dig(pod, "metadata", "labels", "azure.workload.identity/use") != "true":
+    refuse("the spend check's pods are not labelled for workload identity")
+if not any(
+    {"name": "SUBSCRIPTION_ID", "value": "${SUBSCRIPTION_ID}"} in (container.get("env") or [])
+    for container in dig(pod, "spec", "containers") or []
+):
+    refuse("the spend check is not given SUBSCRIPTION_ID")
 
 # Alloy on every node, the build pools' under their taint too.
 builder = {"key": "chuggy.dev/node-role", "value": "builder", "effect": "NoSchedule"}

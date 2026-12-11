@@ -9,10 +9,26 @@
 
 let
   python = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
+  # The rclone the pods' image ships, not this nixpkgs' 1.68, which reads
+  # `--time-format unix`, as download.sh passes it, as a literal layout and
+  # prints "unix". postgres-backup.py refuses a rendered rclone container
+  # tagged with another release. The hash is the zip's line in the release's
+  # SHA256SUMS.
+  rcloneVersion = "1.76.1";
+  rclone = pkgs.runCommand "rclone-${rcloneVersion}" {
+    nativeBuildInputs = [ pkgs.unzip ];
+    src = pkgs.fetchurl {
+      url = "https://downloads.rclone.org/v${rcloneVersion}/rclone-v${rcloneVersion}-linux-amd64.zip";
+      sha256 = "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31";
+    };
+  } ''
+    unzip -q $src
+    install -Dm755 rclone-v${rcloneVersion}-linux-amd64/rclone $out/bin/rclone
+  '';
 in
 pkgs.runCommand "chuggy-postgres-backup" {
   nativeBuildInputs = [
-    pkgs.kubectl python pkgs.postgresql_17 pkgs.age pkgs.rclone pkgs.bash pkgs.coreutils
+    pkgs.kubectl python pkgs.postgresql_17 pkgs.age rclone pkgs.bash pkgs.coreutils
   ];
 } ''
   set -eu
