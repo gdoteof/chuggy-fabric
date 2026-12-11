@@ -63,7 +63,10 @@ Azure role assignment the account layer makes; anyone else needs one too.
 - A Container Registry, Premium tier, zone-redundant, with no admin user and
   no anonymous pulls. Access is granted per repository (ABAC): the cluster's
   nodes read every repository as its kubelet identity, and each pushing
-  identity writes only the repositories named in its grant. There is no
+  identity writes only the repositories named in its grant. Owner over the
+  subscription reaches no repository under ABAC: superadmins list, pull, push
+  and delete through two registry data roles the account layer grants them.
+  There is no
   retention policy: it would delete untagged manifests the cluster pulls by
   digest, and it skips the OCI media types every image here uses.
 - A Key Vault that decides access by Azure role alone, with purge protection.
