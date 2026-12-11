@@ -1731,20 +1731,14 @@ other. The admit key goes into no Secret, as gtr's host copies it into none:
 reads only what `cluster/aks/secrets/` maps (`external_secrets_reads`), and no
 namespace role may create an ExternalSecret. The portal key is also mapped,
 into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
-`chuggy` holds a copy. An operator loads the admit key, then grants the
-minter's identity Key Vault Secrets User on the two secrets alone, once each
-exists:
+`chuggy` holds a copy. Terraform grants the minter's identity Key Vault
+Secrets User on each key in `token_minter_reads` (`infra/azure/identities.tf`)
+and on nothing else; a grant made by hand would stop Terraform making the
+same one. The admit key is on gtr's host alone, so an operator loads it from
+there, adds it to `token_minter_reads`, and applies:
 
     az keyvault secret set --vault-name chuggy-production \
       --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
-    minter=$(az identity show --resource-group chuggy-production \
-      --name chuggy-production-token-minter --query principalId --output tsv)
-    vault=$(az keyvault show --name chuggy-production --query id --output tsv)
-    for key in chuggy-github-app-portal-private-key chuggy-github-app-admit-private-key; do
-      az role assignment create --role "Key Vault Secrets User" \
-        --assignee-object-id "$minter" --assignee-principal-type ServicePrincipal \
-        --scope "$vault/secrets/$key" --output none
-    done
 
 **What a compromise reaches, against gtr.** Whoever may create a pod or a
 TaskRun in a namespace may mount any Secret there, so a namespace is as much as
