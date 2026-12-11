@@ -11,7 +11,9 @@ same apply, and nobody reads it on the way.
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 
 No token here may change an R2 bucket's settings, so none can lift the
-backup bucket's lock.
+backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
+Scripts Write and Account Settings Write with probe tokens. The token
+administrator could make one that may, and a plan here would show it.
 
 A token restricted to the egress address is of no use anywhere else: R2
 refuses it, S3 API included. The egress address is infra/azure's
@@ -27,11 +29,13 @@ its hour:
       --name cloudflare-token-admin --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
-    kubectl annotate --overwrite \
+    kubectl --context chuggy-production annotate --overwrite \
       clusterexternalsecret postgres-backup-r2 force-sync="$(date +%s)"
 
 The annotation goes on the ClusterExternalSecret, which copies it to the
-ExternalSecret it makes; one put on the ExternalSecret itself is removed.
+ExternalSecret it makes; one put on the ExternalSecret itself is removed. The
+context is the one `az aks get-credentials` names for the AKS cluster
+(infra/azure/README.md), so that the command reaches no other cluster.
 
 ## The token administrator
 
