@@ -18,6 +18,16 @@ resource "azurerm_container_registry" "main" {
   zone_redundancy_enabled = true
   role_assignment_mode    = "AbacRepositoryPermissions"
 
+  # Nodes and build pods reach it through its private endpoint
+  # (private-endpoints.tf). The public endpoint admits operators' addresses
+  # alone, and no Azure service by exception. Members' runners never pull
+  # from it: they pull through the cluster's own read-only front, as on gtr.
+  network_rule_bypass_option = "None"
+  network_rule_set = [{
+    default_action = "Deny"
+    ip_rule        = [for cidr in local.operator_ip_ranges : { action = "Allow", ip_range = cidr }]
+  }]
+
   # No retention policy. It deletes untagged manifests, and the cluster pulls
   # by digest, so it would delete what a running pod names. It also skips OCI
   # media types, which every image and artifact here uses.
