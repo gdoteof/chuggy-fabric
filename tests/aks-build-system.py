@@ -42,8 +42,12 @@ pushes, a trailing `/` a prefix; no repository is on both lists, every image a
 `chuggy-build` run or Pipeline writes is on the builder's, and every one a
 `chuggy-publish` run or Pipeline writes is on the publisher's.
 
-WHAT THIS CANNOT SEE: Azure's role assignments, which grant those
-repositories (infra/azure); RBAC AKS itself binds, among it the aggregation
+Terraform grants each identity the repositories in
+infra/azure/registry-pushes.json, whose `write` lists are the table's rows,
+row for row.
+
+WHAT THIS CANNOT SEE: Azure's role assignments themselves, which Terraform
+makes from that file (infra/azure/registry.tf); RBAC AKS itself binds, among it the aggregation
 of `tekton-aggregate-edit` into `edit`, which is bound to people and not to
 anything here; and that a policy's CEL means what it says, which is the API
 server's.
@@ -319,6 +323,17 @@ for namespace, account in ACCOUNT.items():
         refuse(f"README.md has no row of what {namespace}/{account} pushes")
         continue
     pushes[namespace] = re.findall(r"`([a-z0-9./_-]+)`", row.group(1))
+
+
+granted = json.loads((ROOT / "infra" / "azure" / "registry-pushes.json").read_text())
+for identity, lists in granted.items():
+    namespace, _, account = lists.get("account", "").partition("/")
+    if ACCOUNT.get(namespace) != account:
+        refuse(f"infra/azure/registry-pushes.json's {identity} names {lists.get('account')!r}, which is no identity of the build system")
+    elif namespace in pushes and sorted(pushes[namespace]) != sorted(lists.get("write", [])):
+        refuse(f"infra/azure/registry-pushes.json lets {identity} write {sorted(lists.get('write', []))}, and README.md's row for {lists['account']} says {sorted(pushes[namespace])}")
+if sorted(lists.get("account") for lists in granted.values()) != sorted(f"{n}/{a}" for n, a in ACCOUNT.items()):
+    refuse("infra/azure/registry-pushes.json does not name each identity of the build system once")
 
 
 def under(repository, names):
