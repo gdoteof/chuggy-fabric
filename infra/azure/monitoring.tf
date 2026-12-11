@@ -66,3 +66,54 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
     category = "ContainerRegistryRepositoryEvents"
   }
 }
+
+# A year of every audit log, where the workspace keeps the rest 30 days. The
+# Kubernetes audit log, most of the volume, is on the Basic plan: about a
+# fifth of the Analytics price to take in, searchable for 30 days, then kept
+# for the rest of the year and restored or searched as a job when an audit
+# needs it. The others are small, and stay on Analytics so alerts can read
+# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics.
+resource "azurerm_log_analytics_workspace_table" "audit" {
+  for_each = {
+    AKSAuditAdmin                     = "Basic"
+    AzureDiagnostics                  = "Analytics"
+    ContainerRegistryLoginEvents      = "Analytics"
+    ContainerRegistryRepositoryEvents = "Analytics"
+  }
+
+  workspace_id            = azurerm_log_analytics_workspace.main.id
+  name                    = each.key
+  plan                    = each.value
+  total_retention_in_days = 365
+}
+
+# The daily cap stops every log, audit logs included, until the reset. Tell
+# the operators when it does, so a gap in the audit log is never silent.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_cap" {
+  name                = "${local.name}-log-cap"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  description         = "The Log Analytics workspace reached its daily cap and stopped taking in logs, audit logs included, until its daily reset."
+  severity            = 1
+  scopes              = [azurerm_log_analytics_workspace.main.id]
+
+  evaluation_frequency = "PT15M"
+  window_duration      = "PT15M"
+
+  criteria {
+    query                   = <<-KQL
+      _LogOperation
+      | where Category =~ "Ingestion"
+      | where Detail has "OverQuota"
+    KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 0
+  }
+
+  action {
+    action_groups = [local.operators_action_group_id]
+  }
+
+  tags = local.tags
+}

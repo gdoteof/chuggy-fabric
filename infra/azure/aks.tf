@@ -62,6 +62,12 @@ resource "azurerm_kubernetes_cluster" "main" {
   # download.
   local_account_disabled = true
 
+  # The API admits operators' addresses alone. AKS also admits the cluster's
+  # own outbound address, which its pods reach the API from.
+  api_server_access_profile {
+    authorized_ip_ranges = local.operator_ip_ranges
+  }
+
   azure_active_directory_role_based_access_control {
     tenant_id          = data.azurerm_client_config.current.tenant_id
     azure_rbac_enabled = true
@@ -121,6 +127,11 @@ resource "azurerm_kubernetes_cluster" "main" {
   # every workload identity's federation.
   lifecycle {
     prevent_destroy = true
+
+    precondition {
+      condition     = length(local.operator_ip_ranges) > 0
+      error_message = "The account layer names no operator address, and AKS reads an empty list as admitting every address."
+    }
   }
 
   depends_on = [azurerm_role_assignment.aks_nodes_subnet]
