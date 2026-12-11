@@ -123,6 +123,9 @@ locals {
     # The server administrator's, for the Job that makes Ory's databases.
     "postgres-admin-password",
     "postgres-backup-password",
+    "postgres-backup-r2-access-key-id",
+    "postgres-backup-r2-endpoint",
+    "postgres-backup-r2-secret-access-key",
   ])
 }
 

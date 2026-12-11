@@ -1,4 +1,5 @@
-# The Azure environment under infra/azure: that its Terraform is formatted,
+# The Azure environment under infra/azure, and the Cloudflare tokens under
+# infra/cloudflare: that their Terraform is formatted,
 # and that its cluster gives pods and services the ranges k3s gives them. The
 # NetworkPolicies under cluster/ name both ranges, and the k3s module's
 # clusterCidr defaults to the first, so a cluster on either addresses pods
@@ -11,6 +12,7 @@ pkgs.runCommand "chuggy-azure-infra" {
   set -eu
   root=${../.}
   tofu fmt -check -recursive -diff "$root/infra/azure"
+  tofu fmt -check -recursive -diff "$root/infra/cloudflare"
   grep -Eq '^\s*pod_cidr\s*=\s*"10\.42\.0\.0/16"$' "$root/infra/azure/aks.tf"
   grep -Eq '^\s*service_cidr\s*=\s*"10\.43\.0\.0/16"$' "$root/infra/azure/aks.tf"
   grep -Fq 'default = "10.42.0.0/16";' "$root/modules/k3s-server.nix"

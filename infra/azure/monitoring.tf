@@ -53,6 +53,28 @@ resource "azurerm_monitor_diagnostic_setting" "key_vault" {
   }
 }
 
+# Every read and write of the Terraform state, which holds the Postgres
+# administrator's password and each Cloudflare token's value
+# (infra/cloudflare), as the vault's are: the account layer's storage
+# account, which backend.tf names and which has no workspace of its own.
+resource "azurerm_monitor_diagnostic_setting" "state" {
+  name                       = "audit"
+  target_resource_id         = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/tfstate/providers/Microsoft.Storage/storageAccounts/chuggystate/blobServices/default"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+
+  enabled_log {
+    category = "StorageRead"
+  }
+
+  enabled_log {
+    category = "StorageWrite"
+  }
+
+  enabled_log {
+    category = "StorageDelete"
+  }
+}
+
 resource "azurerm_monitor_diagnostic_setting" "registry" {
   name                       = "audit"
   target_resource_id         = azurerm_container_registry.main.id
@@ -72,13 +94,15 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
 # fifth of the Analytics price to take in, searchable for 30 days, then kept
 # for the rest of the year and restored or searched as a job when an audit
 # needs it. The others are small, and stay on Analytics so alerts can read
-# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics.
+# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics,
+# and the Terraform state's reads and writes in StorageBlobLogs.
 resource "azurerm_log_analytics_workspace_table" "audit" {
   for_each = {
     AKSAuditAdmin                     = "Basic"
     AzureDiagnostics                  = "Analytics"
     ContainerRegistryLoginEvents      = "Analytics"
     ContainerRegistryRepositoryEvents = "Analytics"
+    StorageBlobLogs                   = "Analytics"
   }
 
   workspace_id            = azurerm_log_analytics_workspace.main.id
