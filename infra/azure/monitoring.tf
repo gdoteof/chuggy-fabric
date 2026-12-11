@@ -66,3 +66,95 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
     category = "ContainerRegistryRepositoryEvents"
   }
 }
+
+# A year of every audit log, where the workspace keeps the rest 30 days. The
+# Kubernetes audit log, most of the volume, is on the Basic plan: about a
+# fifth of the Analytics price to take in, searchable for 30 days, then kept
+# for the rest of the year and restored or searched as a job when an audit
+# needs it. The others are small, and stay on Analytics so alerts can read
+# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics.
+resource "azurerm_log_analytics_workspace_table" "audit" {
+  for_each = {
+    AKSAuditAdmin                     = "Basic"
+    AzureDiagnostics                  = "Analytics"
+    ContainerRegistryLoginEvents      = "Analytics"
+    ContainerRegistryRepositoryEvents = "Analytics"
+  }
+
+  workspace_id            = azurerm_log_analytics_workspace.main.id
+  name                    = each.key
+  plan                    = each.value
+  total_retention_in_days = 365
+
+  # The searchable span: the workspace's for Analytics, which the provider
+  # otherwise plans to clear on every run; fixed at 30 days for Basic.
+  retention_in_days = each.value == "Analytics" ? var.log_retention_days : null
+}
+
+# The daily cap stops every log, audit logs included, until the reset. Tell
+# the operators when it does, so a gap in the audit log is never silent.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_cap" {
+  name                = "${local.name}-log-cap"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  description         = "The Log Analytics workspace reached its daily cap and stopped taking in logs, audit logs included, until its daily reset."
+  severity            = 1
+  scopes              = [azurerm_log_analytics_workspace.main.id]
+
+  # A window longer than the frequency, so a late-ingested event is still in
+  # the next one.
+  evaluation_frequency = "PT15M"
+  window_duration      = "PT30M"
+
+  criteria {
+    query                   = <<-KQL
+      _LogOperation
+      | where Category =~ "Ingestion"
+      | where Detail has "OverQuota"
+    KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 0
+  }
+
+  action {
+    action_groups = [local.operators_action_group_id]
+  }
+
+  tags = local.tags
+}
+
+# The cap stops audit logs as well as the rest, so whatever floods the
+# workspace can blind it until the reset. This warns at 80% of the cap over
+# the last 24 hours, which is never less than what the workspace has taken in
+# since its last reset, so it fires before the cap does, and sometimes early.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_near_cap" {
+  name                = "${local.name}-log-near-cap"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  description         = "The Log Analytics workspace took in over 80% of its daily cap in the last 24 hours. At the cap it stops taking in logs, audit logs included, until its daily reset."
+  severity            = 2
+  scopes              = [azurerm_log_analytics_workspace.main.id]
+
+  evaluation_frequency              = "PT1H"
+  window_duration                   = "P1D"
+  mute_actions_after_alert_duration = "PT6H"
+
+  criteria {
+    query                   = <<-KQL
+      Usage
+      | where IsBillable
+      | summarize GB = sum(Quantity) / 1000
+    KQL
+    time_aggregation_method = "Total"
+    metric_measure_column   = "GB"
+    operator                = "GreaterThan"
+    threshold               = var.log_daily_quota_gb * 0.8
+  }
+
+  action {
+    action_groups = [local.operators_action_group_id]
+  }
+
+  tags = local.tags
+}
