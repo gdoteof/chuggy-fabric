@@ -1,0 +1,104 @@
+# What AKS changes in gtr's Ory: two replicas of each server, one in each of
+# two zones, and the requests and limits gdoteof/chuggy-fabric#614 measured on
+# gtr over 2026-11-25 to 2026-12-09.
+#
+# EACH SERVER IS STATELESS: everything Hydra, Kratos and Keto keep is in their
+# databases, and the UI's cookies are signed with a key both replicas read. So
+# two replicas are two copies of one service, and a node or a zone that goes
+# takes one of them.
+#
+# BOTH REPLICAS MIGRATE. Each pod runs gtr's `migrate` init container, and on a
+# first install the two run at once. Ory's migrations take no lock, so the
+# second may fail on what the first made; its init container is run again, and
+# finds the migration applied. A rollout replaces one pod at a time.
+#
+# `matchLabelKeys` counts a rollout's pods apart from the ones they replace,
+# so a new pod is not refused for a zone an old one is leaving.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hydra
+  namespace: ory
+spec:
+  replicas: 2
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: hydra }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: hydra
+          resources:
+            requests: { cpu: 10m, memory: 80Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kratos
+  namespace: ory
+spec:
+  replicas: 2
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: kratos }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: kratos
+          resources:
+            requests: { cpu: 10m, memory: 80Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keto
+  namespace: ory
+spec:
+  replicas: 2
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: keto }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: keto
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ory-ui
+  namespace: ory
+spec:
+  replicas: 2
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: ory-ui }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: ory-ui
+          resources:
+            requests: { cpu: 10m, memory: 160Mi }
+            limits: { memory: 384Mi }
