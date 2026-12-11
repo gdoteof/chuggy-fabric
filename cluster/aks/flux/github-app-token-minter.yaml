@@ -1,0 +1,25 @@
+# What cluster/aks/github-app-token-minter/ declares: the minter of the GitHub
+# App tokens chuggy's publish steps and the admissions mount.
+#
+# NO `dependsOn`. It writes into `chuggy-publish` and `chuggy-admit` once the
+# build system has made them, and until then waits, Ready: nothing it applies
+# is in either.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: github-app-token-minter
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/github-app-token-minter
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings
