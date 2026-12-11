@@ -21,7 +21,7 @@ namespace, and why. A ServiceAccount is `ServiceAccount:<namespace>/<name>`, a
 user `User:<name>`, a group `Group:<name>`. An entry allows exactly what it
 names: a cluster-wide reader is refused unless its entry says "*". An entry
 whose subject AKS creates and binds says `"installedBy": "AKS"`, and
-tests/aks-secrets.py refuses a layer that creates or binds that subject.
+tests/aks-secrets.py refuses a layer that creates, binds or runs as it.
 
 WHAT THIS CANNOT SEE: Azure RBAC, which AKS checks before Kubernetes RBAC and
 which is where a person's access to this cluster is granted; who may create a

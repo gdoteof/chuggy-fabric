@@ -1675,7 +1675,10 @@ Some readers stay cluster-wide, and the list says so of each:
   collector, the namespace controller and the quota controller.
 - **AKS's own**, which AKS creates, binds and reconciles, each marked
   `"installedBy": "AKS"` in the list. `aks-secrets` refuses a layer that
-  creates or binds one of them, which would take on that binding's reach:
+  would take on that binding's reach: one that creates or binds one of
+  them, runs a pod as one or asks for its token, or names one in a chart's
+  values in its namespace (a chart's render is not read, so its values are
+  searched instead):
   - `aks-support`, the Microsoft Support identity, used only during a
     support request, with just-in-time access and the customer's consent.
     Its role is cluster-admin in effect.

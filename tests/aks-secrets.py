@@ -403,11 +403,52 @@ for subject, namespaces in sorted(secret_readers.readers(rbac).items()):
             refuse(f"the AKS layers let {subject} read Secrets in {namespace}, which cluster/aks/secret-readers.json does not allow")
 
 # A reader AKS creates and binds is allowed for AKS's binding alone: a layer
-# that created its ServiceAccount, or bound it, would be given that binding's
-# reach, which neither check above sees as new.
+# that created its ServiceAccount, bound it, ran a pod as it, asked for its
+# token, or named it in a chart's values in its namespace, would be given that
+# binding's reach, which neither check above sees as new. A chart's render is
+# not seen here, so its values are searched for the account's name.
 aks_own = {entry["subject"] for entry in allowlist["readers"] if entry.get("installedBy") == "AKS"}
+
+
+def service_account_names(value):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key in ("serviceAccountName", "serviceAccount") and isinstance(inner, str):
+                yield inner
+            yield from service_account_names(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from service_account_names(inner)
+
+
+def strings(value):
+    if isinstance(value, dict):
+        for inner in value.values():
+            yield from strings(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from strings(inner)
+    elif isinstance(value, str):
+        yield value
+
+
 for document in everything:
     kind, metadata = document.get("kind"), document.get("metadata") or {}
+    namespace = metadata.get("namespace")
+    if kind == "HelmRelease":
+        spec = document.get("spec") or {}
+        target = spec.get("targetNamespace") or namespace
+        for name in set(strings(spec.get("values") or {})):
+            if f"ServiceAccount:{target}/{name}" in aks_own:
+                refuse(f"the HelmRelease {metadata.get('name')}'s values name {name} in {target}, whose Secret access AKS grants (cluster/aks/secret-readers.json)")
+        continue
+    for name in set(service_account_names(document.get("spec") or {})):
+        if f"ServiceAccount:{namespace}/{name}" in aks_own:
+            refuse(f"the {kind} {metadata.get('name')} runs as ServiceAccount:{namespace}/{name}, whose Secret access AKS grants (cluster/aks/secret-readers.json)")
+    if kind == "Secret":
+        owner = (metadata.get("annotations") or {}).get("kubernetes.io/service-account.name")
+        if owner and f"ServiceAccount:{namespace}/{owner}" in aks_own:
+            refuse(f"the Secret {metadata.get('name')} asks for ServiceAccount:{namespace}/{owner}'s token, whose Secret access AKS grants (cluster/aks/secret-readers.json)")
     if kind == "ServiceAccount":
         key = f"ServiceAccount:{metadata.get('namespace')}/{metadata.get('name')}"
         if key in aks_own:
