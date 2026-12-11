@@ -89,6 +89,12 @@ resource "azurerm_kubernetes_cluster" "main" {
     max_count                   = var.core_max_count
     tags                        = local.tags
 
+    # What manifests pin to a node that does not evaporate. Every core node
+    # is one: the autoscaler removes them only by draining.
+    node_labels = {
+      "chuggy.dev/durable" = "true"
+    }
+
     upgrade_settings {
       max_surge = "10%"
     }
