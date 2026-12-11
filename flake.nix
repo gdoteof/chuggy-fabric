@@ -526,6 +526,10 @@
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
 
+        # And its Secrets: each one a workload there reads is written from the
+        # Key Vault, as gtr's workloads read it.
+        aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
+
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
         # find.

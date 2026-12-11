@@ -2,9 +2,10 @@
 # outbound traffic and nothing is exposed on it (infra/azure/README.md).
 #
 # THE TUNNEL'S TOKEN IS A SECRET THIS DOES NOT DECLARE. `cloudflared-tunnel`
-# carries it under `token`, and README.md, under "The AKS cluster", says how
-# an operator creates it until the secrets layer does. Without it the pods do
-# not start, and this layer reads not ready, which holds no other layer.
+# carries it under `token`, and the `secrets` layer writes it from the Key
+# Vault secret `cloudflared-tunnel-token` (../secrets/cloudflared.yaml).
+# Without it the pods do not start, and this layer reads not ready, which
+# holds no other layer.
 ---
 apiVersion: v1
 kind: Namespace

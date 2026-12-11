@@ -4,6 +4,11 @@
     "type": "string",
     "value": "chuggy-production"
   },
+  "external_secrets_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
   "key_vault_uri": {
     "sensitive": false,
     "type": "string",
