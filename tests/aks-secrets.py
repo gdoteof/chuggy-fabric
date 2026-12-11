@@ -17,8 +17,10 @@ that namespace by something gtr's Flux or an AKS layer applies, and carries
 every key gtr's read there: on AKS those directories are overlaid, not
 rewritten. A GitHub App's key
 lands in `chuggy` alone. Each Key Vault secret is named `<Secret>-<key>`, lower
-case, `_` as `-`, which Key Vault accepts, and none is
-`postgres-admin-password`, which Terraform writes and nothing maps yet.
+case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
+Terraform's server administrator, lands in `ory` alone, where the Job that
+makes the databases reads it. A key a template composes, as Ory's DSNs are,
+merges over the mapped keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
 `${KEY_VAULT_URI}` as the controller's workload identity, and every
@@ -60,7 +62,9 @@ MINTED = {
     ("chuggy-admit", "chuggy-admit-token"),
 }
 APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker"}
-UNMAPPED = {"postgres-admin-password"}
+# Terraform's Postgres administrator, into the one namespace whose Job makes
+# the databases and roles, cluster/aks/ory/database.yaml.
+CONFINED = {"postgres-admin-password": {"ory"}}
 WHOLE = "*"
 
 failures = []
@@ -71,7 +75,13 @@ def refuse(message):
 
 
 def kustomize(path):
-    result = subprocess.run(["kubectl", "kustomize", str(path)], capture_output=True, text=True)
+    # As kustomize-controller builds: a layer may name a file anywhere in the
+    # source, as cluster/aks/ory/ names gtr's under cluster/apps/.
+    result = subprocess.run(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(path)],
+        capture_output=True,
+        text=True,
+    )
     if result.returncode != 0:
         refuse(f"{path} does not render: {result.stderr.strip()}")
         return []
@@ -206,8 +216,8 @@ def mapping(where, spec, namespaces):
     for entry in spec.get("data") or []:
         key = entry.get("secretKey")
         remote = (entry.get("remoteRef") or {}).get("key")
-        if remote in UNMAPPED:
-            refuse(f"{where} maps `{remote}`, which stays unmapped until a layer needs it")
+        if remote in CONFINED and not set(namespaces) <= CONFINED[remote]:
+            refuse(f"{where} maps `{remote}` into {sorted(namespaces)}, not {sorted(CONFINED[remote])} alone")
         if remote != vault_name(secret, key) or not re.fullmatch(r"[0-9a-zA-Z-]{1,127}", remote or ""):
             refuse(f"{where} reads {secret}/{key} from `{remote}`, not `{vault_name(secret, key)}`")
         for namespace in namespaces:
@@ -215,6 +225,25 @@ def mapping(where, spec, namespaces):
                 refuse(f"{where} writes {namespace}/{secret}/{key}, which another mapping writes")
             written[(namespace, secret)][key] = remote
         rows[(remote, secret, key)].update(namespaces)
+    # A key composed from the ones above, as Ory's DSNs are from a password:
+    # merged over them, and naming only them.
+    template = target.get("template") or {}
+    if template:
+        if (template.get("engineVersion"), template.get("mergePolicy")) != ("v2", "Merge"):
+            refuse(f"{where}'s template does not merge over its data with engine v2")
+        mapped = {entry.get("secretKey") for entry in spec.get("data") or []}
+        for key, text in (template.get("data") or {}).items():
+            for named in re.findall(r"\{\{[^}]*\}\}", text):
+                index = re.fullmatch(r'\{\{ index \. "([^"]+)" \}\}', named)
+                if not index or index.group(1) not in mapped:
+                    refuse(f"{where} composes {secret}/{key} from `{named}`, not a key it maps")
+            for namespace in namespaces:
+                if key in written[(namespace, secret)]:
+                    refuse(f"{where} writes {namespace}/{secret}/{key}, which another mapping writes")
+                written[(namespace, secret)][key] = None
+        extra = set(template) - {"engineVersion", "mergePolicy", "data"}
+        if extra:
+            refuse(f"{where}'s template carries {sorted(extra)}, whose keys no render shows")
 
 
 for document in of_kind("ClusterExternalSecret"):

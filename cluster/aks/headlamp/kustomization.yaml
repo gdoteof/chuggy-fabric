@@ -1,0 +1,8 @@
+# What the `headlamp` layer applies on AKS: gtr's cluster/headlamp/, with
+# what aks.yaml changes in it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../headlamp
+patches:
+  - path: aks.yaml

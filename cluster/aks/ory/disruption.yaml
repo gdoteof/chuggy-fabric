@@ -1,0 +1,42 @@
+# One of each server's two replicas stays up through a node drain, which is
+# what an AKS upgrade or the autoscaler's scale-down does to a node.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: hydra
+  namespace: ory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: hydra }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kratos
+  namespace: ory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: kratos }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: keto
+  namespace: ory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: keto }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ory-ui
+  namespace: ory
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: ory-ui }

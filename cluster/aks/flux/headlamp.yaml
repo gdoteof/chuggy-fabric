@@ -1,0 +1,22 @@
+# What cluster/aks/headlamp/ declares: gtr's Headlamp, two pods, its binding
+# naming people as AKS's JWT authenticator does. Nothing depends on it, as on
+# gtr (cluster/flux/headlamp.yaml).
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: headlamp
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/headlamp
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings
