@@ -21,9 +21,8 @@ locals {
       namespace       = "monitoring"
       service_account = "loki"
     }
-    # Build pods of every repository but kasofsk/chuggy, pushing their own
-    # images. Granted per repository once the build system names which
-    # repositories each pipeline pushes.
+    # Every build, chuggy's included, pushing to staging/ alone
+    # (registry-pushes.json, registry.tf).
     build-push = {
       namespace       = "chuggy-build"
       service_account = "builder"
@@ -33,8 +32,9 @@ locals {
     # in a namespace of their own: whatever may create a pod or a TaskRun in a
     # namespace may run it as any service account there, so sharing
     # `chuggy-build` would let any build's trigger publish a release, and a
-    # build runs the code of whatever commit it was given. Granted per
-    # repository with the build system, as above.
+    # build runs the code of whatever commit it was given. It reads staging/
+    # and writes the release repositories (registry-pushes.json,
+    # registry.tf).
     release-publish = {
       namespace       = "chuggy-publish"
       service_account = "release-publisher"

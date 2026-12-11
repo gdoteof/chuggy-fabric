@@ -1,0 +1,21 @@
+{
+  "build-push": {
+    "account": "chuggy-build/builder",
+    "write": ["staging/"]
+  },
+  "release-publish": {
+    "account": "chuggy-publish/release-publisher",
+    "read": ["staging/"],
+    "write": [
+      "chuggy/api",
+      "chuggy/web",
+      "chuggy/release",
+      "chuggy/worker",
+      "chuggy/worker-runtime",
+      "chuggy/chat",
+      "chug-gy/web",
+      "chug-gy/docs",
+      "track-record/server"
+    ]
+  }
+}
