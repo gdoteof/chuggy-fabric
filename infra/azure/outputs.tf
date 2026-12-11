@@ -107,3 +107,8 @@ output "spend_check_client_id" {
   description = "The client ID the milestone spend check signs in with."
   value       = azurerm_user_assigned_identity.workload["spend-check"].client_id
 }
+
+output "release_publish_client_id" {
+  description = "The client ID the release pipelines push releases and chuggy's images with."
+  value       = azurerm_user_assigned_identity.workload["release-publish"].client_id
+}

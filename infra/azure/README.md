@@ -61,11 +61,15 @@ Azure role assignment the account layer makes; anyone else needs one too.
   - Outbound traffic through the cluster's load balancer. Inbound traffic
     comes through the Cloudflare tunnel, not the load balancer.
 - A Container Registry, Premium tier, zone-redundant, with no admin user and
-  no anonymous pulls. The cluster's nodes pull as its kubelet identity.
-  Untagged manifests are deleted after seven days.
+  no anonymous pulls. Access is granted per repository (ABAC): the cluster's
+  nodes read every repository as its kubelet identity, and each pushing
+  identity writes only the repositories named in its grant. There is no
+  retention policy: it would delete untagged manifests the cluster pulls by
+  digest, and it skips the OCI media types every image here uses.
 - A Key Vault that decides access by Azure role alone, with purge protection.
   Superadmins hold Key Vault Secrets Officer over the subscription from the
-  account layer; each workload identity is granted only the secrets it reads.
+  account layer; each workload identity is granted only the secrets it reads,
+  one role assignment a secret.
 - A storage account (StorageV2, zone-redundant) that accepts no shared key and
   serves nothing anonymously, with one container, `loki`.
 - Postgres 18 Flexible Server, General Purpose `D2ds_v5`, in zone 1, reached
@@ -74,8 +78,16 @@ Azure role assignment the account layer makes; anyone else needs one too.
   migrations make. It runs without a standby until `postgres_standby_zone`
   is set: Microsoft has yet to allow a zone-redundant standby for this
   subscription in West US 2.
-- A Log Analytics workspace keeping 30 days of the Kubernetes API's audit log
-  (`kube-audit-admin`, which leaves out reads) and Postgres's logs.
+- A Log Analytics workspace keeping 30 days of audit logs:
+  - the Kubernetes API's (`kube-audit-admin`, which leaves out reads);
+  - Postgres's, with pgaudit logging DDL and role changes;
+  - every Key Vault secret access;
+  - the Container Registry's sign-ins and repository events.
+
+  Its intake stops for the day past `log_daily_quota_gb`, 5 GB.
+- Postgres accepts SCRAM passwords only, not md5.
+- `prevent_destroy` on the cluster, the registry, the vault, the storage account
+  and the Postgres server: a plan that would replace one fails instead.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
@@ -90,7 +102,7 @@ List prices in West US 2, before credits:
 |---|---|
 | Container Registry, Premium | $1.67, plus $0.10 a GiB a month stored |
 | Postgres, 2 vCores | $4.27, plus storage at about $0.12 for 32 GiB |
-| Log Analytics | $2.30 a GiB ingested; the first 31 days kept are free |
+| Log Analytics | $2.30 a GiB ingested, about 1.2 GiB a day so far; the first 31 days kept are free |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
 
@@ -100,20 +112,25 @@ List prices in West US 2, before credits:
 
 | Identity | Service account | Role |
 |---|---|---|
-| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on the vault |
+| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and no other |
 | `token-minter` | `github-app-token-minter/minter` | none yet; read on the App key secrets once they exist |
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
-| `build-push` | `chuggy-build/builder` | AcrPush on the registry |
-| `spend-check` | `milestone/spend-check` | Cost Management Reader on the subscription |
+| `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
+| `release-publish` | `chuggy-build/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
+| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests |
+
+`external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
+A mapping added there needs its secret loaded, then its name added here.
 
 ## Settings the cluster reads from here
 
 The cluster takes what only Terraform knows from these outputs, never from
 Git. `cluster/aks/settings.py` turns them into the `azure-settings`
 ConfigMap: `registry_login_server`, `key_vault_uri`, `storage_blob_endpoint`,
-`storage_account_name`, `loki_container`, `postgres_fqdn`,
-`postgres_admin_login`, `postgres_admin_password_secret`, `oidc_issuer_url`,
-`subscription_id`, and each identity's `<name>_client_id`.
+`storage_account_name`, `subscription_id`, and each identity's
+`<name>_client_id`. The rest are for operators: `loki_container`,
+`postgres_admin_login`, `postgres_admin_password_secret`,
+`oidc_issuer_url`.
 
 ## Not yet here
 

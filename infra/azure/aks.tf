@@ -117,5 +117,11 @@ resource "azurerm_kubernetes_cluster" "main" {
 
   tags = local.tags
 
+  # Making the cluster again would change its OIDC issuer, and with it break
+  # every workload identity's federation.
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [azurerm_role_assignment.aks_nodes_subnet]
 }

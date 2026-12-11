@@ -72,6 +72,12 @@ variable "log_retention_days" {
   default     = 30
 }
 
+variable "log_daily_quota_gb" {
+  description = "The most the Log Analytics workspace takes in a day, in GB, before it stops until the next UTC day."
+  type        = number
+  default     = 5
+}
+
 variable "postgres_version" {
   description = "The Postgres major version. It matches the server the data comes from, so moving is a dump and restore."
   type        = string
