@@ -117,3 +117,13 @@ output "registry_front_client_id" {
   description = "The client ID the read-only registry front for members' runners reads the registry with."
   value       = azurerm_user_assigned_identity.workload["registry-front"].client_id
 }
+
+output "email_endpoint" {
+  description = "The Communication Services endpoint the cluster sends mail through."
+  value       = "https://${azurerm_communication_service.main.hostname}"
+}
+
+output "email_sender" {
+  description = "The address the cluster's mail is sent from, on the Azure-managed domain."
+  value       = "DoNotReply@${azurerm_email_communication_service_domain.azure_managed.from_sender_domain}"
+}
