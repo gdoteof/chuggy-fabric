@@ -19,7 +19,7 @@ export ARM_TENANT_ID=$(az account show --query tenantId -o tsv)
 export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 
 cd infra/azure
-terraform init -backend-config=environments/production.backend.hcl
+terraform init -lockfile=readonly -backend-config=environments/production.backend.hcl
 terraform plan -var-file=environments/production.tfvars -out=production.tfplan
 terraform apply production.tfplan
 ```
@@ -31,15 +31,25 @@ it proposes a change.
 **Versions are exact.** `versions.tf`, here and in `infra/cloudflare`, names
 one version of each provider, the one `.terraform.lock.hcl` holds with its
 hashes, and a highest Terraform. `terraform init` installs those builds alone
-and refuses one whose hash differs, `-upgrade` cannot move them, and a newer
-CLI refuses to run. An upgrade is one pull request that changes both files;
-`tests/terraform-pins.py` refuses a range, a pin the lock does not hold, or a
-CLI without a ceiling. `terraform init` accepts a build signed by whatever key
-the registry serves for it, HashiCorp's own providers included, so before the
-lock takes a new build its hashes are checked against checksums the registry
-does not serve: a partner's SHA256SUMS on its own GitHub release, or
-HashiCorp's on releases.hashicorp.com with their signature checked against the
-key Terraform's source carries (`internal/getproviders/public_keys.go`).
+and refuses one whose hash differs, `-upgrade` cannot move them, and an honest
+newer CLI refuses to run; a tampered one would not, so a Terraform binary is
+checked as a provider is. Init with `-lockfile=readonly`: otherwise a download
+writes into the lock every hash the registry's checksums list, other
+platforms' included, so a lock that changes at an unchanged version is
+refused in review. An upgrade is one pull request that changes both files;
+`tests/terraform-pins.py` refuses a range, a pin the lock does not hold, a
+provider the layer does not require, or a CLI without a ceiling.
+
+`terraform init` accepts a build signed by whatever key the registry serves
+for it, HashiCorp's own providers included, so the lock takes a new build only
+once its hashes match a record outside HashiCorp's publishing path. For a
+partner's provider, such as Cloudflare's, that is the SHA256SUMS on the
+publisher's own GitHub release. For HashiCorp's, its SHA256SUMS and their
+signature (key `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`) are that
+path, which HashiCorp's CI breach of 2026-12-05 (HCSEC-2026-64) reached, and a
+signer sets a signature's date: until HashiCorp has rotated the key, the record
+is one made before the breach, such as the same version's lock in unrelated
+public repositories committed earlier, and a version with none is not taken.
 
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the

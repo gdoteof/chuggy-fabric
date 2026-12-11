@@ -1,6 +1,6 @@
 # The Azure environment under infra/azure, and the Cloudflare tokens under
 # infra/cloudflare: that their Terraform is formatted, that each takes one
-# version of each provider and no CLI past its ceiling (terraform-pins.py),
+# version of each provider and has a CLI ceiling (terraform-pins.py),
 # and that its cluster gives pods and services the ranges k3s gives them. The
 # NetworkPolicies under cluster/ name both ranges, and the k3s module's
 # clusterCidr defaults to the first, so a cluster on either addresses pods
