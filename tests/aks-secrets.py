@@ -402,6 +402,22 @@ for subject, namespaces in sorted(secret_readers.readers(rbac).items()):
         if not ({secret_readers.EVERYWHERE, namespace} & permitted.get(subject, set())):
             refuse(f"the AKS layers let {subject} read Secrets in {namespace}, which cluster/aks/secret-readers.json does not allow")
 
+# A reader AKS creates and binds is allowed for AKS's binding alone: a layer
+# that created its ServiceAccount, or bound it, would be given that binding's
+# reach, which neither check above sees as new.
+aks_own = {entry["subject"] for entry in allowlist["readers"] if entry.get("installedBy") == "AKS"}
+for document in everything:
+    kind, metadata = document.get("kind"), document.get("metadata") or {}
+    if kind == "ServiceAccount":
+        key = f"ServiceAccount:{metadata.get('namespace')}/{metadata.get('name')}"
+        if key in aks_own:
+            refuse(f"an AKS layer creates {key}, whose Secret access AKS grants (cluster/aks/secret-readers.json)")
+    elif kind in ("RoleBinding", "ClusterRoleBinding"):
+        for subject in document.get("subjects") or []:
+            key = secret_readers.subject_key(subject, metadata.get("namespace"))
+            if key in aks_own:
+                refuse(f"the {kind} {metadata.get('name')} binds {key}, whose Secret access AKS grants (cluster/aks/secret-readers.json)")
+
 
 def release(chart):
     found = [d for d in everything if d.get("kind") == "HelmRelease" and ((d.get("spec") or {}).get("chart") or {}).get("spec", {}).get("chart") == chart]

@@ -19,7 +19,9 @@ the allowlist says where, and the listing says which.
 THE ALLOWLIST NAMES A SUBJECT AND THE NAMESPACES IT MAY READ IN, "*" for every
 namespace, and why. A ServiceAccount is `ServiceAccount:<namespace>/<name>`, a
 user `User:<name>`, a group `Group:<name>`. An entry allows exactly what it
-names: a cluster-wide reader is refused unless its entry says "*".
+names: a cluster-wide reader is refused unless its entry says "*". An entry
+whose subject AKS creates and binds says `"installedBy": "AKS"`, and
+tests/aks-secrets.py refuses a layer that creates or binds that subject.
 
 WHAT THIS CANNOT SEE: Azure RBAC, which AKS checks before Kubernetes RBAC and
 which is where a person's access to this cluster is granted; who may create a
@@ -123,6 +125,8 @@ def allowed(allowlist):
             or not str(entry.get("why") or "").strip()
         ):
             unreadable(f"the allowlist entry {entry!r} is not a subject, its namespaces and why")
+        if entry.get("installedBy", "AKS") != "AKS":
+            unreadable(f"the allowlist entry for {subject} says installedBy {entry.get('installedBy')!r}, and only AKS is known")
         if subject in allow:
             unreadable(f"the allowlist names {subject} twice")
         allow[subject] = set(namespaces)
