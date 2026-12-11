@@ -13,7 +13,6 @@ provider "azurerm" {
 
   resource_provider_registrations = "core"
   resource_providers_to_register = [
-    "Microsoft.Communication",
     "Microsoft.ContainerRegistry",
     "Microsoft.ContainerService",
     "Microsoft.DBforPostgreSQL",

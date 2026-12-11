@@ -144,11 +144,14 @@ Azure role assignment the account layer makes; anyone else needs one too.
   the storage account or the cluster: a lock also forbids deleting a role
   assignment beneath it, and revoking access must not wait on lifting one.
 
-- Azure Communication Services Email on an Azure-managed domain (`email.tf`),
-  which the cluster's mail goes through as a workload identity, with no SMTP
-  password anywhere. The sender is `email_sender`, a DoNotReply address at
-  azurecomm.net, and Azure holds the domain to 5 messages a minute and 10 an
-  hour across the subscription.
+- The credit milestone's records and alerts (`milestone.tf`): the table
+  `SpendCheck_CL`, kept a year, which the spend check sends each run's
+  records to through a data collection endpoint and rule, as its workload
+  identity; and two Azure Monitor alerts to the operators' action group, one
+  when a watched category dips under $1.50 and one when no record has
+  arrived in 26 hours. The second waits for `spend_check_reporting`, set
+  once the check has sent its first records, since it fires on an empty
+  table. No mail credential exists anywhere: the alerts are Azure Monitor's.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
@@ -168,7 +171,7 @@ List prices in West US 2, before credits:
 | Outbound address | $0.12, one static Standard public IP, which replaced the one AKS made |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
-| Email | $0.00025 a message, nothing idle |
+| Milestone records and alerts | cents: the endpoint and rule are free, the records a few KB a day, and each alert rule about $0.02 |
 
 ## Workload identities
 
@@ -182,7 +185,7 @@ List prices in West US 2, before credits:
 | `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
 | `release-publish` | `chuggy-publish/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
 | `registry-front` | `chuggy-registry/registry-public` | none yet; Repository Reader on the repositories members' runners pull, once the front names them |
-| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; `chuggy-production email sender` on the Communication Services resource |
+| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; Monitoring Metrics Publisher on the spend check's data collection rule, which sends records by it and reads nothing |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
 A mapping added there needs its secret loaded, then its name added here.
@@ -193,8 +196,8 @@ The cluster takes what only Terraform knows from these outputs, never from
 Git. `cluster/aks/settings.py` turns them into the `azure-settings`
 ConfigMap, and its `SETTINGS` is the list of which it reads: the README's
 "Settings from Terraform" section has the table. `storage_account_name`,
-`subscription_id`, `email_endpoint`, `email_sender` and each identity's
-`<name>_client_id` are there for the layers that will read them. The rest are for operators: `loki_container`,
+`subscription_id`, `logs_ingestion_endpoint`, `spend_check_rule_id` and each
+identity's `<name>_client_id` are there for the layers that will read them. The rest are for operators: `loki_container`,
 `postgres_admin_login`, `postgres_admin_password_secret`,
 `oidc_issuer_url`.
 

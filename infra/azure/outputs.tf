@@ -118,12 +118,12 @@ output "registry_front_client_id" {
   value       = azurerm_user_assigned_identity.workload["registry-front"].client_id
 }
 
-output "email_endpoint" {
-  description = "The Communication Services endpoint the cluster sends mail through."
-  value       = "https://${azurerm_communication_service.main.hostname}"
+output "logs_ingestion_endpoint" {
+  description = "The data collection endpoint the cluster's workloads send records to Log Analytics through."
+  value       = azurerm_monitor_data_collection_endpoint.main.logs_ingestion_endpoint
 }
 
-output "email_sender" {
-  description = "The address the cluster's mail is sent from, on the Azure-managed domain."
-  value       = "DoNotReply@${azurerm_email_communication_service_domain.azure_managed.from_sender_domain}"
+output "spend_check_rule_id" {
+  description = "The immutable ID of the data collection rule the spend check's records go in by, as the ingestion API names it."
+  value       = azurerm_monitor_data_collection_rule.spend_check.immutable_id
 }
