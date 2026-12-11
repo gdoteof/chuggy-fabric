@@ -34,6 +34,16 @@
     "type": "string",
     "value": "chuggyadmin"
   },
+  "postgres_backup_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "33333333-3333-3333-3333-333333333333"
+  },
+  "postgres_backup_rule_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "dcr-11111111111111111111111111111111"
+  },
   "postgres_fqdn": {
     "sensitive": false,
     "type": "string",
