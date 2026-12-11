@@ -229,6 +229,46 @@ for output in SETTINGS.values():
 if run_settings("not json").returncode != 2:
     refuse("settings.py does not report input that is not JSON as could-not-run")
 
+# --- the Flux install -------------------------------------------------------
+
+STRICT = "--feature-gates=StrictPostBuildSubstitutions=true"
+
+
+def key(document):
+    metadata = document.get("metadata") or {}
+    return (document.get("kind"), metadata.get("namespace"), metadata.get("name"))
+
+
+installed = subprocess.run(
+    ["kubectl", "kustomize", "--load-restrictor=LoadRestrictionsNone", str(AKS / "flux-system")],
+    capture_output=True,
+    text=True,
+)
+if installed.returncode != 0:
+    refuse(f"cluster/aks/flux-system does not render: {installed.stderr.strip()}")
+else:
+    aks_install = {key(d): d for d in yaml.safe_load_all(installed.stdout) if d}
+    vendored = {
+        key(d): d
+        for d in yaml.safe_load_all((ROOT / "cluster" / "flux-system" / "gotk-components.yaml").read_text())
+        if d
+    }
+    if set(aks_install) != set(vendored):
+        refuse("cluster/aks/flux-system does not render the objects gtr's Flux install holds, and only them")
+    controller = ("Deployment", "flux-system", "kustomize-controller")
+    for object_key in set(aks_install) & set(vendored):
+        if object_key == controller:
+            continue
+        if aks_install[object_key] != vendored[object_key]:
+            refuse(f"cluster/aks/flux-system changes {object_key}, not only kustomize-controller's arguments")
+    containers = ((((aks_install.get(controller) or {}).get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+    args = containers[0].get("args") or []
+    vendored_args = ((((vendored.get(controller) or {}).get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers", [{}])[0].get("args") or []
+    if STRICT not in args:
+        refuse("AKS's kustomize-controller runs without strict post-build substitution")
+    if [a for a in args if a != STRICT] != vendored_args:
+        refuse("cluster/aks/flux-system changes kustomize-controller's arguments beyond strict substitution")
+
 # --- the root and the layers ------------------------------------------------
 
 bootstrap = [document for document in yaml.safe_load_all((AKS / "bootstrap.yaml").read_text()) if document]

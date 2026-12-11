@@ -1476,7 +1476,10 @@ empty or sensitive: a credential goes in a Secret.
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. A managed identity's
-client ID is one row each, added with the workload that federates with it. The ConfigMap is created again whenever an output changes.
+client ID is one row each, added with the workload that federates with it.
+`settings.py`'s output is applied again whenever an output changes, with
+`--force-conflicts`: it is the authority for every key it renders, and takes
+such a key over from the seed below.
 
 A setting can reach the cluster before the change adding its row merges, so a
 layer that names it does not fail between the two. Such a setting is applied
@@ -1485,7 +1488,10 @@ which leaves it out, does not remove it:
 
     kubectl apply --server-side --field-manager=azure-settings-seed -f <ConfigMap>
 
-Once its row is in `SETTINGS`, both managers own it and nothing more is needed.
+Once its row is in `SETTINGS`, the seed lets go of it: apply the seed's
+ConfigMap under `azure-settings-seed` again without that key. A key no manager
+owns any longer is removed, so a setting dropped from `SETTINGS` and from the
+seed leaves the ConfigMap, and a layer still naming it fails.
 
 Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
 `${...}` that names no setting fails the layer: a Grafana dashboard's
@@ -1511,7 +1517,10 @@ reach. A row added here is read only once its secret is loaded and its name is
 added there; until then its ExternalSecret fails to sync. The
 ClusterSecretStore `key-vault` reads `KEY_VAULT_URI` as that identity, and
 serves only the namespaces below: an ExternalSecret anywhere else is refused,
-since it would read any secret the table names.
+since it would read any secret the table names. For the same reason, no
+namespace role may create an ExternalSecret: the chart's aggregation into `edit`
+and `admin` is off, so only a cluster administrator, or the controller for a
+ClusterExternalSecret, makes one.
 
 Each Secret is a ClusterExternalSecret, which makes its ExternalSecret in the
 namespace once a layer has made the namespace: until then there is nothing to
@@ -1631,7 +1640,7 @@ the same way before the layer that reads it.
       kubectl apply --server-side -f -
     tofu -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
-      kubectl apply --server-side -f -
+      kubectl apply --server-side --force-conflicts -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
 
 The `secrets` layer writes `cloudflared-tunnel` once the `tunnel` layer has
@@ -1647,7 +1656,10 @@ ConfigMap:
     flux diff kustomization secrets --path ./cluster/aks/secrets
 
 A new Flux release is the first command again, and a change to
-`bootstrap.yaml` the last: no Flux object applies either.
+`bootstrap.yaml` the last: no Flux object applies either. Applying
+`cluster/flux-system/gotk-components.yaml` itself, as gtr's bootstrap does,
+replaces kustomize-controller's arguments and drops strict substitution; the
+`aks-entry-point` check holds `cluster/aks/flux-system/` to the gate.
 
 ## Monitoring
 

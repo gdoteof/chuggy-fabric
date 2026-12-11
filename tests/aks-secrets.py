@@ -177,6 +177,13 @@ else:
         refuse("the controller's pod is not labelled for the workload identity webhook")
     if account.get("create") is False:
         refuse("the chart does not create the controller's service account")
+    rbac = values.get("rbac") or {}
+    for role in ("Edit", "Admin"):
+        if rbac.get(f"aggregateTo{role}") is not False:
+            refuse(
+                f"the chart aggregates ExternalSecret creation into every namespace's `{role.lower()}` role: "
+                "an ExternalSecret in one namespace reads what the mapping gives any other"
+            )
 
 # --- the store and the mapping ----------------------------------------------
 
