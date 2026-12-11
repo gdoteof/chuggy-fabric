@@ -1,0 +1,27 @@
+# What the `postgres-backup` layer applies on AKS: the daily copy of the Azure
+# Postgres stored in Cloudflare R2, and the Job that restores the newest one
+# into a scratch database (README.md, "Postgres backup"). Every manifest here,
+# the scripts and the recipients they read, and nothing else: r2/ is the
+# bucket's configuration, which an operator sets in Cloudflare.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - backup.yaml
+  - restore.yaml
+# Named for its content, so a CronJob's next run reads the scripts it was
+# rendered with.
+configMapGenerator:
+  - name: postgres-backup
+    namespace: postgres-backup
+    files:
+      - fetch-age.sh
+      - dump.sh
+      - encrypt.sh
+      - upload.sh
+      - download.sh
+      - restore.sh
+      - recipients.txt
+    options:
+      # Shell's `${...}` is the script's, not a setting for Flux to empty.
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

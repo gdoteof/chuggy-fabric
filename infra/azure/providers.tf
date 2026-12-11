@@ -16,7 +16,10 @@ provider "azurerm" {
     "Microsoft.ContainerRegistry",
     "Microsoft.ContainerService",
     "Microsoft.DBforPostgreSQL",
-    "Microsoft.Insights",
+    # Lower case: the API names this one `microsoft.insights`, and the
+    # provider matches the name it is given against that exactly, skipping
+    # the registration when they differ.
+    "microsoft.insights",
     "Microsoft.KeyVault",
     "Microsoft.OperationalInsights",
   ]

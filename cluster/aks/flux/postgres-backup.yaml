@@ -1,0 +1,25 @@
+# What cluster/aks/postgres-backup/ declares: the daily copy of the Azure
+# Postgres stored in Cloudflare R2, and the restore an operator rehearses.
+#
+# A LAYER OF ITS OWN, AND NOTHING DEPENDS ON IT: its Jobs read Secrets the
+# `secrets` layer writes from the Key Vault, and a run without them fails and
+# holds nothing else.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: postgres-backup
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/postgres-backup
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings
