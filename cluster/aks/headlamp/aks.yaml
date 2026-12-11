@@ -1,0 +1,60 @@
+# What AKS changes in gtr's Headlamp.
+#
+# THE API SERVER NAMES A PERSON `aks:jwt:chuggy:<sub>`. AKS requires the
+# prefix `aks:jwt:` on every username and group its JWT authenticator maps,
+# so the binding names gtr's users under it. The authenticator itself is an
+# Azure resource, not a manifest; README.md, "The AKS cluster", gives the
+# command that adds it. Until it is added, Headlamp signs a person in and the
+# API server refuses every request they make.
+#
+# TWO PODS, EACH BROWSER HELD TO ONE. Headlamp keeps a sign-in's state and
+# PKCE verifier, and every refresh token, in its own memory
+# (backend/cmd/headlamp.go, `oauthRequestMap`), so a callback that reaches
+# the other pod fails. Traefik's cookie sends a browser back to the pod it
+# reached first; a person whose pod goes is sent through Hydra again by
+# auto-login. Requests and limits are gdoteof/chuggy-fabric#614's.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: headlamp
+  namespace: headlamp
+spec:
+  values:
+    replicaCount: 2
+    service:
+      annotations:
+        traefik.ingress.kubernetes.io/service.sticky.cookie: "true"
+        traefik.ingress.kubernetes.io/service.sticky.cookie.name: headlamp-pod
+        traefik.ingress.kubernetes.io/service.sticky.cookie.secure: "true"
+        traefik.ingress.kubernetes.io/service.sticky.cookie.httponly: "true"
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: headlamp
+            app.kubernetes.io/instance: headlamp
+        matchLabelKeys: [pod-template-hash]
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests: { cpu: 10m, memory: 96Mi }
+      limits: { memory: 512Mi }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chuggy-company-view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: aks:jwt:chuggy:a2a3d0ec-a83b-4d5a-9b76-fc27b3d259aa
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: aks:jwt:chuggy:1199ee01-08f3-4594-b765-01fd3710e2a4
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: aks:jwt:chuggy:74c80ced-cccd-4b92-8e81-aaa3ea6cda89
