@@ -1407,6 +1407,7 @@ def aks_cases(aks):
     # type, is a link to it. Neither is taken.
     aks.raw("aks-handoff-file-named-as-a-directory", [("d/", tarfile.REGTYPE, b"00000001000\0"), ("key", tarfile.SYMTYPE, b"00000000000\0")], "is not a directory of regular files")
     aks.raw("aks-handoff-file-naming-a-link", [("release.json", tarfile.REGTYPE, b"00000000000\0"), ("key", tarfile.REGTYPE, b"00000000000\0", b"release.json")], "is not a directory of regular files")
+    aks.raw("aks-handoff-long-name-last", [("release.json", tarfile.REGTYPE, b"00000000000\0"), ("x", tarfile.GNUTYPE_LONGNAME, b"00000000000\0")], "is not a directory of regular files", tail=b"")
     aks.raw("aks-handoff-past-its-end", [("release.json", tarfile.REGTYPE, b"00000001000\0")], "is not a directory of regular files", tail=b"")
     aks.raw("aks-handoff-size-spaced", [("release.json", tarfile.REGTYPE, b"  0000000\0 \0"), ("key.json", tarfile.REGTYPE, b"00000000000 ")], None)
 

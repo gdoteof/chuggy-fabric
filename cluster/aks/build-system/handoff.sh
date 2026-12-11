@@ -149,6 +149,7 @@ entries() {
     fi
     at=$((at + $3))
   done
+  [ -z "$long" ] || echo "type 0 0 0 a-long-name-of-no-entry"
   [ $((bytes % 512)) -eq 0 ] || echo "type 0 0 0 an-archive-of-a-part-block"
 }
 
