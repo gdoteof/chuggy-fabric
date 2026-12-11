@@ -23,7 +23,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 resource_group=chuggy-production
 cluster=chuggy-production
-vault=chuggy-production
+vault=chuggy-production-kv
 egress=chuggy-production-egress
 account_name=Chuggy
 # The spend check's image, which the cluster already runs.

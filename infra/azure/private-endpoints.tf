@@ -6,7 +6,7 @@
 # restricted, can still open them, and the activity log records it.
 #
 # Each private DNS zone is linked to the network, so a name such as
-# chuggy-production.vault.azure.net resolves, inside it, through the
+# chuggy-production-kv.vault.azure.net resolves, inside it, through the
 # privatelink zone to the endpoint's address. Outside it, the same name
 # resolves to the public endpoint as before.
 resource "azurerm_subnet" "endpoints" {

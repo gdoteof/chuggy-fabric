@@ -1772,7 +1772,7 @@ same one. The admit key in the vault is the one gtr's host signs with,
 on the App, goes into both, never printed; the vault's from where it was
 downloaded, from an operator's address:
 
-    az keyvault secret set --vault-name chuggy-production \
+    az keyvault secret set --vault-name chuggy-production-kv \
       --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
 
 The old key is deleted from the App only once both hold the new one: until
@@ -1883,7 +1883,7 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   under their taint too.
 - **Log retention.** 90 days, against gtr's 15, so a log is still there as
   audit evidence a quarter on. What it costs is the Blob it fills, $0.023 a
-  GB-month for Hot ZRS in westus2 (Azure's retail price list, 2026-12-11). gtr
+  GB-month for Hot ZRS in centralus (Azure's retail price list, 2026-12-11). gtr
   sized Loki's disk at 20Gi for 15 days, at most 1.33 GiB of stored chunks a
   day; at that rate 90 days hold 120 GiB, about **$0.10 a day**, $3 a month,
   before transactions. That is a bound read off gtr's sizing, not a
@@ -2225,7 +2225,7 @@ config file and not Cloudflare's dashboard. The tunnel's token is in the Key
 Vault as `cloudflared-tunnel-token`, loaded without being printed:
 
     cloudflared tunnel token chuggy-production |
-      az keyvault secret set --vault-name chuggy-production \
+      az keyvault secret set --vault-name chuggy-production-kv \
         --name cloudflared-tunnel-token --file /dev/stdin --output none
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
@@ -2234,7 +2234,7 @@ gtr's, generated as `cluster/apps/ory-namespace.yaml` generates them: hex for
 a password, which the DSN carries unescaped, and exactly 32 characters for
 Kratos's cipher key, without a newline:
 
-    vault() { tr -d '\n' | az keyvault secret set --vault-name chuggy-production \
+    vault() { tr -d '\n' | az keyvault secret set --vault-name chuggy-production-kv \
       --name "$1" --file /dev/stdin --output none; }
     for name in hydra-owner-password hydra-app-password kratos-owner-password \
         kratos-app-password keto-owner-password keto-app-password; do

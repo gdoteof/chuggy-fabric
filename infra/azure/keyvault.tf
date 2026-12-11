@@ -2,8 +2,11 @@
 # an Azure role assignment: superadmins hold Key Vault Secrets Officer over the
 # subscription from the account layer, and each workload identity is granted
 # only the secrets it reads, beside that identity.
+#
+# Its name is not local.name, which a deleted vault holds under purge
+# protection until 2027-03-11, and a vault's name is global.
 resource "azurerm_key_vault" "main" {
-  name                = local.name
+  name                = "${local.name}-kv"
   resource_group_name = azurerm_resource_group.main.name
   location            = var.location
   tenant_id           = data.azurerm_client_config.current.tenant_id
