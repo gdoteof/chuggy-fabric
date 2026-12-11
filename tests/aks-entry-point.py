@@ -46,7 +46,8 @@ Ory's generated configuration is gtr's, byte for byte, and its pods run as
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
 the webhook. The spend check runs likewise as `spend-check` in `milestone`,
-annotated with SPEND_CHECK_CLIENT_ID, and is given SUBSCRIPTION_ID. Alloy
+annotated with SPEND_CHECK_CLIENT_ID, and is given SUBSCRIPTION_ID,
+LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID. Alloy
 tolerates the build pools' taint. Headlamp's binding names
 users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
@@ -479,7 +480,8 @@ spread("Loki", dig(loki, "singleBinary") or {})
 
 # The spend check reads cost as the identity Terraform federates with the
 # service account `spend-check` in `milestone`, from pods labelled for the
-# webhook, and reads the subscription SUBSCRIPTION_ID names.
+# webhook, reads the subscription SUBSCRIPTION_ID names, and sends its records
+# by the rule SPEND_CHECK_RULE_ID through LOGS_INGESTION_ENDPOINT.
 account = one("ServiceAccount", "milestone", "spend-check")
 if dig(account, "metadata", "annotations") != {"azure.workload.identity/client-id": "${SPEND_CHECK_CLIENT_ID}"}:
     refuse("ServiceAccount milestone/spend-check is not annotated with SPEND_CHECK_CLIENT_ID alone")
@@ -488,11 +490,12 @@ if dig(pod, "spec", "serviceAccountName") != "spend-check":
     refuse("the spend check does not run as the service account spend-check")
 if dig(pod, "metadata", "labels", "azure.workload.identity/use") != "true":
     refuse("the spend check's pods are not labelled for workload identity")
-if not any(
-    {"name": "SUBSCRIPTION_ID", "value": "${SUBSCRIPTION_ID}"} in (container.get("env") or [])
-    for container in dig(pod, "spec", "containers") or []
-):
-    refuse("the spend check is not given SUBSCRIPTION_ID")
+for variable in ("SUBSCRIPTION_ID", "LOGS_INGESTION_ENDPOINT", "SPEND_CHECK_RULE_ID"):
+    if not any(
+        {"name": variable, "value": "${" + variable + "}"} in (container.get("env") or [])
+        for container in dig(pod, "spec", "containers") or []
+    ):
+        refuse(f"the spend check is not given {variable}")
 
 # Alloy on every node, the build pools' under their taint too.
 builder = {"key": "chuggy.dev/node-role", "value": "builder", "effect": "NoSchedule"}
