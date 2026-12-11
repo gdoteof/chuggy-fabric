@@ -89,6 +89,12 @@ resource "azurerm_kubernetes_cluster" "main" {
     max_count                   = var.core_max_count
     tags                        = local.tags
 
+    # What manifests pin to a node that does not evaporate. Every core node
+    # is one: the autoscaler removes them only by draining.
+    node_labels = {
+      "chuggy.dev/durable" = "true"
+    }
+
     upgrade_settings {
       max_surge = "10%"
     }
@@ -110,6 +116,12 @@ resource "azurerm_kubernetes_cluster" "main" {
   }
 
   tags = local.tags
+
+  # Making the cluster again would change its OIDC issuer, and with it break
+  # every workload identity's federation.
+  lifecycle {
+    prevent_destroy = true
+  }
 
   depends_on = [azurerm_role_assignment.aks_nodes_subnet]
 }

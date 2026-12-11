@@ -61,11 +61,18 @@ Azure role assignment the account layer makes; anyone else needs one too.
   - Outbound traffic through the cluster's load balancer. Inbound traffic
     comes through the Cloudflare tunnel, not the load balancer.
 - A Container Registry, Premium tier, zone-redundant, with no admin user and
-  no anonymous pulls. The cluster's nodes pull as its kubelet identity.
-  Untagged manifests are deleted after seven days.
+  no anonymous pulls. Access is granted per repository (ABAC): the cluster's
+  nodes read every repository as its kubelet identity, and each pushing
+  identity writes only the repositories named in its grant. Owner over the
+  subscription reaches no repository under ABAC: superadmins list, pull, push
+  and delete through two registry data roles the account layer grants them.
+  There is no
+  retention policy: it would delete untagged manifests the cluster pulls by
+  digest, and it skips the OCI media types every image here uses.
 - A Key Vault that decides access by Azure role alone, with purge protection.
   Superadmins hold Key Vault Secrets Officer over the subscription from the
-  account layer; each workload identity is granted only the secrets it reads.
+  account layer; each workload identity is granted only the secrets it reads,
+  one role assignment a secret.
 - A storage account (StorageV2, zone-redundant) that accepts no shared key and
   serves nothing anonymously, with one container, `loki`.
 - Postgres 18 Flexible Server, General Purpose `D2ds_v5`, in zone 1, reached
@@ -74,8 +81,23 @@ Azure role assignment the account layer makes; anyone else needs one too.
   migrations make. It runs without a standby until `postgres_standby_zone`
   is set: Microsoft has yet to allow a zone-redundant standby for this
   subscription in West US 2.
-- A Log Analytics workspace keeping 30 days of the Kubernetes API's audit log
-  (`kube-audit-admin`, which leaves out reads) and Postgres's logs.
+- A Log Analytics workspace keeping 30 days of audit logs:
+  - the Kubernetes API's (`kube-audit-admin`, which leaves out reads);
+  - Postgres's, with pgaudit logging DDL and role changes;
+  - every Key Vault secret access;
+  - the Container Registry's sign-ins and repository events.
+
+  Its intake, audit logs included, stops past `log_daily_quota_gb`, 5 GB,
+  until the workspace's daily reset at 08:00 UTC. The AKS audit log alone is
+  about 1.5 GB a day.
+- Postgres accepts SCRAM passwords only, not md5.
+- `prevent_destroy` on the cluster, the registry, the vault, the storage
+  account, the Postgres server and the audit workspace: a plan that would
+  replace one fails instead.
+- A delete lock on the cluster, the Postgres server and the audit workspace,
+  which stops the portal and the CLI as well (`locks.tf`). Not on the vault,
+  the registry or the storage account: a lock also forbids deleting a role
+  assignment beneath it, and revoking access must not wait on lifting one.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
@@ -90,21 +112,37 @@ List prices in West US 2, before credits:
 |---|---|
 | Container Registry, Premium | $1.67, plus $0.10 a GiB a month stored |
 | Postgres, 2 vCores | $4.27, plus storage at about $0.12 for 32 GiB |
-| Log Analytics | $2.30 a GiB ingested; the first 31 days kept are free |
+| Log Analytics | $2.30 a GiB ingested, about 1.2 GiB a day so far; the first 31 days kept are free |
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
+
+## Workload identities
+
+`identities.tf` makes one Entra identity for each workload that calls Azure. Each is federated with a single Kubernetes service account, and holds only the roles listed here.
+
+| Identity | Service account | Role |
+|---|---|---|
+| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and no other |
+| `token-minter` | `github-app-token-minter/minter` | none yet; read on the App key secrets once they exist |
+| `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
+| `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
+| `release-publish` | `chuggy-release/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
+| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests |
+
+`external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
+A mapping added there needs its secret loaded, then its name added here.
 
 ## Settings the cluster reads from here
 
 The cluster takes what only Terraform knows from these outputs, never from
-Git: `registry_login_server`, `key_vault_uri`, `storage_blob_endpoint`,
-`storage_account_name`, `loki_container`, `postgres_host`,
-`postgres_admin_login`, `postgres_admin_password_secret` and
+Git. `cluster/aks/settings.py` turns them into the `azure-settings`
+ConfigMap, and its `SETTINGS` is the list of which it reads: the README's
+"Settings from Terraform" section has the table. `storage_account_name`,
+`subscription_id` and each identity's `<name>_client_id` are there for the
+layers that will read them. The rest are for operators: `loki_container`,
+`postgres_admin_login`, `postgres_admin_password_secret`,
 `oidc_issuer_url`.
 
 ## Not yet here
 
-The managed identities workloads sign in as, with their federated
-credentials and role assignments: they are added beside each workload once
-its namespace and service account exist. A pool for hosted workers, which run
-on x86.
+A pool for hosted workers, which run on x86.
