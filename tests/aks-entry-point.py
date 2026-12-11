@@ -57,11 +57,13 @@ which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
 one.
 
-NO KEY HAS WHITESPACE IN IT. No field, label, annotation or data key of any
-kind does, so a key that does is YAML read otherwise than written: in a flow
-mapping, `{ description: An image, with no tag. }` is a description and a key
-`with no tag.`, which kustomize renders and the API server's schema refuses,
-the whole layer with it.
+NO KEY HAS WHITESPACE IN IT, OR IS NOT A STRING. No field, label, annotation
+or data key of any kind does, so a key that does is YAML read otherwise than
+written: in a flow mapping, `{ description: An image, with no tag. }` is a
+description and a key `with no tag.`, which kustomize renders and the API
+server's schema refuses, the whole layer with it. A HelmRelease's values are
+the chart's and not read. tests/aks-flow-mappings.py refuses such an entry in
+the files themselves, one word or several.
 
 WHAT THIS CANNOT SEE: the Traefik chart's render, which is helm-controller's;
 that AKS accepts any of it, which is a server-side dry run against the
@@ -344,7 +346,8 @@ for layer, rendered_layer in documents.items():
 
 
 def spaced_keys(value, path):
-    """Each key under VALUE with whitespace in it, by its path."""
+    """Each key under VALUE with whitespace in it, or that is not a string,
+    by its path."""
     if isinstance(value, dict):
         for key, inner in value.items():
             if not isinstance(key, str) or any(c.isspace() for c in key):
@@ -357,8 +360,14 @@ def spaced_keys(value, path):
 
 for layer, rendered_layer in documents.items():
     for document in rendered_layer:
-        for key in spaced_keys(document, ""):
-            refuse(f"layer {layer}: {document.get('kind')} {(document.get('metadata') or {}).get('namespace') or ''}/{(document.get('metadata') or {}).get('name')} has the key {key}, which no Kubernetes field, label or data key is")
+        # A chart's values are the chart's to name, a Grafana dashboard's
+        # `Value #A` among them.
+        held = {k: v for k, v in document.items() if k != "spec"}
+        spec = document.get("spec")
+        if isinstance(spec, dict):
+            held["spec"] = {k: v for k, v in spec.items() if not (document.get("kind") == "HelmRelease" and k == "values")}
+        for key in spaced_keys(held, ""):
+            refuse(f"layer {layer}: {name(document)} has the key {key}, which no Kubernetes field, label or data key is")
 
 everything = [document for rendered_layer in documents.values() for document in rendered_layer]
 

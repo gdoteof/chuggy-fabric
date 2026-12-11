@@ -525,6 +525,7 @@
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
+        aks-flow-mappings = import ./tests/aks-flow-mappings.nix { inherit pkgs; };
 
         # And its Secrets: each one a workload there reads is written from the
         # Key Vault, as gtr's workloads read it.
