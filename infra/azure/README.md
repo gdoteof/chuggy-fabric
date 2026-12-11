@@ -185,7 +185,7 @@ List prices in West US 2, before credits:
 | `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
 | `release-publish` | `chuggy-publish/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
 | `registry-front` | `chuggy-registry/registry-public` | none yet; Repository Reader on the repositories members' runners pull, once the front names them |
-| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; Monitoring Metrics Publisher on the spend check's data collection rule, which sends records by it and reads nothing |
+| `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; `chuggy-production records writer` on the spend check's data collection rule, `Microsoft.Insights/Telemetry/Write` alone, which sends records by it and reads nothing |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
 A mapping added there needs its secret loaded, then its name added here.

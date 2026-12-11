@@ -26,7 +26,9 @@ resource "azurerm_log_analytics_workspace_table_custom_log" "spend_check" {
   description  = "The milestone spend check's daily records: each category's cost a settled day and its run of days at $1 or more."
   plan         = "Analytics"
 
-  retention_in_days       = var.log_retention_days
+  # Searchable the whole year, so a 60-day run can be shown with a plain
+  # query. A few KB a day costs nothing.
+  retention_in_days       = 365
   total_retention_in_days = 365
 
   # The table's type names spell `dateTime` where the rule's spell `datetime`.
@@ -82,23 +84,40 @@ resource "azurerm_monitor_data_collection_rule" "spend_check" {
     streams       = ["Custom-SpendCheck_CL"]
     destinations  = ["workspace"]
     output_stream = "Custom-SpendCheck_CL"
-    transform_kql = "source"
+    # The alerts' windows run on TimeGenerated, so it is when the record
+    # arrived, whatever the sender wrote.
+    transform_kql = "source | extend TimeGenerated = now()"
   }
 
   depends_on = [azurerm_log_analytics_workspace_table_custom_log.spend_check]
 }
 
 # Sending records by this rule, and nothing else: no read of the workspace.
+# Monitoring Metrics Publisher would also carry Microsoft.Support/*.
+resource "azurerm_role_definition" "records_writer" {
+  name        = "${local.name} records writer"
+  scope       = azurerm_resource_group.main.id
+  description = "Sends records through a data collection rule, and nothing else."
+
+  permissions {
+    data_actions = ["Microsoft.Insights/Telemetry/Write"]
+  }
+
+  assignable_scopes = [azurerm_resource_group.main.id]
+}
+
 resource "azurerm_role_assignment" "spend_check_records" {
-  scope                = azurerm_monitor_data_collection_rule.spend_check.id
-  role_definition_name = "Monitoring Metrics Publisher"
-  principal_id         = azurerm_user_assigned_identity.workload["spend-check"].principal_id
-  principal_type       = "ServicePrincipal"
+  scope              = azurerm_monitor_data_collection_rule.spend_check.id
+  role_definition_id = azurerm_role_definition.records_writer.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.workload["spend-check"].principal_id
+  principal_type     = "ServicePrincipal"
 }
 
 # A watched category spent under $1.50 on a settled day: under $1 has
-# restarted its run. Each record is counted in the hour it arrives, and the
-# alert names the category.
+# restarted its run. Each evaluation looks back three hours, so a late or
+# missed one still sees a record, and a category is mailed at most once in
+# six hours, twice the lookback, however many evaluations see it; the check
+# runs once a day. The alert names the category.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
   name                = "${local.name}-spend-dip"
   resource_group_name = azurerm_resource_group.main.name
@@ -107,13 +126,14 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
   severity            = 1
   scopes              = [azurerm_log_analytics_workspace.main.id]
 
-  evaluation_frequency = "PT1H"
-  window_duration      = "PT2H"
+  evaluation_frequency              = "PT1H"
+  window_duration                   = "PT3H"
+  mute_actions_after_alert_duration = "PT6H"
 
   criteria {
     query                   = <<-KQL
       SpendCheck_CL
-      | where ingestion_time() > ago(1h)
+      | where ingestion_time() > ago(3h)
       | where Dip
       | project TimeGenerated, Day, Category, CostUsd, Run
     KQL
@@ -136,8 +156,9 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
   tags       = local.tags
 }
 
-# No record has arrived in 26 hours: the daily run failed, did not run, or
-# could not send. On until the check reports, it would fire on the empty
+# No well-formed record of a watched category has arrived in 26 hours: the
+# daily run failed, did not run, could not send, or sent rows the rule could
+# not fill, which would otherwise hide a dip. On until the check reports, it would fire on the empty
 # table, so var.spend_check_reporting turns it on.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_missing" {
   name                = "${local.name}-spend-check-missing"
@@ -156,6 +177,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_missing" 
     query                   = <<-KQL
       SpendCheck_CL
       | where ingestion_time() > ago(26h)
+      | where Watched and isnotnull(Dip) and isnotnull(CostUsd) and isnotnull(Day)
     KQL
     time_aggregation_method = "Count"
     operator                = "LessThan"
