@@ -455,13 +455,13 @@ spec:
     - name: named
       expression: >-
         {
-          "chuggy": dyn({"subjects": ["release", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract"], "address": "url", "commit": "commit", "inputs": ""}),
-          "fabric-release": dyn({"subjects": ["release"], "address": "manifests-url", "commit": "manifests-commit", "inputs": ""}),
-          "chuggy-worker": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/chat"], "address": "url", "commit": "commit", "inputs": "fabric.chuggy.dev/worker-inputs"}),
-          "chug-gy": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/web"], "address": "url", "commit": "commit", "inputs": ""}),
-          "chuggy-docs": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs"], "address": "url", "commit": "commit", "inputs": "fabric.chuggy.dev/docs-inputs"}),
-          "chuggy-linux": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release"], "address": "url", "commit": "commit", "inputs": ""}),
-          "chuggy-darwin": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release"], "address": "url", "commit": "commit", "inputs": ""})
+          "chuggy": dyn({"subjects": dyn(["release", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("")}),
+          "fabric-release": dyn({"subjects": dyn(["release"]), "address": dyn("manifests-url"), "commit": dyn("manifests-commit"), "inputs": dyn("")}),
+          "chuggy-worker": dyn({"subjects": dyn(["${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/chat"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("fabric.chuggy.dev/worker-inputs")}),
+          "chug-gy": dyn({"subjects": dyn(["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/web"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("")}),
+          "chuggy-docs": dyn({"subjects": dyn(["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("fabric.chuggy.dev/docs-inputs")}),
+          "chuggy-linux": dyn({"subjects": dyn(["${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("")}),
+          "chuggy-darwin": dyn({"subjects": dyn(["${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release"]), "address": dyn("url"), "commit": dyn("commit"), "inputs": dyn("")})
         }[params.metadata.name]
   validations:
     - expression: >-

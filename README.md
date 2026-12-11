@@ -1469,7 +1469,10 @@ renders `cluster/flux/` and every directory its layers name at `<base>` and at
 `HEAD`, and compares them, the install and generated sources' inputs, and the
 files `fabric-release` keeps, byte for byte. `nix build
 .#checks.x86_64-linux.aks-entry-point` renders the entry point and every layer
-in it against `tests/aks-tofu-output.json`, a sample of the outputs below.
+in it against `tests/aks-tofu-output.json`, a sample of the outputs below, and
+`aks-admission-policies` creates every admission policy and binding they render
+in a kube-apiserver of the cluster's minor version, which compiles their CEL as
+AKS's does.
 
 ### Settings from Terraform
 

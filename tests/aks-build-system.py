@@ -49,8 +49,9 @@ row for row.
 WHAT THIS CANNOT SEE: Azure's role assignments themselves, which Terraform
 makes from that file (infra/azure/registry.tf); RBAC AKS itself binds, among
 it the aggregation of `tekton-aggregate-edit` into `edit`, which is bound to
-people and not to anything here; and that a policy's CEL means what it says,
-which is the API server's.
+people and not to anything here; and that a policy's CEL compiles, which
+tests/aks-admission-policies.py holds, or means what it says, which is the API
+server's.
 """
 
 import ipaddress

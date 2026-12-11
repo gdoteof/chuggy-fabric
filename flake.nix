@@ -552,6 +552,11 @@
         # registry repositories its own.
         aks-build-system = import ./tests/aks-build-system.nix { inherit pkgs; };
 
+        # And every admission policy its layers render, created in a
+        # kube-apiserver of its minor version, which compiles their CEL as
+        # AKS's does.
+        aks-admission-policies = import ./tests/aks-admission-policies.nix { inherit pkgs; };
+
         # And the credit milestone's spend check, the script its pod runs,
         # over Cost Management responses: a dip, a day posting late, a
         # category missing and a run restarting.
