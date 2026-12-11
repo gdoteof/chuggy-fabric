@@ -7,8 +7,8 @@
 #
 # R2's S3 credential is the token's ID and the SHA-256, in hex, of its value.
 # Each goes from here into the Key Vault, which the secrets layer maps into
-# postgres-backup-r2; nobody reads it on the way. To rotate it:
-# terraform apply -replace=cloudflare_account_token.postgres_backup.
+# postgres-backup-r2; nobody reads it on the way. Rotating it (README.md)
+# makes the new token before deleting the old.
 
 data "cloudflare_account_api_token_permission_groups_list" "bucket_item_write" {
   account_id = local.account_id
@@ -33,6 +33,10 @@ resource "cloudflare_account_token" "postgres_backup" {
     request_ip = {
       in = ["${data.azurerm_public_ip.egress.ip_address}/32"]
     }
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 

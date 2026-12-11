@@ -1,5 +1,7 @@
 # A delete lock on what holds state Terraform cannot make again and that
-# nothing is granted on: the Postgres server and the audit workspace.
+# nothing is granted on: the Postgres server and the audit workspace; and the
+# cluster's egress address, which Cloudflare tokens admit (aks.tf), and on
+# which only the cluster's own identity is granted.
 # prevent_destroy stops a Terraform plan; a lock also stops the portal and the
 # CLI. Lifting one is a change here.
 #
@@ -19,6 +21,7 @@ locals {
   locked = {
     postgres  = azurerm_postgresql_flexible_server.main.id
     audit-log = azurerm_log_analytics_workspace.main.id
+    egress    = azurerm_public_ip.egress.id
   }
 }
 

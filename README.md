@@ -1619,7 +1619,7 @@ there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes
 none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
 the Job that sets it. The three `postgres-backup-r2-*` are
-the R2 credential that section says how to load.
+the R2 credential, which `infra/cloudflare` writes.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
