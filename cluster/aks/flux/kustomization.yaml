@@ -14,6 +14,7 @@ kind: Kustomization
 resources:
   - external-secrets.yaml
   - headlamp.yaml
+  - milestone.yaml
   - monitoring.yaml
   - ory.yaml
   - platform.yaml

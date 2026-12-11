@@ -1,0 +1,120 @@
+# The credit milestone's spend check: once a day, the cost of each service
+# category on the last settled day, and its run of days at or above $1, from
+# the Cost Management query API. What it reads, prints and mails is
+# spend-check.py's header; README.md, "The credit milestone", says why.
+#
+# IT SIGNS IN AS THE SERVICE ACCOUNT `spend-check` IN `milestone`, which
+# Terraform federates with an identity that reads the subscription's cost and
+# nothing else (infra/azure/identities.tf), and whose client ID is
+# SPEND_CHECK_CLIENT_ID. The webhook mounts the token for a pod labelled
+# `azure.workload.identity/use` and names the identity from the annotation.
+#
+# THE MAIL GOES THROUGH A RELAY whose address, account and recipients are the
+# Secret `spend-check-mail`, which the `secrets` layer writes from the Key
+# Vault (../secrets/milestone.yaml). Until it is there the pod does not start,
+# and the run is not recorded either.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: milestone
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spend-check
+  namespace: milestone
+  annotations:
+    azure.workload.identity/client-id: "${SPEND_CHECK_CLIENT_ID}"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: spend-check
+  namespace: milestone
+spec:
+  # Midday UTC, long after the day the check reads, three days back, has
+  # posted.
+  schedule: "0 12 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A run missed by more than this is the next day's: each settled day is
+  # read as the last one once, so a missed day's dip is not mailed.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: spend-check
+            azure.workload.identity/use: "true"
+        spec:
+          serviceAccountName: spend-check
+          # The webhook projects its own token for Entra; the pod does not
+          # call the Kubernetes API.
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: spend-check
+              image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+              command: [python3, -I, /opt/spend-check/spend-check.py]
+              env:
+                - name: SUBSCRIPTION_ID
+                  value: "${SUBSCRIPTION_ID}"
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: MAIL_SERVER
+                  valueFrom:
+                    secretKeyRef: { name: spend-check-mail, key: server }
+                - name: MAIL_USERNAME
+                  valueFrom:
+                    secretKeyRef: { name: spend-check-mail, key: username }
+                - name: MAIL_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: spend-check-mail, key: password }
+                - name: MAIL_FROM
+                  valueFrom:
+                    secretKeyRef: { name: spend-check-mail, key: from }
+                - name: MAIL_TO
+                  valueFrom:
+                    secretKeyRef: { name: spend-check-mail, key: to }
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/spend-check
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: spend-check
+---
+# Nothing connects to the check: it dials out to Entra, Azure Resource Manager
+# and the mail relay.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spend-check-admits-nothing
+  namespace: milestone
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

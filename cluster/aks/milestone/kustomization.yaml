@@ -1,0 +1,17 @@
+# What the `milestone` layer applies on AKS: the credit milestone's daily spend
+# check (README.md, "The credit milestone"). Every manifest here, and the
+# script its pod runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - spend-check.yaml
+# Named for its content, so a change to the script is the next run's. Not
+# substituted: the script's own text is not a manifest's.
+configMapGenerator:
+  - name: spend-check
+    namespace: milestone
+    files:
+      - spend-check.py
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
