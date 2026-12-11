@@ -1641,9 +1641,10 @@ lists every subject that may get, list or watch a Secret, by namespace, and
 exits 1 on any the list does not allow. `nix build
 .#checks.x86_64-linux.aks-secret-readers` runs it over `tests/aks-rbac.json`,
 which is assembled from Kubernetes' bootstrap roles, Flux's install and each
-layer's render, not recorded from the cluster. AKS installs components whose
-RBAC is not in this repository: one the live run names that the list does not
-is checked to be AKS's, then added to the list and the fixture with why.
+layer's render. AKS installs components whose RBAC is not in this repository:
+one the live run names that the list does not is checked to be AKS's, then
+added to the list with why and `installedBy`, and its roles and bindings to
+the fixture as the live cluster has them.
 `aks-secrets` refuses each setting below undone.
 
 | Reader | Reads Secrets in | What it costs |
@@ -1677,6 +1678,27 @@ Some readers stay cluster-wide, and the list says so of each:
 - **Tekton**, whose controller and resolvers read a run's Secrets in its
   namespace, and whose webhook reads its certificate in `tekton-pipelines`,
   as its release binds them; `build-system` vendors it unchanged.
+- **AKS's own**, which AKS creates, binds and reconciles, each marked
+  `"installedBy": "AKS"` in the list. `aks-secrets` refuses a layer that
+  would take on that binding's reach: one that creates or binds one of
+  them, runs a pod as one or asks for its token, or names one in a chart's
+  values in its namespace (a chart's render is not read, so its values are
+  searched instead):
+  - `aks-support`, the Microsoft Support identity, used only during a
+    support request, with just-in-time access and the customer's consent.
+    Its role is cluster-admin in effect.
+  - `clusterAdmin` and `clusterUser`, the local accounts, bound to
+    cluster-admin. With local accounts disabled (`infra/azure/aks.tf`) AKS
+    issues no credential for either; a subscription Owner can turn them
+    back on, which the activity log records.
+  - `kube-system/persistent-volume-binder`, Kubernetes' volume controller,
+    which an AKS role lets get and create every Secret.
+  - `kube-system/azure-cloud-provider`, bound to get every Secret, though
+    the ServiceAccount does not exist: the cloud provider runs in AKS's
+    control plane.
+
+  The Azure Files CSI driver is off (`infra/azure/aks.tf`): its node
+  plugin, on every node, could read every Secret.
 
 What the listing cannot show is Azure RBAC, which is where a person is given
 this cluster, and the roads to a Secret other than reading it: creating a pod
@@ -1736,20 +1758,14 @@ other. The admit key goes into no Secret, as gtr's host copies it into none:
 reads only what `cluster/aks/secrets/` maps (`external_secrets_reads`), and no
 namespace role may create an ExternalSecret. The portal key is also mapped,
 into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
-`chuggy` holds a copy. An operator loads the admit key, then grants the
-minter's identity Key Vault Secrets User on the two secrets alone, once each
-exists:
+`chuggy` holds a copy. Terraform grants the minter's identity Key Vault
+Secrets User on each key in `token_minter_reads` (`infra/azure/identities.tf`)
+and on nothing else; a grant made by hand would stop Terraform making the
+same one. The admit key is on gtr's host alone, so an operator loads it from
+there, adds it to `token_minter_reads`, and applies:
 
     az keyvault secret set --vault-name chuggy-production \
       --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
-    minter=$(az identity show --resource-group chuggy-production \
-      --name chuggy-production-token-minter --query principalId --output tsv)
-    vault=$(az keyvault show --name chuggy-production --query id --output tsv)
-    for key in chuggy-github-app-portal-private-key chuggy-github-app-admit-private-key; do
-      az role assignment create --role "Key Vault Secrets User" \
-        --assignee-object-id "$minter" --assignee-principal-type ServicePrincipal \
-        --scope "$vault/secrets/$key" --output none
-    done
 
 **What a compromise reaches, against gtr.** Whoever may create a pod or a
 TaskRun in a namespace may mount any Secret there, so a namespace is as much as
@@ -1998,9 +2014,10 @@ Application Insights or Azure OpenAI is chosen. Each run:
 other platform alert: one alert on a record with `Dip` true, naming its
 `Category`, and one when no well-formed record of a watched category has
 arrived in 26 hours, which is a run that failed, did not run or could not
-send; that one is off until `spend_check_reporting` turns it on, once the
-check has reported, as the empty table would fire it. The cluster holds no
-mail credential. An operator reads the records in
+send. The dip alert is off until `spend_check_dip_alert` turns it on, once a
+run first reports every watched category at $1.50 or more: before the
+platform runs whole, every day is a dip. The cluster holds no mail
+credential. An operator reads the records in
 the workspace's Logs with
 
     SpendCheck_CL | where Watched | order by Day desc

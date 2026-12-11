@@ -82,6 +82,8 @@ locals {
   # after.
   external_secrets_reads = toset([
     "chug-gy-oidc-client-secret",
+    "chuggy-github-app-portal-private-key",
+    "chuggy-github-app-worker-private-key",
     "chug-gy-oidc-session-key",
     "chuggy-api-idempotency-keying",
     "chuggy-postgres-credentials-access-plane-password",
@@ -130,6 +132,25 @@ resource "azurerm_role_assignment" "external_secrets" {
   scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# The GitHub App keys the token minter signs with (cluster/aks/github-app-
+# token-minter): it reads these and no other secret. The admit App's key
+# joins once it is loaded; it goes into no Kubernetes Secret, so External
+# Secrets never reads it.
+locals {
+  token_minter_reads = toset([
+    "chuggy-github-app-portal-private-key",
+  ])
+}
+
+resource "azurerm_role_assignment" "token_minter" {
+  for_each = local.token_minter_reads
+
+  scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.workload["token-minter"].principal_id
   principal_type       = "ServicePrincipal"
 }
 
