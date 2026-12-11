@@ -1,0 +1,66 @@
+# What the `ory` layer applies on AKS: Hydra, Kratos, Keto and the
+# self-service UI as gtr runs them, from gtr's own files, against the Azure
+# Postgres server; and the Job that makes their databases and roles there.
+#
+# GTR'S FILES, NOT A COPY. Each resource below and each generator's input is a
+# file under cluster/apps/, named by path: kustomize-controller builds with no
+# load restriction inside the source, so a file outside this directory is read
+# as one inside it. What differs here is a patch, in ./aks.yaml, and nothing
+# else. gtr's `apps` layer applies the same files with the rest of
+# cluster/apps/.
+#
+# THE GENERATORS ARE cluster/apps/kustomization.yaml's FOUR Ory ones, the same
+# names from the same files, so a pod here mounts what a pod there mounts.
+# tests/aks-entry-point.py holds the two lists to each other.
+#
+# NOT HERE: postgres-network-policy.yaml, which admits Ory to the PostgreSQL
+# pod in `chuggy` that AKS does not run. The Azure server is outside the
+# cluster, reached through its delegated subnet.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../apps/ory-namespace.yaml
+  - ../../apps/ory-hydra.yaml
+  - ../../apps/ory-kratos.yaml
+  - ../../apps/ory-keto.yaml
+  - ../../apps/ory-ui.yaml
+  - ../../apps/ory-network-policy.yaml
+  - database.yaml
+  - disruption.yaml
+patches:
+  - path: aks.yaml
+configMapGenerator:
+  - name: hydra-config
+    namespace: ory
+    files:
+      - hydra.yaml=../../apps/ory/hydra.yaml
+  - name: keto-config
+    namespace: ory
+    files:
+      - keto.yaml=../../apps/ory/keto.yaml
+      - namespaces.ts=../../apps/ory/namespaces.ts
+  - name: kratos-config
+    namespace: ory
+    files:
+      - kratos.yaml=../../apps/ory/kratos.yaml
+      - identity.default.schema.json=../../apps/ory/identity.default.schema.json
+      - oidc.github.jsonnet=../../apps/ory/oidc.github.jsonnet
+      - registration.gate.jsonnet=../../apps/ory/registration.gate.jsonnet
+      - registration.refusal.jsonnet=../../apps/ory/registration.refusal.jsonnet
+  - name: ory-ui-views
+    namespace: ory
+    files:
+      - login.hbs=../../apps/ory/ui/login.hbs
+      - consent.hbs=../../apps/ory/ui/consent.hbs
+      - welcome.hbs=../../apps/ory/ui/welcome.hbs
+      - logout.hbs=../../apps/ory/ui/logout.hbs
+      - standard_headers.hbs=../../apps/ory/ui/standard_headers.hbs
+      - ory_branding.hbs=../../apps/ory/ui/ory_branding.hbs
+      - chuggy.css=../../apps/ory/ui/chuggy.css
+      - favicon.svg=../../apps/ory/ui/favicon.svg
+  # The Job's script. Hashed, so an edit to it is a new pod template, which a
+  # Job refuses and the layer's `force` replaces: the Job runs again.
+  - name: ory-database
+    namespace: ory
+    files:
+      - setup.sql=database.sql

@@ -17,3 +17,25 @@ reclaimPolicy: Retain
 # before that pod is scheduled.
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+---
+# The class Ory's, monitoring's and Headlamp's claims are made on; today only
+# monitoring makes any. ZRS: the disk is copied across the region's zones, so
+# a pod that loses its node or its zone is scheduled in another and mounts the
+# same disk there. An LRS disk, as each class above is, holds its pod to the
+# zone it was made in.
+#
+# Deleted with its claim, as `managed-csi`'s disks are. What is on them is
+# Prometheus's series and Alertmanager's silences, each also held by the
+# replica in the other zone, Loki's write-ahead log ahead of the Blob
+# container, and Grafana's database, whose accounts sign in again through
+# Hydra.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: managed-csi-zrs
+provisioner: disk.csi.azure.com
+parameters:
+  skuName: StandardSSD_ZRS
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

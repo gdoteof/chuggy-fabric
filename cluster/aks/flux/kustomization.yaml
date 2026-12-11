@@ -13,6 +13,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - external-secrets.yaml
+  - headlamp.yaml
+  - monitoring.yaml
+  - ory.yaml
   - platform.yaml
   - postgres-backup.yaml
   - secrets.yaml
