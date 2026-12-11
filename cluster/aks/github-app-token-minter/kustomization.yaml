@@ -1,0 +1,19 @@
+# What the `github-app-token-minter` layer applies on AKS: the minter of the
+# GitHub App tokens gtr's host mints (README.md, "GitHub App tokens"), its
+# rights, the policy holding those rights to its four Secrets, and the script
+# and token list its pod reads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - minter.yaml
+# Named for their content, so a change to either is the next pod's. Not
+# substituted: neither is a manifest.
+configMapGenerator:
+  - name: github-app-token-minter
+    namespace: github-app-token-minter
+    files:
+      - minter.py
+      - tokens.json
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

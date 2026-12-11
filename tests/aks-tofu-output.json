@@ -19,6 +19,11 @@
     "type": "string",
     "value": "https://chuggy-production.vault.azure.net/"
   },
+  "logs_ingestion_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://chuggy-production-abcd.eastus2-1.ingest.monitor.azure.com"
+  },
   "loki_client_id": {
     "sensitive": false,
     "type": "string",
@@ -53,6 +58,11 @@
     "sensitive": false,
     "type": "string",
     "value": "22222222-2222-2222-2222-222222222222"
+  },
+  "spend_check_rule_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "dcr-00000000000000000000000000000000"
   },
   "storage_account_name": {
     "sensitive": false,

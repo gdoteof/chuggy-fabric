@@ -1,0 +1,190 @@
+# The GitHub App token minter: the four installation tokens gtr's host mints
+# with modules/github-app-token.nix, minted in the cluster instead, by
+# minter.py, from tokens.json. README.md, "GitHub App tokens", says what a
+# compromise of it and of each namespace it writes into reaches.
+#
+# IT SIGNS IN AS THE SERVICE ACCOUNT `minter` IN `github-app-token-minter`,
+# which Terraform federates with an identity whose client ID is
+# TOKEN_MINTER_CLIENT_ID, and which an operator grants Key Vault Secrets User on
+# the two App keys alone. No other pod runs here, and no namespace role grants
+# anything here: who may create a pod in this namespace holds both keys.
+#
+# IT WRITES INTO NAMESPACES THAT MAY NOT EXIST, `chuggy-publish` and
+# `chuggy-admit`, which the build system brings. A Role there would fail this
+# layer until then, so its rights are a ClusterRole, and what RBAC cannot
+# narrow the admission policy below does.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: github-app-token-minter
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: minter
+  namespace: github-app-token-minter
+  annotations:
+    azure.workload.identity/client-id: "${TOKEN_MINTER_CLIENT_ID}"
+---
+# WHAT RBAC ALONE WOULD REACH. `create` cannot be narrowed by name, and without
+# a Role in a namespace not by namespace either: alone, it creates any Secret in
+# any namespace, a service account's token Secret among them, which the
+# cluster then fills with that account's token. `patch` is narrowed to the
+# four names, in any namespace. Nothing here reads a Secret: there is no get,
+# list or watch, so a patched name is not a way to read one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: github-app-token-minter
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - chuggy-contract-publish-token
+      - chuggy-runner-release-token-chuggy-linux
+      - chuggy-runner-release-token-chuggy-darwin
+      - chuggy-admit-token
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: github-app-token-minter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: github-app-token-minter
+subjects:
+  - kind: ServiceAccount
+    name: minter
+    namespace: github-app-token-minter
+---
+# WHAT THE RIGHTS ABOVE REACH, ONCE HELD HERE: the four Secrets tokens.json
+# names, each in its namespace, of type Opaque, carrying `token` alone and the
+# host's label; and an update only of a Secret that already carries that
+# label, so one made by hand is never replaced. A dry run is held the same.
+#
+# NOTHING BUT THE MINTER IS HELD BY THIS POLICY. tests/aks-github-app-tokens.py
+# holds its list to tokens.json, and refuses the ClusterRole without it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: github-app-token-minter-writes-its-tokens
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  matchConditions:
+    - name: written-by-the-minter
+      expression: request.userInfo.username == "system:serviceaccount:github-app-token-minter:minter"
+  validations:
+    - expression: >-
+        has(object.metadata.name) && request.namespace + "/" + object.metadata.name in [
+        "chuggy-publish/chuggy-contract-publish-token",
+        "chuggy-publish/chuggy-runner-release-token-chuggy-linux",
+        "chuggy-publish/chuggy-runner-release-token-chuggy-darwin",
+        "chuggy-admit/chuggy-admit-token"]
+      message: >-
+        the minter writes the four Secrets tokens.json names, each in its
+        namespace, and no other
+    - expression: object.type == "Opaque"
+      message: >-
+        a Secret the minter writes is Opaque, and a service account's token
+        Secret is one the cluster fills with that account's token
+    - expression: "!has(object.data) || object.data.all(key, key == \"token\")"
+      message: a Secret the minter writes carries `token` alone
+    - expression: >-
+        has(object.metadata.labels) && "chuggy.dev/managed-by" in object.metadata.labels
+        && object.metadata.labels["chuggy.dev/managed-by"] == "github-app-token"
+      message: a Secret the minter writes carries the label chuggy.dev/managed-by=github-app-token
+    - expression: >-
+        request.operation != "UPDATE" || (has(oldObject.metadata.labels)
+        && "chuggy.dev/managed-by" in oldObject.metadata.labels
+        && oldObject.metadata.labels["chuggy.dev/managed-by"] == "github-app-token")
+      message: >-
+        the minter updates a Secret it made, and never one made by hand, as
+        the host refuses to
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: github-app-token-minter-writes-its-tokens
+spec:
+  policyName: github-app-token-minter-writes-its-tokens
+  validationActions: [Deny]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minter
+  namespace: github-app-token-minter
+spec:
+  # One: a second would mint each token twice, and either would do.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: github-app-token-minter
+  template:
+    metadata:
+      labels:
+        app: github-app-token-minter
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: minter
+      # It writes Secrets through the API server, as `minter`.
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: minter
+          image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+          command: [python3, -I, /opt/github-app-token-minter/minter.py]
+          env:
+            - name: KEY_VAULT_URI
+              value: "${KEY_VAULT_URI}"
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: minter
+              mountPath: /opt/github-app-token-minter
+              readOnly: true
+      volumes:
+        - name: minter
+          configMap:
+            name: github-app-token-minter
+---
+# Nothing connects to the minter: it dials out to Entra, the Key Vault, GitHub
+# and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minter-admits-nothing
+  namespace: github-app-token-minter
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

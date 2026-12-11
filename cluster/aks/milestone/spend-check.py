@@ -7,35 +7,43 @@ category's count. Azure's budgets alert only on going over, so this reads the
 subscription's actual cost a day, by service name, from the Cost Management
 query API, and:
 
-  - prints one JSON line a category, every category the subscription spent
-    on and every one WATCHED, with its cost on the last settled day and its
-    current run of days at or above FLOOR, which Loki keeps;
-  - mails the superadmins when a WATCHED category spent under ALERT_BELOW on
-    that day, which is a dip already, or one close to it.
+  - prints one JSON record a category, every category the subscription
+    spent on and every one WATCHED, with its cost on the last settled day,
+    its current run of days at or above FLOOR, and `Dip` when it is WATCHED
+    and spent under ALERT_BELOW, which is a dip already or one close to it.
+    Loki keeps the lines;
+  - then sends the same records, in one request, to the table SpendCheck_CL
+    through the Logs Ingestion API, where Azure Monitor alerts the operators
+    on a `Dip` and on a day with no record (infra/azure/milestone.tf).
 
 ONLY SETTLED DAYS. Usage posts a day or two late, so a day reads low until it
 has; the last day read is SETTLE_DAYS before today, UTC, and no day after it
-is. Each settled day is the last one exactly once, so each dip is
-mailed once. A category with no row on a day spent nothing on it.
+is. Each settled day is the last one exactly once, so each dip is sent once.
+A category with no row on a day spent nothing on it, and is recorded at $0.
+
+THE RECORD'S KEYS ARE THE TABLE'S COLUMNS, spelled as the data collection
+rule declares them: it matches them case-sensitively and drops any other key
+without a word, so a misspelled one arrives as an empty column.
+
+ONE SEND, LAST. Every record of a run goes in a single request after the cost
+is read and the records printed, so a run that fails sends nothing and a Job
+retried does not leave half a run's rows.
 
 Stdlib only: the image is python's own. It signs in by workload identity, as
 the service account `spend-check` in `milestone`, which Terraform federates
-with an identity that reads cost and nothing else.
+with an identity that reads cost and sends records by the one rule.
 
-Exit 0 when it read and, for a dip, mailed; 1 when it could not.
+Exit 0 when it read and sent; 1 when it could not.
 """
 
 import datetime
 import json
 import os
-import smtplib
-import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from email.message import EmailMessage
 
 FLOOR = 1.00
 ALERT_BELOW = 1.50
@@ -57,6 +65,13 @@ WATCHED = (
 
 MANAGEMENT = "https://management.azure.com"
 API_VERSION = "2023-11-01"
+# The Logs Ingestion API's resource, and its scope as Entra spells it: the
+# resource URI with its trailing slash, then `/.default`.
+MONITOR_SCOPE = "https://monitor.azure.com//.default"
+STREAM = "Custom-SpendCheck_CL"
+INGESTION_API_VERSION = "2023-01-01"
+# The Logs Ingestion API refuses a request of 1 MB or more.
+INGESTION_LIMIT = 1_000_000
 COST_COLUMNS = ("Cost", "PreTaxCost")
 ATTEMPTS = 4
 
@@ -135,58 +150,48 @@ def run(days, first, last):
 
 
 def check(costs, first, last):
-    """One record a category, WATCHED first, and the WATCHED ones under
-    ALERT_BELOW on `last`."""
+    """One record a category on `last`, WATCHED first, keyed by the table's
+    columns."""
     records = []
     for category in list(WATCHED) + sorted(set(costs) - set(WATCHED)):
         days = costs.get(category, {})
         count, whole = run(days, first, last)
-        cost = round(days.get(last, 0.0), 2)
+        cost = days.get(last, 0.0)
         records.append(
             {
-                "day": last.isoformat(),
-                "category": category,
-                "cost": cost,
-                "run": count,
-                "run_reaches_window": whole,
-                "watched": category in WATCHED,
-                "under_alert": category in WATCHED and days.get(last, 0.0) < ALERT_BELOW,
+                "Day": f"{last.isoformat()}T00:00:00Z",
+                "Category": category,
+                "Watched": category in WATCHED,
+                "CostUsd": round(float(cost), 2),
+                "Run": count,
+                "RunReachesWindow": whole,
+                "Dip": category in WATCHED and cost < ALERT_BELOW,
             }
         )
-    return records, [record for record in records if record["under_alert"]]
+    return records
 
 
-def mail_text(records, dips):
-    day = records[0]["day"]
-    lines = [
-        f"On {day}, the last settled day, these spent under ${ALERT_BELOW:.2f}:",
-        "",
-    ]
-    lines += [
-        f"  {record['category']}: ${record['cost']:.2f}"
-        + ("" if record["cost"] >= FLOOR else f", under ${FLOOR:.2f}: its run restarts")
-        for record in dips
-    ]
-    lines += ["", f"Each watched category's run of days at or above ${FLOOR:.2f}, to {day}:", ""]
-    lines += [
-        f"  {record['category']}: {record['run']}{'+' if record['run_reaches_window'] else ''}"
-        for record in records
-        if record["watched"]
-    ]
-    return f"Credit milestone: {len(dips)} under ${ALERT_BELOW:.2f} on {day}", "\n".join(lines) + "\n"
+def ingestion_body(records):
+    """The records as the one request carries them."""
+    body = json.dumps(records).encode()
+    if len(body) >= INGESTION_LIMIT:
+        raise ValueError(f"{len(body)} bytes of records, over the Logs Ingestion API's 1 MB")
+    return body
 
 
-# --- Azure and the mail -----------------------------------------------------
+# --- Azure ------------------------------------------------------------------
 
 
 def request(url, data=None, headers=None):
-    """The JSON a request answers, retried while Azure throttles it."""
+    """The JSON a request answers, or None for an empty answer, retried while
+    Azure throttles it."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
             with urllib.request.urlopen(
                 urllib.request.Request(url, data=data, headers=headers or {}), timeout=60
             ) as response:
-                return json.load(response)
+                answer = response.read()
+                return json.loads(answer) if answer else None
         except urllib.error.HTTPError as error:
             if error.code not in (429, 503) or attempt == ATTEMPTS:
                 raise RuntimeError(f"{url} answered {error.code}: {error.read()[:500]!r}") from None
@@ -194,9 +199,9 @@ def request(url, data=None, headers=None):
             time.sleep(min(int(wait or error.headers.get("Retry-After") or 30), 120))
 
 
-def token():
-    """An access token for Azure Resource Manager, for the federated
-    credential the workload identity webhook mounts."""
+def token(scope):
+    """An access token for `scope`, for the federated credential the workload
+    identity webhook mounts."""
     with open(os.environ["AZURE_FEDERATED_TOKEN_FILE"]) as file:
         assertion = file.read().strip()
     authority = os.environ["AZURE_AUTHORITY_HOST"].rstrip("/")
@@ -204,7 +209,7 @@ def token():
         {
             "grant_type": "client_credentials",
             "client_id": os.environ["AZURE_CLIENT_ID"],
-            "scope": f"{MANAGEMENT}/.default",
+            "scope": scope,
             "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             "client_assertion": assertion,
         }
@@ -215,7 +220,10 @@ def token():
 
 def query(subscription, first, last):
     """Every page the query answers."""
-    headers = {"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {token(f'{MANAGEMENT}/.default')}",
+        "Content-Type": "application/json",
+    }
     body = json.dumps(query_body(first, last)).encode()
     url = (
         f"{MANAGEMENT}/subscriptions/{subscription}/providers/Microsoft.CostManagement/query"
@@ -229,19 +237,17 @@ def query(subscription, first, last):
     return pages
 
 
-def send(subject, text):
-    """To every address in MAIL_TO, through MAIL_SERVER (host:port) over
-    STARTTLS, which is required."""
-    host, _, port = os.environ["MAIL_SERVER"].rpartition(":")
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = os.environ["MAIL_FROM"]
-    message["To"] = ", ".join(a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip())
-    message.set_content(text)
-    with smtplib.SMTP(host, int(port), timeout=60) as server:
-        server.starttls(context=ssl.create_default_context())
-        server.login(os.environ["MAIL_USERNAME"], os.environ["MAIL_PASSWORD"])
-        server.send_message(message)
+def send(records):
+    """Every record, in one request, by the rule SPEND_CHECK_RULE_ID names
+    through the endpoint LOGS_INGESTION_ENDPOINT."""
+    body = ingestion_body(records)
+    url = (
+        f"{os.environ['LOGS_INGESTION_ENDPOINT'].rstrip('/')}"
+        f"/dataCollectionRules/{os.environ['SPEND_CHECK_RULE_ID']}/streams/{STREAM}"
+        f"?api-version={INGESTION_API_VERSION}"
+    )
+    headers = {"Authorization": f"Bearer {token(MONITOR_SCOPE)}", "Content-Type": "application/json"}
+    request(url, body, headers)
 
 
 def today():
@@ -255,16 +261,15 @@ def main():
     except (RuntimeError, Unreadable, OSError, KeyError) as error:
         print(json.dumps({"error": f"cannot read cost: {error}"}), flush=True)
         return 1
-    records, dips = check(costs, first, last)
+    records = check(costs, first, last)
     for record in records:
         print(json.dumps(record), flush=True)
-    if dips:
-        try:
-            send(*mail_text(records, dips))
-        except (OSError, smtplib.SMTPException, KeyError, ValueError) as error:
-            print(json.dumps({"error": f"cannot mail the superadmins: {error}"}), flush=True)
-            return 1
-        print(json.dumps({"mailed": [record["category"] for record in dips]}), flush=True)
+    try:
+        send(records)
+    except (RuntimeError, OSError, KeyError, ValueError) as error:
+        print(json.dumps({"error": f"cannot send the records: {error}"}), flush=True)
+        return 1
+    print(json.dumps({"sent": len(records)}), flush=True)
     return 0
 
 

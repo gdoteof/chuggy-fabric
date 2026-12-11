@@ -8,15 +8,18 @@ EVERY SECRET A WORKLOAD UNDER cluster/aks/ READS IS WRITTEN FROM THE KEY VAULT.
 Each `secretName`, `secretKeyRef`, `secretRef` and projected `secret` in what
 the layers render names a Secret, and each key it names, that a
 ClusterExternalSecret or ExternalSecret of the `secrets` layer writes into that
-namespace, or one of the tokens gtr's host mints from a GitHub App key for a
-build (MINTED), which the vault does not carry. A Secret written under another
-name, into another namespace or without the key is a pod that never starts.
+namespace, or one of the tokens the minter's tokens.json, as the
+`github-app-token-minter` layer renders it, mints into that namespace, which
+the vault does not carry. A Secret written under another name, into another
+namespace or without the key is a pod that never starts.
 
 THE MAPPING IS THE ONE gtr's WORKLOADS READ. Every Secret it writes is read in
 that namespace by something gtr's Flux or an AKS layer applies, and carries
 every key gtr's read there: on AKS those directories are overlaid, not
 rewritten. A GitHub App's key
-lands in `chuggy` alone. Each Key Vault secret is named `<Secret>-<key>`, lower
+lands in `chuggy` alone, and the admit App's in no Secret: no ExternalSecret
+reads `chuggy-github-app-admit-private-key`, which only the minter reads, as
+gtr's host copies the admit key into no Secret. Each Key Vault secret is named `<Secret>-<key>`, lower
 case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
 Terraform's server administrator, lands in `postgres-setup`, where the Jobs
 that make databases read it, and in no other; `postgres-backup-password`, the
@@ -74,15 +77,11 @@ NAMESPACE_LABEL = "kubernetes.io/metadata.name"
 ESO_GROUP = "external-secrets.io/"
 # The directories gtr's Flux applies, a release's two read as the copy in git.
 GTR = ["apps", "build-system", "chug-gy", "chuggy", "chuggy-migrate", "headlamp", "track-record"]
-# Minted on gtr by modules/github-app-token.nix from hosts/gtr's entries, and
-# not carried by the vault.
-MINTED = {
-    ("chuggy-build", "chuggy-contract-publish-token"),
-    ("chuggy-build", "chuggy-runner-release-token-chuggy-linux"),
-    ("chuggy-build", "chuggy-runner-release-token-chuggy-darwin"),
-    ("chuggy-admit", "chuggy-admit-token"),
-}
-APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker"}
+# The minter's list of what it mints, in the ConfigMap its layer renders.
+MINTER = ("github-app-token-minter", "github-app-token-minter", "tokens.json")
+APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker", "chuggy-github-app-admit"}
+# The admit App's key: the minter reads it, and nothing maps it.
+UNMAPPED = "chuggy-github-app-admit-private-key"
 # Terraform's Postgres administrator, into the one namespace whose Jobs read
 # it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
 # and the role the backup dumps as, there, where a Job makes it, and where the
@@ -184,6 +183,19 @@ if "secrets" in layers:
 
 everything = [document for _, rendered in layers.values() for document in rendered]
 
+# (namespace, Secret) the minter writes, with the key it writes.
+MINTED = {}
+minter, configmap, entry = MINTER
+lists = [
+    d["data"][entry]
+    for d in (layers.get(minter) or (None, []))[1]
+    if d.get("kind") == "ConfigMap" and d["metadata"].get("namespace") == configmap and entry in (d.get("data") or {})
+]
+if len(lists) != 1:
+    refuse(f"the `{minter}` layer renders {len(lists)} ConfigMaps carrying {entry}, not one")
+else:
+    MINTED = {(t["namespace"], t["secretName"]): {"token"} for t in json.loads(lists[0])["tokens"].values()}
+
 
 def of_kind(kind):
     return [d for d in everything if d.get("kind") == kind and str(d.get("apiVersion", "")).startswith(ESO_GROUP)]
@@ -263,6 +275,8 @@ def mapping(where, spec, namespaces):
     for entry in spec.get("data") or []:
         key = entry.get("secretKey")
         remote = (entry.get("remoteRef") or {}).get("key")
+        if remote == UNMAPPED:
+            refuse(f"{where} maps `{UNMAPPED}`, which only the token minter reads")
         if remote in CONFINED and not set(namespaces) <= CONFINED[remote]:
             refuse(f"{where} maps `{remote}` into {sorted(namespaces)}, not {sorted(CONFINED[remote])} alone")
         if remote != vault_name(secret, key) or not re.fullmatch(r"[0-9a-zA-Z-]{1,127}", remote or ""):
@@ -343,12 +357,18 @@ if store:
 for (namespace, secret) in written:
     if secret in APP_KEYS and namespace != "chuggy":
         refuse(f"{secret}, a GitHub App's private key, is written into {namespace}")
+    if secret == "chuggy-github-app-admit":
+        refuse(f"{secret}, the admit App's private key, is written into {namespace}, and only the minter reads it")
+    if (namespace, secret) in MINTED:
+        refuse(f"{namespace}/{secret} is written from the Key Vault, and the minter writes it")
 
 # --- what the AKS layers' workloads read ------------------------------------
 
 aks = read_by(everything)
 for (namespace, secret), keys in sorted(aks.items(), key=str):
     if (namespace, secret) in MINTED:
+        for key in sorted(keys - {WHOLE} - MINTED[(namespace, secret)]):
+            refuse(f"a workload in {namespace} reads {secret}/{key}, and the minter writes `token` alone")
         continue
     if (namespace, secret) not in written:
         refuse(f"a workload in {namespace} reads the Secret {secret}, which no ExternalSecret writes there")

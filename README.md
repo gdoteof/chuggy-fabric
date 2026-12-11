@@ -1443,6 +1443,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/github-app-token-minter/
+                                    the GitHub App tokens gtr's host mints
     cluster/aks/milestone/          the credit milestone's daily spend check
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
@@ -1489,7 +1491,9 @@ empty or sensitive: a credential goes in a Secret.
 | `TOKEN_MINTER_CLIENT_ID` | `token_minter_client_id` | the client ID of the identity the GitHub App token minter reads its keys as |
 | `BUILD_PUSH_CLIENT_ID` | `build_push_client_id` | the client ID of the identity builds in `chuggy-build` push as |
 | `RELEASE_PUBLISH_CLIENT_ID` | `release_publish_client_id` | the client ID of the identity chuggy's publish steps in `chuggy-publish` push as |
-| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost as |
+| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost and sends its records as |
+| `LOGS_INGESTION_ENDPOINT` | `logs_ingestion_endpoint` | the data collection endpoint the cluster's workloads send records to Log Analytics through |
+| `SPEND_CHECK_RULE_ID` | `spend_check_rule_id` | the immutable ID of the data collection rule the spend check's records go in by |
 | `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
@@ -1591,11 +1595,6 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `ory-ui-csrf-cookie-secret` | `ory` | `ory-ui` | `csrf-cookie-secret` |
 | `postgres-admin-password` | `postgres-setup` | `postgres-admin` | `password` |
 | `postgres-backup-password` | `postgres-backup`, `postgres-setup` | `postgres-backup` | `password` |
-| `spend-check-mail-server` | `milestone` | `spend-check-mail` | `server` |
-| `spend-check-mail-username` | `milestone` | `spend-check-mail` | `username` |
-| `spend-check-mail-password` | `milestone` | `spend-check-mail` | `password` |
-| `spend-check-mail-from` | `milestone` | `spend-check-mail` | `from` |
-| `spend-check-mail-to` | `milestone` | `spend-check-mail` | `to` |
 | `postgres-backup-r2-endpoint` | `postgres-backup` | `postgres-backup-r2` | `endpoint` |
 | `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
 | `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
@@ -1605,8 +1604,8 @@ The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
 vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
 the ticket service, the finalizer, the importer and the worker plane mount,
-in `chuggy` alone. The tokens gtr's host mints from them for a build's pods
-are not here. Ory's rows are what gtr's operator creates by hand in `ory`
+in `chuggy` alone. The tokens gtr's host mints from them are not here: the
+minter mints them ([GitHub App tokens](#github-app-tokens)). Ory's rows are what gtr's operator creates by hand in `ory`
 (cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
@@ -1618,8 +1617,7 @@ there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes
 none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
 the Job that sets it. The three `postgres-backup-r2-*` are
-the R2 credential that section says how to load. The `spend-check-mail` rows
-are the mail relay [the spend check](#the-credit-milestone) alerts through.
+the R2 credential that section says how to load.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1679,6 +1677,94 @@ What the listing cannot show is Azure RBAC, which is where a person is given
 this cluster, and the roads to a Secret other than reading it: creating a pod
 that mounts it, impersonating a reader, or binding a role.
 
+### GitHub App tokens
+
+gtr's host mints four installation tokens from root-only key files
+([GitHub App credentials](#github-app-credentials)). Here the
+`github-app-token-minter` layer mints the same four in the cluster, each with
+the host's App, installation, repository, permissions and Secret name, under
+the key `token`, and the label `chuggy.dev/managed-by=github-app-token`. One
+namespace differs: chuggy's publish steps run in `chuggy-publish`, apart from
+every build in `chuggy-build`, and the release tokens go there.
+
+| Secret | Namespace | App key | Repository | Permissions |
+|---|---|---|---|---|
+| `chuggy-contract-publish-token` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy` | `contents: write` |
+| `chuggy-runner-release-token-chuggy-linux` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy-linux` | `contents: write` |
+| `chuggy-runner-release-token-chuggy-darwin` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy-darwin` | `contents: write` |
+| `chuggy-admit-token` | `chuggy-admit` | `chuggy-github-app-admit-private-key` | `chuggy-fabric` | `contents: write`, `pull_requests: write` |
+
+Nothing goes into `chuggy-build`. The list is
+`cluster/aks/github-app-token-minter/tokens.json`, and `tests/aks-github-app-tokens.py`
+holds it, this table, the minter's rights and its policy to the host's
+entries, which the gtr checks hold to the pods that mount them.
+
+**The minter.** One Deployment, `minter` in `github-app-token-minter`,
+running as the service account `minter`, which Terraform federates with the
+identity whose client ID is `TOKEN_MINTER_CLIENT_ID`. At each refresh it reads
+the two App keys from the Key Vault, `chuggy-github-app-portal-private-key` and
+`chuggy-github-app-admit-private-key`, and holds them only in memory: openssl
+signs the App's JWT from a pipe. A token lives an hour, GitHub's choice; each
+is written again every 30 minutes, as the host's timer does, and one that
+failed is tried again after two minutes. `chuggy-publish` and `chuggy-admit`
+come with the build system, not with this layer: until a namespace exists, the
+minter tries a dry run of its write every two minutes, mints nothing for it and
+stays up. `kubectl -n github-app-token-minter logs deploy/minter` says what
+each round did, one JSON line a token; no line carries a token.
+
+**Its rights.** A Role in `chuggy-publish` or `chuggy-admit` would fail this
+layer while they do not exist, so the minter holds a ClusterRole:
+`create` on Secrets, and `patch` on the four names. It cannot get, list or
+watch any Secret. RBAC cannot narrow `create` by name, nor by namespace without
+a Role there, so alone it would reach every namespace, and a service account's
+token Secret among them, which the cluster fills with that account's token. The
+ValidatingAdmissionPolicy `github-app-token-minter-writes-its-tokens` takes
+that back: a write of the minter's is refused unless it is one of the four
+Secrets in its namespace, Opaque, carrying `token` alone and the label, and an
+update is refused unless the Secret already carries the label, so a Secret made
+by hand is never replaced, as the host refuses to. The test refuses the role
+without the policy.
+
+**Its keys.** The minter's identity reads those two Key Vault secrets and no
+other. The admit key goes into no Secret, as gtr's host copies it into none:
+`tests/aks-secrets.py` refuses a mapping of it, External Secrets' identity
+reads only what `cluster/aks/secrets/` maps (`external_secrets_reads`), and no
+namespace role may create an ExternalSecret. The portal key is also mapped,
+into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
+`chuggy` holds a copy. An operator loads the admit key, then grants the
+minter's identity Key Vault Secrets User on the two secrets alone, once each
+exists:
+
+    az keyvault secret set --vault-name chuggy-production \
+      --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
+    minter=$(az identity show --resource-group chuggy-production \
+      --name chuggy-production-token-minter --query principalId --output tsv)
+    vault=$(az keyvault show --name chuggy-production --query id --output tsv)
+    for key in chuggy-github-app-portal-private-key chuggy-github-app-admit-private-key; do
+      az role assignment create --role "Key Vault Secrets User" \
+        --assignee-object-id "$minter" --assignee-principal-type ServicePrincipal \
+        --scope "$vault/secrets/$key" --output none
+    done
+
+**What a compromise reaches, against gtr.** Whoever may create a pod or a
+TaskRun in a namespace may mount any Secret there, so a namespace is as much as
+its most exposed pod.
+
+| Compromised | On AKS | On gtr |
+|---|---|---|
+| the minter, or `github-app-token-minter` | both App keys: whatever the portal App and the admit App may do where they are installed, `main` included where the rulesets admit the portal App; and the four Secrets, written | root on the host, which holds every App key, the worker's too, and the cluster |
+| a build pod, or `chuggy-build` | no App key and no token | the three release tokens: `contents: write` on kasofsk/chuggy, chuggy-linux and chuggy-darwin, an hour at a time, for as long as the hold lasts |
+| a publish pod, or `chuggy-publish` | the three release tokens, as gtr's `chuggy-build` | not a namespace there: its steps run in `chuggy-build` |
+| an admission pod, or `chuggy-admit` | `chuggy-admit-token`: contents and pull requests on gdoteof/chuggy-fabric, which the ruleset keeps off `main` but through a merged pull request | the same |
+| `chuggy` | the portal and worker App keys | the same |
+| `external-secrets` | every secret the mapping names, the portal key among them, and not the admit key | not a namespace there |
+
+So a build no longer reaches a release token, and the minter reaches the App
+keys without reaching the cluster. Nobody but a cluster administrator and Flux
+may create a pod in `github-app-token-minter`; Azure's "Azure Kubernetes
+Service RBAC Admin", held on that namespace, would be both keys, as
+[on the mapping's namespaces](#secrets-from-the-key-vault).
+
 ### What differs from k3s
 
 - **Images.** `registry.chuggy.internal` is resolved by k3s's `registries.yaml`
@@ -1721,7 +1807,8 @@ that mounts it, impersonating a reader, or binding a role.
   `chuggy.tunnel.hostnames` is. It routes no hostname yet.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
-  Key Vault, as the next section lists.
+  Key Vault, as the mapping lists, but the GitHub App tokens, which the
+  minter mints.
 - **The durable node.** Manifests pin what must not evaporate to
   `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
   that label once the core pool's `node_labels` say so.
@@ -1799,8 +1886,9 @@ restarts that category's count. Azure's budgets alert only on going over, so
 the `milestone` layer runs `spend-check`, a CronJob in `milestone`, at 12:00
 UTC each day. It reads the subscription's actual cost a day by service name
 from the Cost Management query API, as the service account `spend-check`, which
-Terraform federates with an identity that reads cost and nothing else; its
-client ID is `SPEND_CHECK_CLIENT_ID`, and the subscription `SUBSCRIPTION_ID`.
+Terraform federates with an identity that reads cost and sends records by one
+data collection rule, and nothing else; its client ID is
+`SPEND_CHECK_CLIENT_ID`, and the subscription `SUBSCRIPTION_ID`.
 
 It reads settled days only: usage posts a day or two late, so the last day it
 reads is three days before the run, and each day is that last day once. It
@@ -1811,30 +1899,38 @@ Registry`, `Log Analytics` and `Storage`. The seventh, the spare, joins
 Application Insights or Azure OpenAI is chosen. Each run:
 
 - **records** every category's run, the watched ones and any other the
-  subscription spent on: one JSON line each, with that day's cost and its
-  count of consecutive days at or above $1 ending there (`run`, and
-  `run_reaches_window` when the count reaches back over the 90 days it reads).
-  Loki keeps them 90 days; in Grafana's Explore,
+  subscription spent on: one JSON line each, keyed by the columns below, with
+  that day's cost (`CostUsd`), its count of consecutive days at or above $1
+  ending there (`Run`, and `RunReachesWindow` when the count reaches back over
+  the 90 days it reads), and `Dip` when it is watched and spent under $1.50:
+  under $1 has restarted its count, and under $1.50 is a dip close to it. A
+  watched category with no row that day spent nothing, and is recorded at $0.
+  Loki keeps the lines 90 days; in Grafana's Explore,
   `{namespace="milestone", app="spend-check"} | json` lists them.
-- **alerts** both superadmins when a watched category spent under $1.50 that
-  day: under $1 has restarted its count, and under $1.50 is a dip close to it.
-  A category with no row that day spent nothing.
+- **sends** the same records, last and in one request, to the table
+  `SpendCheck_CL` in the Log Analytics workspace, through the Logs Ingestion
+  API at `LOGS_INGESTION_ENDPOINT` by the data collection rule
+  `SPEND_CHECK_RULE_ID` (`infra/azure/milestone.tf`), as the same identity.
+  The table keeps them a year, past the milestone's deadline. The columns are
+  `Day`, `Category`, `Watched`, `CostUsd`, `Run`, `RunReachesWindow` and
+  `Dip`, spelled as the rule declares them: it drops a key it does not.
 
-**The alert path is mail from the check itself**, through any relay that takes
-STARTTLS, not Grafana's alerting. Alertmanager here routes to no receiver, and
-Grafana has no SMTP of its own either, so that path would need the same relay
-and an alert rule over these lines besides; mailing from the pod that saw the
-dip is one step and one Secret. The relay's `host:port`, account, sender and
-the superadmins' addresses, comma-separated, are the Key Vault's
-`spend-check-mail-*` (the mapping above), and so out of this public
-repository. External Secrets reads them once they are loaded and their names
-are in `external_secrets_reads` (infra/azure/identities.tf), as for any
-mapping. Until then the pod still runs and records, as the relay is optional
-to it: a day without a dip passes, and a day with one fails for want of the
-relay. A run that cannot read the cost or send the mail fails, and the
-chart's `KubeJobFailed` shows it in Prometheus, which is
+**The alert path is Azure Monitor's**, to the operators' action group, as every
+other platform alert: one alert on a record with `Dip` true, naming its
+`Category`, and one when no well-formed record of a watched category has
+arrived in 26 hours, which is a run that failed, did not run or could not
+send; that one is off until `spend_check_reporting` turns it on, once the
+check has reported, as the empty table would fire it. The cluster holds no
+mail credential. An operator reads the records in
+the workspace's Logs with
+
+    SpendCheck_CL | where Watched | order by Day desc
+
+A run that cannot read the cost or whose send is refused fails, and sends
+nothing, so the missing-record alert fires; the chart's `KubeJobFailed` also
+shows it in Prometheus, which is
 [found by looking](#alerts-evaluate-and-go-nowhere). A run missed altogether
-does not mail that day's dip; the next run's counts still show it.
+sends no record of that day; the next run's counts still show a dip in it.
 `tests/spend-check.py` runs the check over responses in the API's shape.
 
 ### Postgres backup
@@ -2034,8 +2130,6 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
-The `spend-check-mail-*` values are the mail relay's, as
-[the credit milestone](#the-credit-milestone) says.
 
 The API server checks Headlamp's id_tokens through a JWT authenticator that
 mirrors gtr's `chuggy.k3s.jwtAuthenticators`, under the prefix AKS requires.
@@ -2083,6 +2177,7 @@ ConfigMap, and failing, as the controller does, on a setting it lacks:
     flux diff kustomization milestone --path ./cluster/aks/milestone --strict-substitute
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup --strict-substitute
     flux diff kustomization postgres-setup --path ./cluster/aks/postgres-setup --strict-substitute
+    flux diff kustomization github-app-token-minter --path ./cluster/aks/github-app-token-minter --strict-substitute
 
 Once every layer is Ready, the listing in
 [Who reads Secrets](#who-reads-secrets) is run against the cluster.

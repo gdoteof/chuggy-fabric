@@ -38,6 +38,8 @@ SETTINGS = {
     "BUILD_PUSH_CLIENT_ID": "build_push_client_id",
     "RELEASE_PUBLISH_CLIENT_ID": "release_publish_client_id",
     "SPEND_CHECK_CLIENT_ID": "spend_check_client_id",
+    "LOGS_INGESTION_ENDPOINT": "logs_ingestion_endpoint",
+    "SPEND_CHECK_RULE_ID": "spend_check_rule_id",
     "REGISTRY_FRONT_CLIENT_ID": "registry_front_client_id",
 }
 
