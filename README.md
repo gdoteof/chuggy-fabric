@@ -1485,6 +1485,7 @@ empty or sensitive: a credential goes in a Secret.
 | `BUILD_PUSH_CLIENT_ID` | `build_push_client_id` | the client ID of the identity builds in `chuggy-build` push as |
 | `RELEASE_PUBLISH_CLIENT_ID` | `release_publish_client_id` | the client ID of the identity chuggy's publish steps in `chuggy-publish` push as |
 | `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost as |
+| `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. Every output a layer

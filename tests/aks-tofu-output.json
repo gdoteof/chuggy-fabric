@@ -29,6 +29,11 @@
     "type": "string",
     "value": "chuggy-production.postgres.database.azure.com"
   },
+  "registry_front_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
   "registry_login_server": {
     "sensitive": false,
     "type": "string",
