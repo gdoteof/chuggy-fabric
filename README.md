@@ -1448,6 +1448,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `tofu output`
+    cluster/aks/secret-readers.json who may read Secrets there, and why
 
 **Nothing gtr's Flux renders reads `cluster/aks/`.** gtr's root applies
 `cluster/flux/`, each layer there a directory beside `cluster/aks/` and not
@@ -1590,6 +1591,59 @@ ExternalSecret's default refresh.
 `tests/aks-secrets.py` holds this table to the ClusterExternalSecrets, and every
 Secret a workload under `cluster/aks/` reads to one of them.
 
+### Who reads Secrets
+
+Whoever can read a Secret here can read the Postgres administrator's
+password, the GitHub App keys and every other value the vault maps. So only
+what must reads them, and `cluster/aks/secret-readers.json` lists each
+subject that may, where, and why. Against the live cluster, after a change
+to any of it:
+
+    kubectl get clusterroles,clusterrolebindings,roles,rolebindings -A -o json |
+      python3 tests/aks-secret-readers.py cluster/aks/secret-readers.json
+
+lists every subject that may get, list or watch a Secret, by namespace, and
+exits 1 on any the list does not allow. `nix build
+.#checks.x86_64-linux.aks-secret-readers` runs it over `tests/aks-rbac.json`,
+which is assembled from Kubernetes' bootstrap roles, Flux's install and each
+layer's render, not recorded from the cluster. AKS installs components whose
+RBAC is not in this repository: one the live run names that the list does not
+is checked to be AKS's, then added to the list and the fixture with why.
+`aks-secrets` refuses each setting below undone.
+
+| Reader | Reads Secrets in | What it costs |
+|---|---|---|
+| Traefik | `headlamp`, `monitoring`, `ory`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
+| kube-state-metrics | nowhere | No `kube_secret_*` series; nothing the chart installs reads them. |
+| Grafana's sidecars | `monitoring` | Dashboards and data sources load from `monitoring` alone, where all of them are. |
+| Loki's rules sidecar | `monitoring` | Rules load from `monitoring` alone; there are none. |
+| The Prometheus operator | `monitoring` | Prometheus, Alertmanager and their configuration are read in `monitoring` alone. A ServiceMonitor elsewhere naming a Secret, for basic auth, a bearer token or TLS, needs the operator granted that namespace's; none does. |
+| Alloy | nowhere | It reads pods and nothing else. A component reading more, such as `remote.kubernetes.secret`, needs its rule in `monitoring/aks.yaml`. |
+| External Secrets' certificate controller | `external-secrets`, one Secret | Nothing: it reads its webhook's certificate by name. |
+
+Traefik's, the operator's and the certificate controller's charts have no
+setting that narrows their ClusterRoles but for one that breaks them, so each
+release patches Secrets out of its chart's ClusterRole after rendering, and
+a Role or RoleBinding beside it grants back what it needs. Each patch tests
+that the rule it changes is the one meant, so a chart release that moves it
+fails to render rather than narrowing another rule.
+
+Some readers stay cluster-wide, and the list says so of each:
+
+- **External Secrets Operator**, which writes every Secret the vault maps,
+  into each namespace a ClusterExternalSecret selects.
+- **cilium-operator**, which AKS installs and manages as the network data
+  plane; its RBAC is not ours to change.
+- **Flux**, whose kustomize-controller and helm-controller are cluster-admin
+  because they apply every layer, Secrets and roles included, and whose
+  install, gtr's, binds every controller to one ClusterRole.
+- **Kubernetes' own** controllers that read every kind: the garbage
+  collector, the namespace controller and the quota controller.
+
+What the listing cannot show is Azure RBAC, which is where a person is given
+this cluster, and the roads to a Secret other than reading it: creating a pod
+that mounts it, impersonating a reader, or binding a role.
+
 ### What differs from k3s
 
 - **Images.** `registry.chuggy.internal` is resolved by k3s's `registries.yaml`
@@ -1619,7 +1673,9 @@ Secret a workload under `cluster/aks/` reads to one of them.
   class, a chart's values included.
 - **Traefik.** `platform` installs it as k3s does: released as `traefik` into
   `kube-system`, with the default IngressClass `traefik`, so the Ingresses
-  and the NetworkPolicies admitting Traefik read as they do on gtr.
+  and the NetworkPolicies admitting Traefik read as they do on gtr. Unlike
+  gtr's, it reads Secrets and routes Ingresses only in the namespaces
+  [Who reads Secrets](#who-reads-secrets) lists.
 - **servicelb.** Nothing replaces it. AKS gives a `LoadBalancer` Service an
   Azure load balancer, and nothing here asks for one: Traefik's Service is
   `ClusterIP`, and everything comes in through the tunnel.
@@ -1969,6 +2025,9 @@ ConfigMap:
     flux diff kustomization headlamp --path ./cluster/aks/headlamp
     flux diff kustomization milestone --path ./cluster/aks/milestone
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup
+
+Once every layer is Ready, the listing in
+[Who reads Secrets](#who-reads-secrets) is run against the cluster.
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either.

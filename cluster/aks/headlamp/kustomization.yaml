@@ -1,8 +1,9 @@
 # What the `headlamp` layer applies on AKS: gtr's cluster/headlamp/, with
-# what aks.yaml changes in it.
+# what aks.yaml changes in it, and Traefik's read of this namespace's Secrets.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../headlamp
+  - traefik.yaml
 patches:
   - path: aks.yaml
