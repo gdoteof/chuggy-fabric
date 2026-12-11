@@ -33,6 +33,11 @@ SETTINGS = {
     "EXTERNAL_SECRETS_CLIENT_ID": "external_secrets_client_id",
     "STORAGE_ACCOUNT_NAME": "storage_account_name",
     "LOKI_CLIENT_ID": "loki_client_id",
+    "SUBSCRIPTION_ID": "subscription_id",
+    "TOKEN_MINTER_CLIENT_ID": "token_minter_client_id",
+    "BUILD_PUSH_CLIENT_ID": "build_push_client_id",
+    "RELEASE_PUBLISH_CLIENT_ID": "release_publish_client_id",
+    "SPEND_CHECK_CLIENT_ID": "spend_check_client_id",
 }
 
 

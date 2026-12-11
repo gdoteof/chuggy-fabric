@@ -187,12 +187,26 @@ else:
         refuse("the controller's pod is not labelled for the workload identity webhook")
     if account.get("create") is False:
         refuse("the chart does not create the controller's service account")
+    if spec.get("valuesFrom"):
+        refuse("External Secrets Operator's release reads valuesFrom, which this check cannot hold")
     rbac = values.get("rbac") or {}
     for role in ("Edit", "Admin"):
         if rbac.get(f"aggregateTo{role}") is not False:
             refuse(
                 f"the chart aggregates ExternalSecret creation into every namespace's `{role.lower()}` role: "
                 "an ExternalSecret in one namespace reads what the mapping gives any other"
+            )
+
+WRITES = {"create", "update", "patch", "*"}
+for document in everything:
+    if document.get("kind") not in ("Role", "ClusterRole"):
+        continue
+    for rule in document.get("rules") or []:
+        groups = set(rule.get("apiGroups") or [])
+        if ("external-secrets.io" in groups or "*" in groups) and WRITES & set(rule.get("verbs") or []):
+            refuse(
+                f"{document['kind']} {document['metadata'].get('name')} lets its holders write "
+                "external-secrets.io objects, and so read any secret the mapping names"
             )
 
 # --- the store and the mapping ----------------------------------------------

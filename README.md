@@ -1480,25 +1480,28 @@ empty or sensitive: a credential goes in a Secret.
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 | `STORAGE_ACCOUNT_NAME` | `storage_account_name` | the storage account's name, which holds the Blob container `loki` |
 | `LOKI_CLIENT_ID` | `loki_client_id` | the client ID of the identity Loki writes that container as |
+| `SUBSCRIPTION_ID` | `subscription_id` | the subscription, whose cost the milestone's spend check reads |
+| `TOKEN_MINTER_CLIENT_ID` | `token_minter_client_id` | the client ID of the identity the GitHub App token minter reads its keys as |
+| `BUILD_PUSH_CLIENT_ID` | `build_push_client_id` | the client ID of the identity builds in `chuggy-build` push as |
+| `RELEASE_PUBLISH_CLIENT_ID` | `release_publish_client_id` | the client ID of the identity chuggy's publish steps in `chuggy-publish` push as |
+| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
-`aks-entry-point` check holds the two to each other. A managed identity's
-client ID is one row each, added with the workload that federates with it.
-`settings.py`'s output is applied again whenever an output changes, with
-`--force-conflicts`: it is the authority for every key it renders, and takes
-such a key over from the seed below.
+`aks-entry-point` check holds the two to each other. Every output a layer
+reads or will read is a row, those for workloads still to come included, so the
+ConfigMap is whole before a layer names one. A managed identity's client ID is
+one row each.
 
-A setting can reach the cluster before the change adding its row merges, so a
-layer that names it does not fail between the two. Such a setting is applied
-under a field manager of its own, so that applying `settings.py`'s output,
-which leaves it out, does not remove it:
+`settings.py`'s output is the ConfigMap's one source, applied under the field
+manager `azure-settings`, and again whenever an output changes:
 
-    kubectl apply --server-side --field-manager=azure-settings-seed -f <ConfigMap>
+    tofu -chdir=infra/azure output -json |
+      python3 cluster/aks/settings.py |
+      kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
 
-Once its row is in `SETTINGS`, the seed lets go of it: apply the seed's
-ConfigMap under `azure-settings-seed` again without that key. A key no manager
-owns any longer is removed, so a setting dropped from `SETTINGS` and from the
-seed leaves the ConfigMap, and a layer still naming it fails.
+`--force-conflicts` takes over any key another manager has set. A key dropped
+from `SETTINGS` is then removed, since no manager owns it any longer, and a
+layer still naming it fails.
 
 Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
 `${...}` that names no setting fails the layer: a Grafana dashboard's
@@ -1526,8 +1529,12 @@ ClusterSecretStore `key-vault` reads `KEY_VAULT_URI` as that identity, and
 serves only the namespaces below: an ExternalSecret anywhere else is refused,
 since it would read any secret the table names. For the same reason, no
 namespace role may create an ExternalSecret: the chart's aggregation into `edit`
-and `admin` is off, so only a cluster administrator, or the controller for a
-ClusterExternalSecret, makes one.
+and `admin` is off, no Role or ClusterRole here grants it, and so only a
+cluster administrator, or the controller for a ClusterExternalSecret, makes
+one. Azure's own roles for the cluster are another matter: "Azure Kubernetes
+Service RBAC Admin" carries every Kubernetes action, so holding it on one of
+the namespaces below reads every secret in the table. Grant it at the
+cluster's scope, to superadmins, or not at all.
 
 Each Secret is a ClusterExternalSecret, which makes its ExternalSecret in the
 namespace once a layer has made the namespace: until then there is nothing to
@@ -1751,7 +1758,7 @@ It is an AKS preview feature, added by an operator and not by Terraform:
       kubectl apply --server-side -f -
     tofu -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
-      kubectl apply --server-side --force-conflicts -f -
+      kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
 
 The `secrets` layer writes `cloudflared-tunnel` once the `tunnel` layer has
@@ -1759,15 +1766,15 @@ made its namespace. A cluster where an operator created that Secret by hand has
 it taken over, with the vault's value.
 
 Then a server-side dry run of each layer, substituted from the cluster's own
-ConfigMap:
+ConfigMap, and failing, as the controller does, on a setting it lacks:
 
-    flux diff kustomization platform --path ./cluster/aks/platform
-    flux diff kustomization tunnel --path ./cluster/aks/tunnel
-    flux diff kustomization external-secrets --path ./cluster/aks/external-secrets
-    flux diff kustomization secrets --path ./cluster/aks/secrets
-    flux diff kustomization ory --path ./cluster/aks/ory
-    flux diff kustomization monitoring --path ./cluster/aks/monitoring
-    flux diff kustomization headlamp --path ./cluster/aks/headlamp
+    flux diff kustomization platform --path ./cluster/aks/platform --strict-substitute
+    flux diff kustomization tunnel --path ./cluster/aks/tunnel --strict-substitute
+    flux diff kustomization external-secrets --path ./cluster/aks/external-secrets --strict-substitute
+    flux diff kustomization secrets --path ./cluster/aks/secrets --strict-substitute
+    flux diff kustomization ory --path ./cluster/aks/ory --strict-substitute
+    flux diff kustomization monitoring --path ./cluster/aks/monitoring --strict-substitute
+    flux diff kustomization headlamp --path ./cluster/aks/headlamp --strict-substitute
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either. Applying

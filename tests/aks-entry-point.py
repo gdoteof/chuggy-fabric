@@ -279,10 +279,15 @@ else:
     if set(aks_install) != set(vendored):
         refuse("cluster/aks/flux-system does not render the objects gtr's Flux install holds, and only them")
     controller = ("Deployment", "flux-system", "kustomize-controller")
+
+    def without_args(document):
+        document = json.loads(json.dumps(document))
+        for container in (((document.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []:
+            container.pop("args", None)
+        return document
+
     for object_key in set(aks_install) & set(vendored):
-        if object_key == controller:
-            continue
-        if aks_install[object_key] != vendored[object_key]:
+        if without_args(aks_install[object_key]) != without_args(vendored[object_key]):
             refuse(f"cluster/aks/flux-system changes {object_key}, not only kustomize-controller's arguments")
     containers = ((((aks_install.get(controller) or {}).get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
     args = containers[0].get("args") or []

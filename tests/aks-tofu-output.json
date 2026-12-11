@@ -1,4 +1,9 @@
 {
+  "build_push_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
   "cluster_name": {
     "sensitive": false,
     "type": "string",
@@ -29,6 +34,16 @@
     "type": "string",
     "value": "chuggyproduction.azurecr.io"
   },
+  "release_publish_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
+  "spend_check_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
   "storage_account_name": {
     "sensitive": false,
     "type": "string",
@@ -38,5 +53,15 @@
     "sensitive": false,
     "type": "string",
     "value": "https://chuggyproduction.blob.core.windows.net/"
+  },
+  "subscription_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
+  },
+  "token_minter_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-0000-0000-000000000000"
   }
 }
