@@ -106,7 +106,7 @@ spec:
               mountPath: /etc/config
               readOnly: true
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 50m, memory: 48Mi }
             limits: { memory: 512Mi }
           # The readiness and liveness split is Hydra's, and ory-hydra.yaml
           # states it. Both endpoints are on the read port here, which is the

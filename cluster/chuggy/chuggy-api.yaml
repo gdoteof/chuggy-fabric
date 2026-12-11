@@ -512,7 +512,7 @@ spec:
               mountPath: /var/run/chuggy/reporters/build
               readOnly: true
           resources:
-            requests: { cpu: 100m, memory: 128Mi }
+            requests: { cpu: 40m, memory: 256Mi }
             limits: { memory: 512Mi }
           # /health/ready asks the database whether this process is connected as
           # the role it must be and may call what it must call; /health/live

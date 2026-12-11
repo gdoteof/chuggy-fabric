@@ -307,7 +307,7 @@ spec:
           resources:
             # More than the other loops: a promotion forks git, which clones a
             # working tree and writes it to the scratch above.
-            requests: { cpu: 100m, memory: 256Mi }
+            requests: { cpu: 40m, memory: 208Mi }
             limits: { memory: 768Mi }
           securityContext:
             allowPrivilegeEscalation: false
