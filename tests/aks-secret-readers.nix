@@ -5,12 +5,14 @@
 # the same listing with Traefik's ClusterRole reading Secrets again, as the
 # chart's does without the post-render patch in cluster/aks/platform/.
 #
-# THE FIXTURE IS ASSEMBLED, NOT RECORDED: Kubernetes v1.33's bootstrap roles
+# THE FIXTURE IS ASSEMBLED: Kubernetes v1.33's bootstrap roles
 # (plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata), Flux's install,
 # each AKS layer's render with its charts' at their pinned versions and its
-# post-render patches, and cilium-operator's binding, as AKS makes it. The
-# live listing is the operator's run after merge (README.md, "Who reads
-# Secrets"); a reader it names that this does not, the fixture takes too.
+# post-render patches, and cilium-operator's binding, as AKS makes it; and,
+# recorded from the live cluster, the roles and bindings AKS installs for the
+# readers the list marks installedBy AKS. The live listing is the operator's run
+# after merge (README.md, "Who reads Secrets"); a reader it names that this
+# does not, the fixture takes too.
 { pkgs }:
 
 pkgs.runCommand "chuggy-aks-secret-readers" {

@@ -1639,9 +1639,10 @@ lists every subject that may get, list or watch a Secret, by namespace, and
 exits 1 on any the list does not allow. `nix build
 .#checks.x86_64-linux.aks-secret-readers` runs it over `tests/aks-rbac.json`,
 which is assembled from Kubernetes' bootstrap roles, Flux's install and each
-layer's render, not recorded from the cluster. AKS installs components whose
-RBAC is not in this repository: one the live run names that the list does not
-is checked to be AKS's, then added to the list and the fixture with why.
+layer's render. AKS installs components whose RBAC is not in this repository:
+one the live run names that the list does not is checked to be AKS's, then
+added to the list with why and `installedBy`, and its roles and bindings to
+the fixture as the live cluster has them.
 `aks-secrets` refuses each setting below undone.
 
 | Reader | Reads Secrets in | What it costs |
@@ -1672,6 +1673,27 @@ Some readers stay cluster-wide, and the list says so of each:
   install, gtr's, binds every controller to one ClusterRole.
 - **Kubernetes' own** controllers that read every kind: the garbage
   collector, the namespace controller and the quota controller.
+- **AKS's own**, which AKS creates, binds and reconciles, each marked
+  `"installedBy": "AKS"` in the list. `aks-secrets` refuses a layer that
+  would take on that binding's reach: one that creates or binds one of
+  them, runs a pod as one or asks for its token, or names one in a chart's
+  values in its namespace (a chart's render is not read, so its values are
+  searched instead):
+  - `aks-support`, the Microsoft Support identity, used only during a
+    support request, with just-in-time access and the customer's consent.
+    Its role is cluster-admin in effect.
+  - `clusterAdmin` and `clusterUser`, the local accounts, bound to
+    cluster-admin. With local accounts disabled (`infra/azure/aks.tf`) AKS
+    issues no credential for either; a subscription Owner can turn them
+    back on, which the activity log records.
+  - `kube-system/persistent-volume-binder`, Kubernetes' volume controller,
+    which an AKS role lets get and create every Secret.
+  - `kube-system/azure-cloud-provider`, bound to get every Secret, though
+    the ServiceAccount does not exist: the cloud provider runs in AKS's
+    control plane.
+
+  The Azure Files CSI driver is off (`infra/azure/aks.tf`): its node
+  plugin, on every node, could read every Secret.
 
 What the listing cannot show is Azure RBAC, which is where a person is given
 this cluster, and the roads to a Secret other than reading it: creating a pod
