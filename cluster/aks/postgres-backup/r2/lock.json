@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "postgres-backups-locked-for-30-days",
+      "enabled": true,
+      "prefix": "postgres/",
+      "condition": { "type": "Age", "maxAgeSeconds": 2592000 }
+    }
+  ]
+}

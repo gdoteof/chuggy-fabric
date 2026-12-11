@@ -535,6 +535,11 @@
         # category missing and a run restarting.
         spend-check = import ./tests/spend-check.nix { inherit pkgs; };
 
+        # And the daily copy of its Postgres: dumped, encrypted, uploaded and
+        # restored by the scripts its pods mount, against a local PostgreSQL
+        # and S3 store.
+        postgres-backup = import ./tests/postgres-backup.nix { inherit pkgs; };
+
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
         # find.

@@ -18,5 +18,6 @@ resources:
   - monitoring.yaml
   - ory.yaml
   - platform.yaml
+  - postgres-backup.yaml
   - secrets.yaml
   - tunnel.yaml
