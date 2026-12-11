@@ -530,6 +530,11 @@
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
+        # And who reads them: every subject an RBAC listing lets read a
+        # Secret, held to cluster/aks/secret-readers.json, over a fixture
+        # and over it with Traefik reading every namespace's.
+        aks-secret-readers = import ./tests/aks-secret-readers.nix { inherit pkgs; };
+
         # And the credit milestone's spend check, the script its pod runs,
         # over Cost Management responses: a dip, a day posting late, a
         # category missing and a run restarting.
