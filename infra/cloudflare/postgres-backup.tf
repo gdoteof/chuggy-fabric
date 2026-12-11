@@ -10,11 +10,6 @@
 # postgres-backup-r2; nobody reads it on the way. Rotating it (README.md)
 # makes the new token before deleting the old.
 
-data "cloudflare_account_api_token_permission_groups_list" "bucket_item_write" {
-  account_id = local.account_id
-  name       = "Workers R2 Storage Bucket Item Write"
-}
-
 resource "cloudflare_account_token" "postgres_backup" {
   account_id = local.account_id
   name       = "chuggy-postgres-backup"
@@ -22,7 +17,7 @@ resource "cloudflare_account_token" "postgres_backup" {
   policies = [{
     effect = "allow"
     permission_groups = [{
-      id = one([for group in data.cloudflare_account_api_token_permission_groups_list.bucket_item_write.result : group.id if group.name == "Workers R2 Storage Bucket Item Write"])
+      id = local.permission_groups["com.cloudflare.edge.r2.bucket/Workers R2 Storage Bucket Item Write"]
     }]
     resources = jsonencode({
       "com.cloudflare.edge.r2.bucket.${local.account_id}_default_chuggy-postgres-backups" = "*"

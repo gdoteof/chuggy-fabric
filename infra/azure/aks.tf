@@ -28,12 +28,13 @@ resource "azurerm_role_assignment" "aks_nodes_subnet" {
 # API's allowlist can name it: AKS adds its own outbound address to that list
 # only when the list is set at creation, and this cluster's was set later.
 # Its pods, Flux and External Secrets reach the API from it.
-# The cluster's one outbound address. Cloudflare tokens admit it alone
-# (infra/cloudflare): the Postgres backup's R2 token, and the token
-# administrator, which admit-operators.sh changes from inside the cluster. A
-# new address would be refused by both until infra/cloudflare is applied and
-# the administrator's filter is set by hand, so neither a plan nor the portal
-# may delete it (locks.tf); a change of zones, which replaces it, is refused.
+#
+# Cloudflare tokens admit it too (infra/cloudflare): the Postgres backup's R2
+# token admits it alone, and the token administrator beside the operators'
+# addresses. A new address would be refused by the R2 token until
+# infra/cloudflare is applied, and by the administrator until
+# admit-operators.sh --from-here runs, so neither a plan nor the portal may
+# delete it (locks.tf); a change of zones, which replaces it, is refused.
 resource "azurerm_public_ip" "egress" {
   name                = "${local.name}-egress"
   resource_group_name = azurerm_resource_group.main.name

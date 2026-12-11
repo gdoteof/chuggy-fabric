@@ -94,13 +94,15 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
 # fifth of the Analytics price to take in, searchable for 30 days, then kept
 # for the rest of the year and restored or searched as a job when an audit
 # needs it. The others are small, and stay on Analytics so alerts can read
-# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics.
+# them. Key Vault's AuditEvent and Postgres's logs land in AzureDiagnostics,
+# and the Terraform state's reads and writes in StorageBlobLogs.
 resource "azurerm_log_analytics_workspace_table" "audit" {
   for_each = {
     AKSAuditAdmin                     = "Basic"
     AzureDiagnostics                  = "Analytics"
     ContainerRegistryLoginEvents      = "Analytics"
     ContainerRegistryRepositoryEvents = "Analytics"
+    StorageBlobLogs                   = "Analytics"
   }
 
   workspace_id            = azurerm_log_analytics_workspace.main.id

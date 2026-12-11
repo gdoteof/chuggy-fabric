@@ -8,6 +8,10 @@ same apply, and nobody reads it on the way.
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
+| `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+
+No token here may change an R2 bucket's settings, so none can lift the
+backup bucket's lock.
 
 A token restricted to the egress address is of no use anywhere else: R2
 refuses it, S3 API included. The egress address is infra/azure's
@@ -19,10 +23,15 @@ A token is rotated by making the new one before deleting the old, then
 having External Secrets read the new credential at once rather than within
 its hour:
 
-    terraform apply -replace=cloudflare_account_token.postgres_backup \
+    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production \
+      --name cloudflare-token-admin --query value --output tsv) \
+      terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
-    kubectl --namespace postgres-backup annotate --overwrite \
-      externalsecret postgres-backup-r2 force-sync="$(date +%s)"
+    kubectl annotate --overwrite \
+      clusterexternalsecret postgres-backup-r2 force-sync="$(date +%s)"
+
+The annotation goes on the ClusterExternalSecret, which copies it to the
+ExternalSecret it makes; one put on the ExternalSecret itself is removed.
 
 ## The token administrator
 
@@ -73,6 +82,9 @@ range wider than a /24.
 When it is the cluster's egress address that has changed, and this machine's
 is still admitted, `./admit-operators.sh --from-here` sends the same request
 from here.
+
+Then apply this directory, which admits the new address to `claude-sessions`
+(and, for a new egress address, to the backup's token).
 
 ## Running it
 
