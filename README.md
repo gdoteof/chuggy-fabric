@@ -1459,8 +1459,10 @@ in it against `tests/aks-tofu-output.json`, a sample of the outputs below.
 
 What only Terraform knows is not written here: this repository is public. Every
 layer under `cluster/aks/flux/` substitutes `${NAME}` in what it renders from
-the ConfigMap `azure-settings` in `flux-system`, and a layer that finds no
-ConfigMap fails rather than applying an empty value. `cluster/aks/settings.py`
+the ConfigMap `azure-settings` in `flux-system`. A layer that finds no
+ConfigMap fails rather than applying an empty value, and so does one naming a
+setting the ConfigMap lacks: AKS's kustomize-controller runs with
+`StrictPostBuildSubstitutions` (`cluster/aks/flux-system/`). `cluster/aks/settings.py`
 renders it from `tofu output -json`, and refuses an output that is missing,
 empty or sensitive: a credential goes in a Secret.
 
@@ -1476,8 +1478,17 @@ A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. A managed identity's
 client ID is one row each, added with the workload that federates with it. The ConfigMap is created again whenever an output changes.
 
+A setting can reach the cluster before the change adding its row merges, so a
+layer that names it does not fail between the two. Such a setting is applied
+under a field manager of its own, so that applying `settings.py`'s output,
+which leaves it out, does not remove it:
+
+    kubectl apply --server-side --field-manager=azure-settings-seed -f <ConfigMap>
+
+Once its row is in `SETTINGS`, both managers own it and nothing more is needed.
+
 Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
-`${...}` that names no setting becomes empty: a Grafana dashboard's
+`${...}` that names no setting fails the layer: a Grafana dashboard's
 `${datasource}` or a script's `${1}`, reused from `cluster/apps/`. Such an
 object carries `kustomize.toolkit.fluxcd.io/substitute: disabled` in its
 overlay here, and the check refuses a layer with one that does not.
@@ -1612,7 +1623,8 @@ the same way before the layer that reads it.
     az aks get-credentials --resource-group chuggy-production --name chuggy-production
     kubelogin convert-kubeconfig -l azurecli
 
-    kubectl apply --server-side -f cluster/flux-system/gotk-components.yaml
+    kubectl kustomize --load-restrictor=LoadRestrictionsNone cluster/aks/flux-system |
+      kubectl apply --server-side -f -
     tofu -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
       kubectl apply --server-side -f -
