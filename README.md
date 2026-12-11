@@ -1502,12 +1502,16 @@ kind its own HelmRelease installs: `external-secrets` installs the operator,
 and `secrets`, which waits on it, declares the store and the mapping.
 
 The operator runs as the service account `external-secrets` in the namespace
-`external-secrets`, which Terraform federates with a managed identity holding
-Key Vault Secrets User on the vault and nothing else, and whose client ID is
-`EXTERNAL_SECRETS_CLIENT_ID`. The ClusterSecretStore `key-vault` reads
-`KEY_VAULT_URI` as that identity, and serves only the namespaces below: an
-ExternalSecret anywhere else is refused, since it would read any secret in the
-vault.
+`external-secrets`, which Terraform federates with a managed identity whose
+client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
+User on each Key Vault secret in the table below, one role assignment each
+(`external_secrets_reads` in `infra/azure/identities.tf`), and on nothing else:
+the vault's other secrets, such as `postgres-admin-password`, are out of its
+reach. A row added here is read only once its secret is loaded and its name is
+added there; until then its ExternalSecret fails to sync. The
+ClusterSecretStore `key-vault` reads `KEY_VAULT_URI` as that identity, and
+serves only the namespaces below: an ExternalSecret anywhere else is refused,
+since it would read any secret the table names.
 
 Each Secret is a ClusterExternalSecret, which makes its ExternalSecret in the
 namespace once a layer has made the namespace: until then there is nothing to
