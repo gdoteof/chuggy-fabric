@@ -12,3 +12,19 @@ kubernetes_version = "1.36"
 core_vm_size   = "Standard_D2ps_v5"
 core_min_count = 2
 core_max_count = 6
+
+# Build pools, scaled to none between builds. Arm on Ampere in every zone;
+# x86 on AMD, which this subscription may place in the region but in no zone.
+builder_arm64_vm_size = "Standard_D4ps_v5"
+builder_amd64_vm_size = "Standard_D4as_v5"
+builder_amd64_zones   = []
+builder_max_count     = 3
+
+# gtr runs Postgres 18.3, so the move is a dump and restore. Two cores and
+# 8GiB: over two weeks gtr's Postgres peaked at 0.9GiB and 0.4 cores. General
+# Purpose, not Burstable, so it can take a zone-redundant standby once
+# Microsoft allows it here and before signup opens.
+postgres_version    = "18"
+postgres_sku        = "GP_Standard_D2ds_v5"
+postgres_storage_mb = 32768
+postgres_zone       = "1"

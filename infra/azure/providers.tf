@@ -2,10 +2,24 @@
 # subscription come from ARM_TENANT_ID and ARM_SUBSCRIPTION_ID, so this public
 # repository names neither.
 provider "azurerm" {
-  features {}
+  features {
+    # The storage account allows no shared key, so the provider manages it
+    # and its containers through Azure Resource Manager alone and never calls
+    # the Blob endpoint.
+    storage {
+      data_plane_available = false
+    }
+  }
 
   resource_provider_registrations = "core"
-  resource_providers_to_register  = ["Microsoft.ContainerService"]
+  resource_providers_to_register = [
+    "Microsoft.ContainerRegistry",
+    "Microsoft.ContainerService",
+    "Microsoft.DBforPostgreSQL",
+    "Microsoft.Insights",
+    "Microsoft.KeyVault",
+    "Microsoft.OperationalInsights",
+  ]
 }
 
 # Reading the state account fails in any subscription but the one that holds
