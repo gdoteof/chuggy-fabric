@@ -69,6 +69,12 @@ staged() {
 # of its listing never sees a name that leaves the directory. Every header is
 # read, to the archive's end and past a block of zeroes, which BusyBox skips
 # and reads on after.
+#
+# A SIZE AS BUSYBOX READS IT, OR NONE. BusyBox reads a size's octal digits
+# after any spaces and stops at the first space or NUL; a size read on past
+# it, `0` NUL `777`, would put the next header where BusyBox does not, and
+# the header between unpacked unread. So a size is spaces, octal digits, and
+# then spaces and NULs alone, or the entry is refused.
 header='
 BEGIN {
   for (i = 0; i < 256; i++) code[sprintf("%02x", i)] = i
@@ -88,11 +94,12 @@ END {
   if (size != "") { print text(0, size); exit }
   name = text(0, 100); prefix = text(345, 155); type = byte[156]
   if (name == "" && prefix == "" && long == "") { print "empty 0 -"; exit }
-  size_ = 0
+  size_ = 0; ended = 0; digits = 0
   for (i = 124; i < 136; i++) {
-    if (byte[i] == "00" || byte[i] == "20") continue
-    if (byte[i] !~ /^3[0-7]$/) { print "type 0 a-size-that-is-not-octal"; exit }
-    size_ = size_ * 8 + code[byte[i]] - 48
+    if (!ended && byte[i] ~ /^3[0-7]$/) { size_ = size_ * 8 + code[byte[i]] - 48; digits = 1; continue }
+    if (byte[i] == "20" && !digits) continue
+    if (byte[i] == "00" || byte[i] == "20") { ended = 1; continue }
+    print "type 0 a-size-that-is-not-octal"; exit
   }
   blocks = int((size_ + 511) / 512)
   full = long != "" ? long : (prefix != "" ? prefix "/" name : name)

@@ -1234,6 +1234,36 @@ for i, arg in enumerate(argv):
             report(name + "-pull", f"was refused and unpacked {sorted(p.name for p in directory.iterdir())}")
 
 
+    def raw(self, name, entries, refused):
+        """Pull an archive of headers written byte by byte, each `(name,
+        type, size field)` with no data after it, for the fields `tarfile`
+        will not write wrong. Where `refused` names a refusal it is refused,
+        saying so, and nothing is unpacked; where it is None, each entry is
+        unpacked."""
+        crafted = b""
+        for entry, kind, size in entries:
+            header = bytearray(512)
+            header[0 : len(entry)] = entry.encode()
+            header[100:108] = b"0000644\0"
+            header[108:116] = b"0001750\0"
+            header[116:124] = b"0001750\0"
+            header[124:136] = size
+            header[136:148] = b"00000000000\0"
+            header[156:157] = kind
+            if kind == tarfile.SYMTYPE:
+                header[157 : 157 + len("/etc")] = b"/etc"
+            header[257:265] = b"ustar\x0000"
+            header[148:156] = b" " * 8
+            header[148:156] = b"%06o\0 " % sum(header)
+            assert len(header) == 512, f"{name}: a header of {len(header)} bytes"
+            crafted += bytes(header)
+        crafted += bytes(1024)
+        root = self.pull(name, crafted, refused)
+        if refused is None:
+            for entry, _, _ in entries:
+                if not (root / "handoff" / entry).is_file():
+                    report(name, f"did not unpack {entry}")
+
     def crafted(self, name, entries, refused, form=tarfile.USTAR_FORMAT):
         """Pull an archive no stage wrote: each entry a TarInfo, its data
         `{}\\n` when a file, or None for a block of zeroes, which BusyBox
@@ -1252,6 +1282,9 @@ for i, arg in enumerate(argv):
             crafted += one.getvalue().rstrip(bytes(1))
             crafted += bytes(-len(crafted) % 512)
         crafted += bytes(1024)
+        self.pull(name, crafted, refused)
+
+    def pull(self, name, crafted, refused):
         artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
         digest = "sha256:" + "e" * 64
         completed, _, _, _, _, root = self.run(
@@ -1265,9 +1298,10 @@ for i, arg in enumerate(argv):
                 "manifests": {digest: {"type": OCI_IMAGE, "config": None, "entries": [], "file": crafted.hex()}},
             },
         )
-        if self.expect(name, completed, refused):
+        if self.expect(name, completed, refused) and refused is not None:
             if (root / "escape").exists() or ((root / "handoff").exists() and any((root / "handoff").iterdir())):
                 report(name, "was refused and unpacked something")
+        return root
 
 
 def aks_cases(aks):
@@ -1338,6 +1372,13 @@ def aks_cases(aks):
     aks.crafted("aks-handoff-after-a-zero-block", [entry("release.json"), None, entry("../escape")], outside)
     aks.crafted("aks-handoff-symlink-out", [entry("release.json"), entry("key", tarfile.SYMTYPE, "../../etc/passwd")], "is not a directory of regular files")
     aks.crafted("aks-handoff-hardlink-out", [entry("release.json"), entry("key", tarfile.LNKTYPE, "../escape")], "is not a directory of regular files")
+    # A size BusyBox reads as 0 and a reader past its NUL or space as 511,
+    # hiding the link after it from that reader.
+    aks.raw("aks-handoff-size-past-a-nul", [("release.json", tarfile.REGTYPE, b"0\0" + b"0000000777"), ("key", tarfile.SYMTYPE, b"00000000000\0")], "is not a directory of regular files")
+    aks.raw("aks-handoff-size-past-a-space", [("release.json", tarfile.REGTYPE, b"0 " + b"0000000777"), ("key", tarfile.SYMTYPE, b"00000000000\0")], "is not a directory of regular files")
+    # A size as the standard allows it, spaces before its digits and spaces
+    # and NULs after, is read and unpacked.
+    aks.raw("aks-handoff-size-spaced", [("release.json", tarfile.REGTYPE, b"  0000000\0 \0"), ("key.json", tarfile.REGTYPE, b"00000000000 ")], None)
 
 
 def main():
