@@ -117,7 +117,9 @@ resource "azurerm_role_assignment" "spend_check_records" {
 # restarted its run. Each evaluation looks back three hours, so a late or
 # missed one still sees a record, and a category is mailed at most once in
 # six hours, twice the lookback, however many evaluations see it; the check
-# runs once a day. The alert names the category.
+# runs once a day. The alert names the category. It waits for
+# var.spend_check_dip_alert: before every watched category spends daily,
+# every day is a dip and the milestone's run cannot start.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
   name                = "${local.name}-spend-dip"
   resource_group_name = azurerm_resource_group.main.name
@@ -125,6 +127,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
   description         = "A watched Azure service category spent under $1.50 on a settled day. Under $1 restarts its run of days toward the credit milestone."
   severity            = 1
   scopes              = [azurerm_log_analytics_workspace.main.id]
+  enabled             = var.spend_check_dip_alert
 
   evaluation_frequency              = "PT1H"
   window_duration                   = "PT3H"
@@ -158,8 +161,9 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_dip" {
 
 # No well-formed record of a watched category has arrived in 26 hours: the
 # daily run failed, did not run, could not send, or sent rows the rule could
-# not fill, which would otherwise hide a dip. On until the check reports, it would fire on the empty
-# table, so var.spend_check_reporting turns it on.
+# not fill, which would otherwise hide a dip. It does not wait for the dip
+# alert: a run that fails before the platform spends daily is still a run
+# that failed.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_missing" {
   name                = "${local.name}-spend-check-missing"
   resource_group_name = azurerm_resource_group.main.name
@@ -167,7 +171,6 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "spend_check_missing" 
   description         = "The milestone spend check sent no record in 26 hours, so no dip that day would be seen."
   severity            = 2
   scopes              = [azurerm_log_analytics_workspace.main.id]
-  enabled             = var.spend_check_reporting
 
   evaluation_frequency              = "PT1H"
   window_duration                   = "P2D"

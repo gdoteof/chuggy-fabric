@@ -149,9 +149,10 @@ Azure role assignment the account layer makes; anyone else needs one too.
   records to through a data collection endpoint and rule, as its workload
   identity; and two Azure Monitor alerts to the operators' action group, one
   when a watched category dips under $1.50 and one when no record has
-  arrived in 26 hours. The second waits for `spend_check_reporting`, set
-  once the check has sent its first records, since it fires on an empty
-  table. No mail credential exists anywhere: the alerts are Azure Monitor's.
+  arrived in 26 hours. The dip alert waits for `spend_check_dip_alert`, set
+  once a run first reports every watched category at $1.50 or more: until
+  the platform runs whole, every day is a dip and the milestone's run cannot
+  start. No mail credential exists anywhere: the alerts are Azure Monitor's.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
