@@ -18,6 +18,8 @@ the whole pod again, a second dump and a second copy, so the Job's
 `podFailurePolicy` fails it outright when this exits 1. A throttled request,
 one Azure fails on its side, and one that cannot connect or whose connection
 drops before the answer is read are each sent again, ATTEMPTS times in all.
+A send whose answer timed out may have arrived, so its record can arrive
+twice; the alert counts one or more.
 
 Stdlib only: the image is python's own. It signs in by workload identity, as
 the service account `postgres-backup` in `postgres-backup`, which Terraform
@@ -68,10 +70,10 @@ def receipt(path):
 
 def backoff(retry_after, attempt):
     """The seconds to wait before the next attempt: what `Retry-After` asks
-    for where it gives seconds, and otherwise, an HTTP date among them, a wait
-    that doubles each attempt."""
+    for where it gives seconds, up to a minute, and otherwise, an HTTP date
+    among them, a wait that doubles each attempt."""
     try:
-        return min(int(retry_after), 60)
+        return max(0, min(int(retry_after), 60))
     except (TypeError, ValueError):
         return 2**attempt
 

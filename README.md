@@ -2073,10 +2073,12 @@ rehearsal below. Until `recipients.txt` names a key every run fails at
 `encrypt`, and the alert says so daily.
 
 A run whose `report` fails is not run again: its copy is already in R2, and a
-second would read as a planted one (below). So the alert can also mean a copy
-that is there but was not reported, which `kubectl -n postgres-backup logs
-job/<backup job> -c upload` names. That includes a day the audit workspace's
-intake cap stopped it, which the cap's own alert says first.
+second would read as a planted one (below). Only a node lost while `report`
+runs leaves its exit unknown, and that run is retried. So the alert can also
+mean a copy that is there but was not reported, which `kubectl -n
+postgres-backup logs -l batch.kubernetes.io/job-name=<backup job> -c upload`
+names. That includes a day the audit workspace's intake cap stopped its record,
+which the cap's own alert says first.
 
 **The destination is Cloudflare R2**, which we already use, under an account
 that is not Azure's. Its storage is $0.0185 a GB-month after the first 10, and

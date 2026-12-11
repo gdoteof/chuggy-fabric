@@ -154,8 +154,9 @@ Azure role assignment the account layer makes; anyone else needs one too.
   the platform runs whole, every day is a dip and the milestone's run cannot
   start. No mail credential exists anywhere: the alerts are Azure Monitor's.
 - The Postgres backup's records and alert (`postgres-backup.tf`): the table
-  `PostgresBackup_CL`, kept a year, which the backup's last step sends one
-  record a run to, the copy it uploaded to R2, through the same endpoint and
+  `PostgresBackup_CL`, kept a year, which the backup's last step sends a
+  record a run to, the copy it uploaded to R2 (two where a send that timed
+  out had arrived and was sent again), through the same endpoint and
   a rule of its own, as its workload identity; and an Azure Monitor alert to
   the operators' action group when no record has arrived in 30 hours.
 
