@@ -1,0 +1,121 @@
+# cloudflared, the cluster's only way in: AKS has a public load balancer for
+# outbound traffic and nothing is exposed on it (infra/azure/README.md).
+#
+# THE TUNNEL'S TOKEN IS A SECRET THIS DOES NOT DECLARE. `cloudflared-tunnel`
+# carries it under `token`, and README.md, under "The AKS cluster", says how
+# an operator creates it until the secrets layer does. Without it the pods do
+# not start, and this layer reads not ready, which holds no other layer.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflared
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: cloudflared
+  labels: { app: cloudflared }
+spec:
+  # Two, each on its own node, so draining one node for an upgrade or
+  # losing it leaves a connection to Cloudflare. On gtr the one box is
+  # the one connection.
+  replicas: 2
+  selector:
+    matchLabels: { app: cloudflared }
+  template:
+    metadata:
+      labels: { app: cloudflared }
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: cloudflared }
+              topologyKey: kubernetes.io/hostname
+      # And in two zones where the nodes allow it. The core pool spans three,
+      # but the autoscaler may hold its two nodes in one.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: cloudflared }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --config
+            - /etc/cloudflared/config.yaml
+            - --metrics
+            - 0.0.0.0:2000
+            - run
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflared-tunnel
+                  key: token
+          ports:
+            - name: metrics
+              containerPort: 2000
+          # /ready answers 200 once the connector holds a connection to
+          # Cloudflare's edge.
+          readinessProbe:
+            httpGet: { path: /ready, port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /ready, port: metrics }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: cloudflared
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloudflared
+  namespace: cloudflared
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: cloudflared }
+---
+# Nothing connects to cloudflared: it dials out to Cloudflare and to Traefik.
+# A scrape of its metrics is admitted when monitoring is here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared-admits-nothing
+  namespace: cloudflared
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

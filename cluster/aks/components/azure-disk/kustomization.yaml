@@ -1,0 +1,23 @@
+# Every claim gtr makes on `local-path`, a directory on the node, made instead
+# on `managed-csi`, the Azure Disk class AKS provides: StandardSSD_LRS,
+# provisioned for the first pod that mounts it and deleted with its claim, as
+# a `local-path` directory is.
+#
+# An LRS disk lives in one zone, so the pod that mounts it is held to that zone
+# from then on: README.md, under "The AKS cluster", names the workloads.
+#
+# The `test` is what keeps this to `local-path` claims. A layer with a claim on
+# any other class fails to render instead of having that claim moved to a
+# class that deletes its disk.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+    patch: |
+      - op: test
+        path: /spec/storageClassName
+        value: local-path
+      - op: replace
+        path: /spec/storageClassName
+        value: managed-csi

@@ -1,0 +1,27 @@
+# What cluster/aks/tunnel/ declares: cloudflared, which gtr runs as a NixOS
+# service.
+#
+# A LAYER OF ITS OWN, AND NOTHING DEPENDS ON IT: its pods wait on a Secret no
+# layer declares yet, and in `platform` that wait would be the platform's.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tunnel
+  namespace: flux-system
+spec:
+  # NO `dependsOn`: Traefik is where cloudflared forwards, not something it
+  # needs to start, and a request that arrives before Traefik is answered
+  # 502 and nothing is lost.
+  interval: 5m
+  path: ./cluster/aks/tunnel
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

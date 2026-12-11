@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Refuse an AKS entry point that does not render, or renders what AKS cannot
+run, read off `kubectl kustomize` output and never off the files.
+
+    aks-entry-point.py <repository root> <tofu output -json sample>
+
+THE ROOT APPLIES cluster/aks/flux/, AND EVERY LAYER IN IT SUBSTITUTES FROM
+`azure-settings`. cluster/aks/bootstrap.yaml's root has to name that
+directory, or the layers declared there are not what the cluster runs. A
+layer that does not substitute applies `${REGISTRY_LOGIN_SERVER}` as written,
+an image no registry holds; one whose ConfigMap is optional applies it
+substituted empty. Every layer reads `fabric`, at a directory under
+cluster/aks/, and renders.
+
+SUBSTITUTION TOUCHES WHAT IT IS MEANT TO AND NOTHING ELSE. Flux replaces
+`${NAME}` with the setting, `${NAME}` it has no setting for with nothing, and
+`$$` with `$`, in every string of every object a layer renders that does not
+opt out with `kustomize.toolkit.fluxcd.io/substitute: disabled`. So in every
+other object each `${` has to name a variable cluster/aks/settings.py
+renders, and no `$$` may appear: a Grafana dashboard's `${datasource}` or a
+script's `${1}` reused from cluster/apps would be emptied without an error.
+
+THE SETTINGS ARE ONE LIST. settings.py's SETTINGS and the table in README.md
+under "The AKS cluster" name the same variables from the same outputs, and the
+script renders a ConfigMap of exactly those from the sample, and refuses an
+output missing, sensitive or empty, and input that is not `tofu output -json`.
+
+NOTHING RENDERED NAMES WHAT AKS DOES NOT HAVE: an image field naming
+`registry.chuggy.internal`, which only k3s's registries.yaml resolves, or a
+claim on `local-path` or `chuggy-retained`, which only k3s and gtr's static
+volumes provide. That is held of every layer, and of the components tried over
+directories gtr applies: ../cluster/aks/components/registry and azure-disk over
+track-record, chug-gy and headlamp, and azure-disk-retained over apps, whose
+claims are all retained (its one StatefulSet is PostgreSQL's, which moves to
+Azure's, and is not read). The retained claims lose their volume's name, and the
+static volumes are not rendered.
+
+TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
+released as `traefik` into `kube-system` with the IngressClass `traefik`,
+which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
+at least two replicas that may not share a node, and a disruption budget keeps
+one.
+
+WHAT THIS CANNOT SEE: the Traefik chart's render, which is helm-controller's;
+that AKS accepts any of it, which is a server-side dry run against the
+cluster; and that gtr's render is unchanged, which tests/gtr-render-unchanged.sh
+compares between two commits.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(sys.argv[1]).resolve()
+SAMPLE = Path(sys.argv[2]).resolve()
+AKS = ROOT / "cluster" / "aks"
+SETTINGS_CONFIGMAP = "azure-settings"
+SOURCE = {"kind": "GitRepository", "name": "fabric"}
+DISABLED = "kustomize.toolkit.fluxcd.io/substitute"
+K3S_CLASSES = {"local-path", "chuggy-retained"}
+K3S_REGISTRY = "registry.chuggy.internal/"
+
+failures = []
+
+
+def refuse(message):
+    failures.append(message)
+
+
+def kustomize(path):
+    result = subprocess.run(
+        ["kubectl", "kustomize", str(path)], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        refuse(f"{path} does not render: {result.stderr.strip()}")
+        return []
+    return [document for document in yaml.safe_load_all(result.stdout) if document]
+
+
+def overlay(resources, components):
+    """Render a kustomization over directories of the tree, which kustomize
+    reads only by relative paths."""
+    with tempfile.TemporaryDirectory() as directory:
+        relative = lambda path: os.path.relpath(path, directory)
+        Path(directory, "kustomization.yaml").write_text(
+            json.dumps(
+                {
+                    "apiVersion": "kustomize.config.k8s.io/v1beta1",
+                    "kind": "Kustomization",
+                    "resources": [relative(path) for path in resources],
+                    "components": [relative(path) for path in components],
+                }
+            )
+        )
+        return kustomize(directory)
+
+
+def name(document):
+    metadata = document.get("metadata") or {}
+    return f"{document.get('kind')} {metadata.get('namespace', '')}/{metadata.get('name')}"
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from strings(key)
+            yield from strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
+def images(value):
+    """Every value of a field named `image`, which is what kustomize's images
+    transformer rewrites."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "image" and isinstance(item, str):
+                yield item
+            else:
+                yield from images(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from images(item)
+
+
+def claim_classes(document):
+    if document.get("kind") == "PersistentVolumeClaim":
+        yield (document.get("spec") or {}).get("storageClassName")
+    for template in ((document.get("spec") or {}).get("volumeClaimTemplates") or []):
+        yield (template.get("spec") or {}).get("storageClassName")
+
+
+def substitutes(document):
+    annotations = (document.get("metadata") or {}).get("annotations") or {}
+    return annotations.get(DISABLED) != "disabled"
+
+
+def held_for_aks(where, documents, variables):
+    for document in documents:
+        if substitutes(document):
+            for text in strings(document):
+                if "$$" in text:
+                    refuse(f"{where}: {name(document)} carries `$$`, which Flux makes `$`")
+                for found in re.finditer(r"\$\{([^}]*)\}?", text):
+                    if found.group(0)[-1:] != "}" or found.group(1) not in variables:
+                        refuse(
+                            f"{where}: {name(document)} carries `{found.group(0)}`, "
+                            "which is not a setting and Flux would substitute"
+                        )
+        for image in images(document):
+            if image.startswith(K3S_REGISTRY):
+                refuse(f"{where}: {name(document)} names the image {image}")
+        for storage_class in claim_classes(document):
+            if storage_class in K3S_CLASSES:
+                refuse(f"{where}: {name(document)} claims on `{storage_class}`")
+
+
+def substituted(documents, settings):
+    """The documents as Flux applies them, once held_for_aks has found every
+    `${` a setting's."""
+    text = json.dumps(documents)
+    for variable, value in settings.items():
+        text = text.replace("${" + variable + "}", value)
+    return json.loads(text)
+
+
+# --- the settings -----------------------------------------------------------
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(AKS))
+import settings  # noqa: E402
+
+SETTINGS = settings.SETTINGS
+
+readme = (ROOT / "README.md").read_text()
+section = re.search(r"^## The AKS cluster\n(.*?)(?=^## )", readme, re.M | re.S)
+if not section:
+    refuse("README.md has no section `## The AKS cluster`")
+    table = {}
+else:
+    table = dict(re.findall(r"^\| `([A-Z][A-Z0-9_]*)` \| `([a-z0-9_]+)` \|", section.group(1), re.M))
+if table != SETTINGS:
+    refuse(f"README.md's settings table is {table}, settings.py's SETTINGS is {SETTINGS}")
+
+
+def run_settings(stdin):
+    return subprocess.run(
+        [sys.executable, str(AKS / "settings.py")], input=stdin, capture_output=True, text=True
+    )
+
+
+sample = json.loads(SAMPLE.read_text())
+rendered = run_settings(json.dumps(sample))
+configmap = {}
+if rendered.returncode != 0:
+    refuse(f"settings.py refused the sample: {rendered.stderr.strip()}")
+else:
+    configmap = yaml.safe_load(rendered.stdout)
+    if (configmap.get("kind"), configmap["metadata"]) != (
+        "ConfigMap",
+        {"name": SETTINGS_CONFIGMAP, "namespace": "flux-system"},
+    ):
+        refuse(f"settings.py renders {name(configmap)}, not ConfigMap flux-system/{SETTINGS_CONFIGMAP}")
+    expected = {variable: sample[output]["value"] for variable, output in SETTINGS.items()}
+    if configmap.get("data") != expected:
+        refuse(f"settings.py renders {configmap.get('data')}, not {expected}")
+values = (configmap or {}).get("data") or {}
+
+for output in SETTINGS.values():
+    for case, entry in (
+        ("missing", None),
+        ("sensitive", {**sample[output], "sensitive": True}),
+        ("empty", {**sample[output], "value": ""}),
+    ):
+        broken = {key: value for key, value in sample.items() if key != output}
+        if entry is not None:
+            broken[output] = entry
+        if run_settings(json.dumps(broken)).returncode != 1:
+            refuse(f"settings.py does not refuse `{output}` {case}")
+if run_settings("not json").returncode != 2:
+    refuse("settings.py does not report input that is not JSON as could-not-run")
+
+# --- the root and the layers ------------------------------------------------
+
+bootstrap = [document for document in yaml.safe_load_all((AKS / "bootstrap.yaml").read_text()) if document]
+roots = [d for d in bootstrap if d.get("kind") == "Kustomization"]
+if len(roots) != 1 or (roots[0].get("spec") or {}).get("path") != "./cluster/aks/flux":
+    refuse("bootstrap.yaml does not declare one root Kustomization at ./cluster/aks/flux")
+if not any(d.get("kind") == "GitRepository" and d["metadata"].get("name") == "fabric" for d in bootstrap):
+    refuse("bootstrap.yaml declares no GitRepository `fabric`")
+
+layers = kustomize(AKS / "flux")
+if not layers:
+    refuse("cluster/aks/flux renders no layer")
+documents = {}
+for layer in layers:
+    if (layer.get("apiVersion"), layer.get("kind")) != ("kustomize.toolkit.fluxcd.io/v1", "Kustomization"):
+        refuse(f"cluster/aks/flux renders {name(layer)}, which is not a layer")
+        continue
+    spec = layer.get("spec") or {}
+    if layer["metadata"].get("namespace") != "flux-system":
+        refuse(f"{name(layer)} is not in flux-system")
+    if spec.get("sourceRef") != SOURCE:
+        refuse(f"{name(layer)} reads {spec.get('sourceRef')}, not GitRepository fabric")
+    if (spec.get("postBuild") or {}).get("substituteFrom") != [
+        {"kind": "ConfigMap", "name": SETTINGS_CONFIGMAP}
+    ]:
+        refuse(f"{name(layer)} does not substitute from ConfigMap {SETTINGS_CONFIGMAP}, and only it, required")
+    path = spec.get("path", "")
+    if not path.startswith("./cluster/aks/"):
+        refuse(f"{name(layer)} applies {path}, which is not under cluster/aks/")
+        continue
+    documents[layer["metadata"]["name"]] = kustomize(ROOT / path)
+
+for layer, rendered_layer in documents.items():
+    held_for_aks(f"layer {layer}", rendered_layer, SETTINGS)
+
+everything = [document for rendered_layer in documents.values() for document in rendered_layer]
+
+
+def one(kind, namespace, object_name):
+    found = [
+        d
+        for d in everything
+        if d.get("kind") == kind
+        and d["metadata"].get("name") == object_name
+        and d["metadata"].get("namespace") == namespace
+    ]
+    if len(found) != 1:
+        refuse(f"the AKS layers render {len(found)} {kind} {namespace}/{object_name}, not one")
+        return {}
+    return found[0]
+
+
+traefik = (one("HelmRelease", "flux-system", "traefik").get("spec")) or {}
+if (traefik.get("releaseName"), traefik.get("targetNamespace")) != ("traefik", "kube-system"):
+    refuse("Traefik is not released as `traefik` into kube-system, where the NetworkPolicies admit it")
+if ((traefik.get("values") or {}).get("ingressClass") or {}).get("name") != "traefik":
+    refuse("Traefik's IngressClass is not `traefik`, which the Ingresses name")
+if (((traefik.get("values") or {}).get("service") or {}).get("spec") or {}).get("type") != "ClusterIP":
+    refuse("Traefik's Service is not ClusterIP: nothing comes in through Azure's load balancer")
+
+retain = one("StorageClass", None, "managed-csi-retain")
+if (retain.get("provisioner"), retain.get("reclaimPolicy")) != ("disk.csi.azure.com", "Retain"):
+    refuse("managed-csi-retain is not an Azure Disk that is retained")
+
+cloudflared = (one("Deployment", "cloudflared", "cloudflared").get("spec")) or {}
+labels = ((cloudflared.get("template") or {}).get("metadata") or {}).get("labels")
+if (cloudflared.get("replicas") or 0) < 2:
+    refuse("cloudflared runs fewer than two replicas")
+terms = (
+    ((((cloudflared.get("template") or {}).get("spec") or {}).get("affinity") or {}).get("podAntiAffinity") or {})
+    .get("requiredDuringSchedulingIgnoredDuringExecution")
+    or []
+)
+if not any(
+    term.get("topologyKey") == "kubernetes.io/hostname"
+    and (term.get("labelSelector") or {}).get("matchLabels") == labels
+    for term in terms
+):
+    refuse("cloudflared's replicas are not required onto different nodes")
+budget = (one("PodDisruptionBudget", "cloudflared", "cloudflared").get("spec")) or {}
+if budget.get("minAvailable") != 1 or (budget.get("selector") or {}).get("matchLabels") != labels:
+    refuse("no disruption budget keeps one cloudflared")
+
+# --- the components over directories gtr applies ----------------------------
+
+components = AKS / "components"
+cluster = ROOT / "cluster"
+tried = {
+    "registry and azure-disk over track-record, chug-gy and headlamp": overlay(
+        [cluster / "track-record", cluster / "chug-gy", cluster / "headlamp"],
+        [components / "registry", components / "azure-disk"],
+    ),
+    "azure-disk-retained over apps": overlay(
+        [cluster / "apps"], [components / "azure-disk-retained"]
+    ),
+}
+for where, rendered_overlay in tried.items():
+    for document in rendered_overlay:
+        for image in images(document):
+            if image.startswith(K3S_REGISTRY):
+                refuse(f"{where}: {name(document)} names the image {image}")
+        # Claims, and not a StatefulSet's templates: the one StatefulSet
+        # under cluster/apps is PostgreSQL's, which AKS does not run.
+        if document.get("kind") == "PersistentVolumeClaim":
+            for storage_class in claim_classes(document):
+                if storage_class in K3S_CLASSES:
+                    refuse(f"{where}: {name(document)} claims on `{storage_class}`")
+
+reused = substituted(tried["registry and azure-disk over track-record, chug-gy and headlamp"], values)
+moved = [image for document in reused for image in images(document) if "chug-gy/" in image or "track-record/" in image]
+login = values.get("REGISTRY_LOGIN_SERVER", "")
+if not moved or not all(image.startswith(login + "/") and "@sha256:" in image for image in moved):
+    refuse(f"the reused images are not named under {login!r} at their digests: {moved}")
+
+retained = tried["azure-disk-retained over apps"]
+claims = [d for d in retained if d.get("kind") == "PersistentVolumeClaim"]
+if not claims:
+    refuse("azure-disk-retained over apps renders no claim")
+for claim in claims:
+    spec = claim.get("spec") or {}
+    if spec.get("storageClassName") != "managed-csi-retain" or "volumeName" in spec:
+        refuse(f"azure-disk-retained leaves {name(claim)} at {spec.get('storageClassName')}, {spec.get('volumeName')}")
+for volume in (d for d in retained if d.get("kind") == "PersistentVolume"):
+    refuse(f"azure-disk-retained renders {name(volume)}, a static volume on a host directory")
+
+for failure in failures:
+    print(failure, file=sys.stderr)
+if failures:
+    sys.exit(1)
+print(f"AKS entry point: {len(documents)} layers, {len(SETTINGS)} settings, held")

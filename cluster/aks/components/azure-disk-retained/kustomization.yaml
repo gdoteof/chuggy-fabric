@@ -1,0 +1,37 @@
+# Every claim gtr makes on `chuggy-retained`, a static local volume on a host
+# directory that outlives its claim, made instead on `managed-csi-retain`: an
+# Azure Disk the `platform` layer declares, which outlives its claim the same
+# way. AKS provides no Azure Disk class that retains.
+#
+# On gtr each such claim names its PersistentVolume. On AKS the disk is
+# provisioned for the claim, so the name is dropped and the static volumes are
+# not applied: a `local` volume on a host directory has no meaning on a node
+# the autoscaler can replace.
+#
+# An LRS disk lives in one zone, so the pod that mounts it is held to that zone
+# from then on: README.md, under "The AKS cluster", names the workloads.
+#
+# The `test` keeps this to `chuggy-retained` claims, as the one in
+# ../azure-disk keeps that to `local-path` ones.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+    patch: |
+      - op: test
+        path: /spec/storageClassName
+        value: chuggy-retained
+      - op: replace
+        path: /spec/storageClassName
+        value: managed-csi-retain
+      - op: remove
+        path: /spec/volumeName
+  - target:
+      kind: PersistentVolume
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolume
+      metadata:
+        name: any

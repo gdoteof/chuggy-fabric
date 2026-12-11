@@ -1,0 +1,27 @@
+{
+  "cluster_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "chuggy-production"
+  },
+  "key_vault_uri": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://chuggy-production.vault.azure.net/"
+  },
+  "postgres_fqdn": {
+    "sensitive": false,
+    "type": "string",
+    "value": "chuggy-production.postgres.database.azure.com"
+  },
+  "registry_login_server": {
+    "sensitive": false,
+    "type": "string",
+    "value": "chuggyproduction.azurecr.io"
+  },
+  "storage_blob_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://chuggyproduction.blob.core.windows.net/"
+  }
+}

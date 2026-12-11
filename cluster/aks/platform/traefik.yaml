@@ -1,0 +1,70 @@
+# Traefik, which k3s installs on gtr and AKS does not.
+#
+# IN `kube-system`, WHERE k3s PUTS IT, because the NetworkPolicies under
+# cluster/ admit Traefik by that namespace and the label
+# `app.kubernetes.io/name: traefik`, and the Ingresses name the class
+# `traefik`. Here all three are what they are on gtr, so a manifest reused
+# from cluster/ is routed and admitted without a patch.
+#
+# A CLUSTERIP SERVICE, NOT A LOAD BALANCER. On gtr k3s's servicelb exposes
+# Traefik on the node; here the tunnel in ../tunnel/ reaches it from inside
+# the cluster, and nothing comes through Azure's load balancer
+# (infra/azure/README.md).
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: traefik
+  namespace: flux-system
+spec:
+  interval: 24h
+  url: https://traefik.github.io/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: traefik
+  namespace: flux-system
+spec:
+  interval: 1h
+  # Unset, the release would be named `kube-system-traefik`, and its Service
+  # and IngressClass with it.
+  releaseName: traefik
+  targetNamespace: kube-system
+  storageNamespace: kube-system
+  install:
+    remediation:
+      retries: -1
+  chart:
+    spec:
+      chart: traefik
+      version: "43.2.0"
+      sourceRef:
+        kind: HelmRepository
+        name: traefik
+        namespace: flux-system
+  values:
+    image:
+      tag: v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
+    ingressClass:
+      enabled: true
+      isDefaultClass: true
+      name: traefik
+    service:
+      spec:
+        type: ClusterIP
+    # Two, on two nodes, so a node drained for an upgrade does not take every
+    # public hostname with it.
+    deployment:
+      replicas: 2
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: traefik
+                app.kubernetes.io/instance: traefik-kube-system
+            topologyKey: kubernetes.io/hostname

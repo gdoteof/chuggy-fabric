@@ -1,0 +1,14 @@
+# What the `tunnel` layer applies on AKS: cloudflared, which gtr runs as a
+# NixOS service (modules/cloudflare-tunnel.nix). Every manifest here, and the
+# generated configuration, and nothing else.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cloudflared.yaml
+# A ConfigMap named for its content, so a change to the routes rolls the pods,
+# which read the file once at start.
+configMapGenerator:
+  - name: cloudflared
+    namespace: cloudflared
+    files:
+      - config.yaml
