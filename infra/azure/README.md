@@ -94,17 +94,27 @@ List prices in West US 2, before credits:
 | Build pools | nothing when idle; under $0.20 an hour a node while building |
 | Key Vault, storage | cents |
 
+## Workload identities
+
+`identities.tf` makes one Entra identity for each workload that calls Azure. Each is federated with a single Kubernetes service account, and holds only the roles listed here.
+
+| Identity | Service account | Role |
+|---|---|---|
+| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on the vault |
+| `token-minter` | `github-app-token-minter/minter` | none yet; read on the App key secrets once they exist |
+| `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
+| `build-push` | `chuggy-build/builder` | AcrPush on the registry |
+| `spend-check` | `milestone/spend-check` | Cost Management Reader on the subscription |
+
 ## Settings the cluster reads from here
 
 The cluster takes what only Terraform knows from these outputs, never from
-Git: `registry_login_server`, `key_vault_uri`, `storage_blob_endpoint`,
+Git. `cluster/aks/settings.py` turns them into the `azure-settings`
+ConfigMap: `registry_login_server`, `key_vault_uri`, `storage_blob_endpoint`,
 `storage_account_name`, `loki_container`, `postgres_fqdn`,
-`postgres_admin_login`, `postgres_admin_password_secret` and
-`oidc_issuer_url`.
+`postgres_admin_login`, `postgres_admin_password_secret`, `oidc_issuer_url`,
+`subscription_id`, and each identity's `<name>_client_id`.
 
 ## Not yet here
 
-The managed identities workloads sign in as, with their federated
-credentials and role assignments: they are added beside each workload once
-its namespace and service account exist. A pool for hosted workers, which run
-on x86.
+A pool for hosted workers, which run on x86.
