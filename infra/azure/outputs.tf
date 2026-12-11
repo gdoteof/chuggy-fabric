@@ -63,7 +63,7 @@ output "log_analytics_workspace_id" {
   value       = azurerm_log_analytics_workspace.main.id
 }
 
-output "postgres_host" {
+output "postgres_fqdn" {
   description = "The Postgres server's host name, which resolves only inside the virtual network."
   value       = azurerm_postgresql_flexible_server.main.fqdn
 }
@@ -76,4 +76,39 @@ output "postgres_admin_login" {
 output "postgres_admin_password_secret" {
   description = "The Key Vault secret holding the Postgres administrator's password."
   value       = azurerm_key_vault_secret.postgres_admin_password.name
+}
+
+output "subscription_id" {
+  description = "The subscription, for clients that query it, such as the spend check."
+  value       = data.azurerm_client_config.current.subscription_id
+}
+
+output "external_secrets_client_id" {
+  description = "The client ID External Secrets Operator signs in with."
+  value       = azurerm_user_assigned_identity.workload["external-secrets"].client_id
+}
+
+output "token_minter_client_id" {
+  description = "The client ID the GitHub App token minter signs in with."
+  value       = azurerm_user_assigned_identity.workload["token-minter"].client_id
+}
+
+output "loki_client_id" {
+  description = "The client ID Loki signs in with."
+  value       = azurerm_user_assigned_identity.workload["loki"].client_id
+}
+
+output "build_push_client_id" {
+  description = "The client ID build pods push to the registry with."
+  value       = azurerm_user_assigned_identity.workload["build-push"].client_id
+}
+
+output "spend_check_client_id" {
+  description = "The client ID the milestone spend check signs in with."
+  value       = azurerm_user_assigned_identity.workload["spend-check"].client_id
+}
+
+output "release_publish_client_id" {
+  description = "The client ID the release pipelines push releases and chuggy's images with."
+  value       = azurerm_user_assigned_identity.workload["release-publish"].client_id
 }
