@@ -39,15 +39,17 @@ THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID
 POSTGRES_BACKUP_CLIENT_ID fills, mounts no Kubernetes API token, and skips
 every container but the one that runs report.py, which is the pod's only
-container, so it runs after every other has exited 0. The restore's pod is not
-labelled. The record's keys are the columns infra/azure/postgres-backup.tf
+container, so it runs after every other has exited 0, and so a run that fails
+before it reports nothing. A failed report fails the Job outright, by its
+`podFailurePolicy`, rather than running the pod again for a second copy. The
+restore's pod is not labelled. The record's keys are the columns infra/azure/postgres-backup.tf
 declares, and its stream the rule's: the rule drops a key it does not declare
 without a word.
 
 THE CASES:
 
 - the committed recipients.txt, which names no key, fails the run before
-  anything is uploaded, and nothing is reported;
+  anything is uploaded;
 - a run uploads one object under the prefix, which is age's and carries no
   row's plaintext, and leaves the plaintext volume empty; and reports it,
   once, by the rule's stream, with a token Entra gave for the Logs Ingestion
@@ -64,8 +66,9 @@ THE CASES:
 - a whole, decryptable copy planted under a name for a time to come, or
   under a past day's, fails the rehearsal at the download, and one named for
   a time to come fails it at the restore as well, when the download lets it by;
-- a report the Logs Ingestion API answers 503 is sent again and the run
-  holds, and one it refuses with 403 fails the run.
+- a report the Logs Ingestion API answers 503, and then drops the connection
+  on without an answer, is sent a third time and the run holds; one it
+  refuses with 403 fails the run.
 
 The download's window is the backup's: it takes no copy received later after
 its name than the backup's `activeDeadlineSeconds`, and the two containers
@@ -236,6 +239,11 @@ if client_id_of("postgres-backup") != SETTINGS["POSTGRES_BACKUP_CLIENT_ID"]:
     report("identity", "the backup's service account is not annotated with POSTGRES_BACKUP_CLIENT_ID")
 if backup_pod.get("automountServiceAccountToken") is not False:
     report("identity", "the backup's pod mounts a Kubernetes API token")
+fails_job = {"action": "FailJob", "onExitCodes": {"containerName": REPORTER, "operator": "NotIn", "values": [0]}}
+policy = CRONJOBS["postgres-backup"]["spec"]["jobTemplate"]["spec"].get("podFailurePolicy") or {}
+if (policy.get("rules") or [None])[0] != fails_job:
+    report("identity", f"a failed {REPORTER} does not fail the Job first thing, so the Job runs the pod again "
+           f"for a second copy: {policy}")
 if any(signs_in("postgres-restore", c["name"]) for c in containers_of("postgres-restore")):
     report("identity", "the restore's pod is given the backup identity's token")
 
@@ -511,6 +519,10 @@ class Azure(BaseHTTPRequestHandler):
                 "authorization": self.headers.get("Authorization"), "body": body,
             })
             status = Azure.answers.pop(0) if Azure.answers else 204
+            if status == "drop":
+                # Closed with no answer, as a connection reset on the way is.
+                self.close_connection = True
+                return
             self.answer(status, b"" if status == 204 else b'{"error": "a stand-in answer"}',
                         [("Retry-After", "0")] if status == 503 else [])
         else:
@@ -545,9 +557,13 @@ def held_report(case, copy, size):
     form = issued.get(sent["authorization"])
     if form is None:
         report(case, "the report carries no token Entra issued")
-    elif (form.get("scope"), form.get("client_assertion"), form.get("client_id")) != (
-        MONITOR_SCOPE, FEDERATED, SETTINGS["POSTGRES_BACKUP_CLIENT_ID"]
-    ):
+    elif form != {
+        "grant_type": "client_credentials",
+        "client_id": SETTINGS["POSTGRES_BACKUP_CLIENT_ID"],
+        "scope": MONITOR_SCOPE,
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": FEDERATED,
+    }:
         report(case, f"the report's token was asked for as {form}")
     try:
         records = json.loads(sent["body"])
@@ -704,14 +720,11 @@ def cases(endpoint):
     recipients = committed + recipient + "\n"
 
     case = "committed recipients"
-    reset_azure()
     ok, output, _ = run_pod(case, "postgres-backup")
     if ok or "names no age recipient" not in output:
         report(case, f"a run with recipients.txt as committed did not fail at encrypt:\n{output}")
     if objects():
         report(case, f"it uploaded {objects()}")
-    if Azure.sends:
-        report(case, f"a run that failed reported {len(Azure.sends)} times")
 
     case = "backup"
     reset_azure()
@@ -814,13 +827,14 @@ def cases(endpoint):
     case = "report retried"
     time.sleep(1.1)
     before = set(objects())
-    reset_azure([503])
+    reset_azure([503, "drop"])
     ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
     added = sorted(set(objects()) - before)
-    if not ok or len(Azure.sends) != 2 or len(added) != 1:
-        report(case, f"a report answered 503 was not sent again and held ({len(Azure.sends)} sends):\n{output}")
+    if not ok or len(Azure.sends) != 3 or len(added) != 1:
+        report(case, f"a report answered 503 and then dropped was not sent again and held "
+               f"({len(Azure.sends)} sends):\n{output}")
     else:
-        Azure.sends.pop(0)
+        del Azure.sends[:2]
         held_report(case, added[0], len(bucket("cat", at(added[0]))))
 
     case = "report refused"

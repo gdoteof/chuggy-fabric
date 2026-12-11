@@ -13,8 +13,11 @@ THE RECORD'S KEYS ARE THE TABLE'S COLUMNS, spelled as the data collection
 rule declares them: it matches them case-sensitively and drops any other key
 without a word, so a misspelled one arrives as an empty column.
 
-IT RETRIES A FAILED SEND HERE, and not as a Job: the Job's retry runs the
-whole pod again, a second dump and a second copy.
+IT RETRIES A FAILED SEND HERE, and not as a Job: the Job's retry would run
+the whole pod again, a second dump and a second copy, so the Job's
+`podFailurePolicy` fails it outright when this exits 1. A throttled request,
+one Azure fails on its side, and one that cannot connect or whose connection
+drops before the answer is read are each sent again, ATTEMPTS times in all.
 
 Stdlib only: the image is python's own. It signs in by workload identity, as
 the service account `postgres-backup` in `postgres-backup`, which Terraform
@@ -25,6 +28,7 @@ Exit 0 when it sent; 1 when it could not.
 """
 
 import datetime
+import http.client
 import json
 import os
 import re
@@ -62,23 +66,37 @@ def receipt(path):
     }
 
 
+def backoff(retry_after, attempt):
+    """The seconds to wait before the next attempt: what `Retry-After` asks
+    for where it gives seconds, and otherwise, an HTTP date among them, a wait
+    that doubles each attempt."""
+    try:
+        return min(int(retry_after), 60)
+    except (TypeError, ValueError):
+        return 2**attempt
+
+
 def request(url, data, headers):
     """The JSON a request answers, or None for an empty answer, retried while
-    Azure throttles it, fails on its side, or cannot be reached."""
+    Azure throttles it, fails on its side, or cannot be reached.
+
+    `urlopen` wraps a failure to send in URLError, but one while the answer is
+    read, a timeout or a connection the far end dropped, reaches here as the
+    OSError or HTTPException it is."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
                 answer = response.read()
-                return json.loads(answer) if answer else None
+            return json.loads(answer) if answer else None
         except urllib.error.HTTPError as error:
             if (error.code != 429 and error.code < 500) or attempt == ATTEMPTS:
                 raise Unsent(f"{url} answered {error.code}: {error.read()[:500]!r}") from None
-            wait = int(error.headers.get("Retry-After") or 2**attempt)
-        except urllib.error.URLError as error:
+            wait = backoff(error.headers.get("Retry-After"), attempt)
+        except (OSError, http.client.HTTPException) as error:
             if attempt == ATTEMPTS:
-                raise Unsent(f"{url} could not be reached: {error.reason}") from None
+                raise Unsent(f"{url} could not be reached: {error!r}") from None
             wait = 2**attempt
-        time.sleep(min(wait, 60))
+        time.sleep(wait)
 
 
 def token(scope):

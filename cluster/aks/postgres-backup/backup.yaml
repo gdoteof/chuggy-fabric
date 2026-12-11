@@ -73,6 +73,17 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 14400
+      # A failed report fails the Job, and is not retried as one: its copy is
+      # already in R2, and the retry would dump and upload a second, which
+      # reads as a planted copy (README.md, "Restoring"). The day's alert
+      # still fires, as no record arrived. Every other failure is retried.
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: report
+              operator: NotIn
+              values: [0]
       template:
         metadata:
           labels:
@@ -200,7 +211,6 @@ spec:
                 - { name: RECEIPT, value: /receipt/uploaded }
                 - { name: LOGS_INGESTION_ENDPOINT, value: "${LOGS_INGESTION_ENDPOINT}" }
                 - { name: POSTGRES_BACKUP_RULE_ID, value: "${POSTGRES_BACKUP_RULE_ID}" }
-                - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
               resources:
                 requests: { cpu: 10m, memory: 32Mi }
                 limits: { memory: 128Mi }
