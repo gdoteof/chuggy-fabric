@@ -31,25 +31,30 @@ it proposes a change.
 **Versions are exact.** `versions.tf`, here and in `infra/cloudflare`, names
 one version of each provider, the one `.terraform.lock.hcl` holds with its
 hashes, and a highest Terraform. `terraform init` installs those builds alone
-and refuses one whose hash differs, `-upgrade` cannot move them, and an honest
-newer CLI refuses to run; a tampered one would not, so a Terraform binary is
-checked as a provider is. Init with `-lockfile=readonly`: otherwise a download
-writes into the lock every hash the registry's checksums list, other
-platforms' included, so a lock that changes at an unchanged version is
-refused in review. An upgrade is one pull request that changes both files;
-`tests/terraform-pins.py` refuses a range, a pin the lock does not hold, a
-provider the layer does not require, or a CLI without a ceiling.
+and refuses one whose hash differs, and `-upgrade` cannot move them. An honest
+newer CLI refuses to run; a tampered one would not, so a new Terraform binary
+needs the same evidence as a provider build. Init with `-lockfile=readonly`:
+otherwise a download writes into the lock every hash the registry's checksums
+list, other platforms' included, so a lock that changes at an unchanged
+version is refused in review. An upgrade is one pull request that changes
+both files. `tests/terraform-pins.py` refuses a `versions.tf` in any shape but
+one CLI range and one exact version of each provider, anything else under
+`infra/` that could change what a layer requires (an override, a `.tf.json`
+file, a module, a provider no `versions.tf` names), and a lock that differs.
 
 `terraform init` accepts a build signed by whatever key the registry serves
 for it, HashiCorp's own providers included, so the lock takes a new build only
-once its hashes match a record outside HashiCorp's publishing path. For a
-partner's provider, such as Cloudflare's, that is the SHA256SUMS on the
-publisher's own GitHub release. For HashiCorp's, its SHA256SUMS and their
-signature (key `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`) are that
-path, which HashiCorp's CI breach of 2026-12-05 (HCSEC-2026-64) reached, and a
-signer sets a signature's date: until HashiCorp has rotated the key, the record
-is one made before the breach, such as the same version's lock in unrelated
-public repositories committed earlier, and a version with none is not taken.
+once its hashes match a record outside HashiCorp's publishing path, timed by
+someone other than its author. For a partner's provider, such as Cloudflare's,
+that is the SHA256SUMS on the publisher's own GitHub release. For HashiCorp's,
+its SHA256SUMS and their signature (key `C874 011F 0AB4 0511 0D02 1055 3436
+5D94 72D7 468F`) are that path, which the CI breach HashiCorp found on
+2026-12-05 (HCSEC-2026-64) may have reached; HashiCorp reports no sign that the
+key was used, but a signer sets a signature's date, and so does a commit's
+author. While that bulletin is open, the record is the same version's lock in
+an unrelated public repository, with a time GitHub recorded before the breach:
+a pull request's merge or a push in the repository's activity. A version with
+none is not taken.
 
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the

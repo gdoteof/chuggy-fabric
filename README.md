@@ -1453,7 +1453,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     R2, and its restore
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
-    cluster/aks/settings.py         the settings ConfigMap, from `tofu output`
+    cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
     cluster/aks/secret-readers.json who may read Secrets there, and why
 
 **Nothing gtr's Flux renders reads `cluster/aks/`.** gtr's root applies
@@ -1481,10 +1481,10 @@ the ConfigMap `azure-settings` in `flux-system`. A layer that finds no
 ConfigMap fails rather than applying an empty value, and so does one naming a
 setting the ConfigMap lacks: AKS's kustomize-controller runs with
 `StrictPostBuildSubstitutions` (`cluster/aks/flux-system/`). `cluster/aks/settings.py`
-renders it from `tofu output -json`, and refuses an output that is missing,
+renders it from `terraform output -json`, and refuses an output that is missing,
 empty or sensitive: a credential goes in a Secret.
 
-| Variable | `tofu output` | What it is |
+| Variable | `terraform output` | What it is |
 |---|---|---|
 | `REGISTRY_LOGIN_SERVER` | `registry_login_server` | the Container Registry's login server |
 | `KEY_VAULT_URI` | `key_vault_uri` | the Key Vault's URI |
@@ -1513,7 +1513,7 @@ one row each.
 `settings.py`'s output is the ConfigMap's one source, applied under the field
 manager `azure-settings`, and again whenever an output changes:
 
-    tofu -chdir=infra/azure output -json |
+    terraform -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
       kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
 
@@ -2274,7 +2274,7 @@ It is an AKS preview feature, added by an operator and not by Terraform:
 
     kubectl kustomize --load-restrictor=LoadRestrictionsNone cluster/aks/flux-system |
       kubectl apply --server-side -f -
-    tofu -chdir=infra/azure output -json |
+    terraform -chdir=infra/azure output -json |
       python3 cluster/aks/settings.py |
       kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
