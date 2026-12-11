@@ -180,7 +180,7 @@ List prices in West US 2, before credits:
 | Identity | Service account | Role |
 |---|---|---|
 | `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and no other |
-| `token-minter` | `github-app-token-minter/minter` | none yet; read on the App key secrets once they exist |
+| `token-minter` | `github-app-token-minter/minter` | Key Vault Secrets User on each secret in `token_minter_reads`, the GitHub App keys it signs with, and no other |
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | none yet; push to its repositories once the build system names them |
 | `release-publish` | `chuggy-publish/release-publisher` | none yet; push to chuggy's release repositories once the build system names them |
