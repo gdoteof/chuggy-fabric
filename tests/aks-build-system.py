@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Refuse an AKS build system whose two halves can reach each other, read off
+what `kubectl kustomize` renders from cluster/aks/build-system/, its run files
+and README.md.
+
+    aks-build-system.py <repository root>
+
+EACH PIPELINE AND TASK RUNS IN ITS NAMESPACE, AS ITS ACCOUNT. A run file
+under runs/ is the only manifest for a run: one in `chuggy-build` runs as
+`builder`, one in `chuggy-publish` as `release-publisher`, each of a Pipeline
+or Task its own namespace declares, which is the only namespace a reference
+resolves in. Neither account and neither namespace's `default` mounts an API
+token, and no run file's pods ask for one.
+
+NOTHING IN `chuggy-build` CAN START ANYTHING IN `chuggy-publish`. Whatever may
+create a pod, a TaskRun or a PipelineRun there runs it as
+`release-publisher`, whose identity publishes. Of every binding the layer
+renders, the subjects that may create one there are `publish-trigger` and
+Tekton's controller, and nothing at all is bound to a subject of
+`chuggy-build`; Tekton's binding of `system:authenticated` grants a read.
+
+ADMISSION IS THE RUN FILES. The policies that hold what each trigger creates
+list, per Pipeline or Task, the spec a run file gives it but its params, and
+each run file's params as `<reference> <name>=<value>...`; both are what the
+run files the trigger's list names say, so a run file changed without its
+policy, or the reverse, is refused here and not by the cluster at cutover.
+
+A STEP THAT RUNS A COMMIT'S CODE HOLDS NOTHING. Every Task that signs in to
+the registry names, in `azure.workload.identity/skip-containers`, exactly the
+steps that do not, which are those that fetch or run a commit; none of those
+mounts the `registry` volume the credential is written to, or a Secret.
+
+EGRESS IS PLATFORM.YAML'S, ADAPTED. No NetworkPolicy of the layer's
+namespaces admits 169.254.0.0/16, where the node's metadata service hands any
+pod the node's identities, or 168.63.129.16, Azure's host endpoint.
+
+THE TRIGGERS AND THE ADMITS ARE SUSPENDED until cutover, which unsuspends them
+in git (README.md, "The build system").
+
+EACH IDENTITY'S REPOSITORIES ARE ITS OWN. README.md's table names what each
+pushes, a trailing `/` a prefix; no repository is on both lists, every image a
+`chuggy-build` run or Pipeline writes is on the builder's, and every one a
+`chuggy-publish` run or Pipeline writes is on the publisher's.
+
+WHAT THIS CANNOT SEE: Azure's role assignments, which grant those
+repositories (infra/azure); RBAC AKS itself binds, among it the aggregation
+of `tekton-aggregate-edit` into `edit`, which is bound to people and not to
+anything here; and that a policy's CEL means what it says, which is the API
+server's.
+"""
+
+import ipaddress
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(sys.argv[1]).resolve()
+LAYER = ROOT / "cluster" / "aks" / "build-system"
+BUILD, PUBLISH, TRIGGERS, ADMIT = "chuggy-build", "chuggy-publish", "chuggy-triggers", "chuggy-admit"
+ACCOUNT = {BUILD: "builder", PUBLISH: "release-publisher"}
+REGISTRY = "${REGISTRY_LOGIN_SERVER}/"
+STARTS = {"pods", "taskruns", "pipelineruns", "*"}
+MAY_START_PUBLISH = {
+    ("ServiceAccount", TRIGGERS, "publish-trigger"),
+    ("ServiceAccount", "tekton-pipelines", "tekton-pipelines-controller"),
+}
+# The steps of each Task that fetch or run a commit, or the fabric.
+CODE = {
+    (BUILD, "build-half"): {"fetch", "build"},
+    (BUILD, "stage-worker-contract"): {"fetch", "prepare"},
+    (BUILD, "stage-runner-release"): {"fetch", "prepare"},
+    (PUBLISH, "publish-release"): {"fetch"},
+}
+METADATA = [ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32")]
+SUSPENDED = {(TRIGGERS, "build-trigger"), (TRIGGERS, "publish-trigger"), (ADMIT, "worker-admit"), (ADMIT, "chug-gy-admit")}
+
+failures = []
+
+
+def refuse(message):
+    failures.append(message)
+
+
+rendered = subprocess.run(
+    ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(LAYER)],
+    capture_output=True,
+    text=True,
+)
+if rendered.returncode != 0:
+    print(f"cluster/aks/build-system does not render: {rendered.stderr.strip()}", file=sys.stderr)
+    raise SystemExit(1)
+documents = [d for d in yaml.safe_load_all(rendered.stdout) if d]
+
+
+def of(kind, namespace=None):
+    return {
+        d["metadata"]["name"]: d
+        for d in documents
+        if d["kind"] == kind and d["metadata"].get("namespace") == namespace
+    }
+
+
+# --- Each run in its namespace, as its account ------------------------------
+
+runs = {}
+for path in sorted((LAYER / "runs").glob("*-run.yaml")):
+    run = yaml.safe_load(path.read_text())
+    runs[path.name] = run
+    namespace = run["metadata"].get("namespace")
+    spec = run["spec"]
+    if namespace not in ACCOUNT:
+        refuse(f"runs/{path.name} is in {namespace}, not {BUILD} or {PUBLISH}")
+        continue
+    if run["kind"] == "PipelineRun":
+        reference, kind = spec.get("pipelineRef", {}).get("name"), "Pipeline"
+        template = spec.get("taskRunTemplate", {})
+    else:
+        reference, kind = spec.get("taskRef", {}).get("name"), "Task"
+        template = spec
+    if reference not in of(kind, namespace):
+        refuse(f"runs/{path.name} runs {kind} {reference}, which {namespace} does not declare")
+    if template.get("serviceAccountName") != ACCOUNT[namespace]:
+        refuse(f"runs/{path.name} runs as {template.get('serviceAccountName')}, not {ACCOUNT[namespace]}")
+    if template.get("podTemplate", {}).get("automountServiceAccountToken") is not False:
+        refuse(f"runs/{path.name}'s pods do not refuse an API token")
+    for task_spec in spec.get("taskRunSpecs", []) + template.get("taskRunSpecs", []):
+        if task_spec.get("serviceAccountName") not in (None, ACCOUNT[namespace]):
+            refuse(f"runs/{path.name} runs {task_spec.get('pipelineTaskName')} as another account")
+
+for namespace, account in ACCOUNT.items():
+    accounts = of("ServiceAccount", namespace)
+    for name in (account, "default"):
+        if accounts.get(name, {}).get("automountServiceAccountToken") is not False:
+            refuse(f"ServiceAccount {namespace}/{name} is not declared to mount no API token")
+
+for namespace in ACCOUNT:
+    tasks = of("Task", namespace)
+    for name, pipeline in of("Pipeline", namespace).items():
+        for task in pipeline["spec"].get("tasks", []) + pipeline["spec"].get("finally", []):
+            reference = task.get("taskRef", {}).get("name")
+            if reference not in tasks:
+                refuse(f"Pipeline {namespace}/{name} runs Task {reference}, which {namespace} does not declare")
+
+# --- Nothing in chuggy-build starts anything in chuggy-publish --------------
+
+
+def subject(entry, binding_namespace):
+    return (entry["kind"], entry.get("namespace", binding_namespace if entry["kind"] == "ServiceAccount" else None), entry["name"])
+
+
+def starts(rules):
+    return any(
+        set(rule.get("apiGroups") or []) & {"", "tekton.dev", "*"}
+        and set(rule.get("resources") or []) & STARTS
+        and set(rule.get("verbs") or []) & {"create", "*"}
+        for rule in rules or []
+    )
+
+
+roles = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d for d in documents if d["kind"] in ("Role", "ClusterRole")}
+for binding in documents:
+    if binding["kind"] not in ("RoleBinding", "ClusterRoleBinding"):
+        continue
+    namespace = binding["metadata"].get("namespace")
+    reference = binding["roleRef"]
+    role = roles.get((reference["kind"], namespace if reference["kind"] == "Role" else None, reference["name"]))
+    if role is None:
+        refuse(f"{binding['kind']} {binding['metadata']['name']} binds {reference['kind']} {reference['name']}, which the layer does not declare")
+        continue
+    for entry in binding.get("subjects", []):
+        who = subject(entry, namespace)
+        if who[1] == BUILD or who[2] in (f"system:serviceaccounts:{BUILD}", "system:serviceaccounts"):
+            refuse(f"{binding['kind']} {binding['metadata']['name']} grants {who} of {BUILD} something")
+        if who[2] in ("system:authenticated", "system:unauthenticated") and any(
+            set(rule.get("verbs") or []) - {"get", "list", "watch"} for rule in role.get("rules") or []
+        ):
+            refuse(f"{binding['kind']} {binding['metadata']['name']} grants every user more than a read")
+        if starts(role.get("rules")) and namespace in (PUBLISH, None) and who not in MAY_START_PUBLISH:
+            refuse(f"{who} may start a pod or a run in {PUBLISH}, by {binding['kind']} {binding['metadata']['name']}")
+
+# --- Admission is the run files ---------------------------------------------
+
+
+def cel_literal(text):
+    """A CEL literal of maps, lists and strings, each value maybe in dyn(),
+    as JSON."""
+    out, stack, i = [], [], 0
+    while i < len(text):
+        if text[i] == '"':
+            end = i + 1
+            while text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[i : end + 1])
+            i = end + 1
+        elif text.startswith("dyn(", i):
+            stack.append("dyn")
+            i += 4
+        elif text[i] == "(":
+            stack.append("(")
+            out.append("(")
+            i += 1
+        elif text[i] == ")":
+            if stack.pop() != "dyn":
+                out.append(")")
+            i += 1
+        else:
+            out.append(text[i])
+            i += 1
+    return json.loads("".join(out))
+
+
+def variable(policy, name):
+    return next(v["expression"] for v in policy["spec"]["variables"] if v["name"] == name)
+
+
+def run_files(listing):
+    return [
+        re.search(r"RUN_MANIFEST=/runs/(\S+)", line).group(1)
+        for line in (LAYER / "runs" / listing).read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+
+policies = of("ValidatingAdmissionPolicy")
+for trigger, namespace, listing in (("build-trigger", BUILD, "build-triggers"), ("publish-trigger", PUBLISH, "publish-triggers")):
+    policy = policies.get(f"{trigger}-creates-a-run-file")
+    if policy is None:
+        refuse(f"no policy holds what {trigger} creates to a run file")
+        continue
+    specs = cel_literal(variable(policy, "specs"))
+    listed = cel_literal(variable(policy, "runs"))
+    bare = json.loads(re.search(r"param\.name in (\[[^\]]*\])", variable(policy, "params")).group(1))
+    expected_specs, expected_runs = {}, []
+    annotations = set()
+    for name in run_files(listing):
+        run = runs.get(name)
+        if run is None:
+            refuse(f"runs/{listing} names runs/{name}, which is not there")
+            continue
+        if run["metadata"]["namespace"] != namespace:
+            refuse(f"runs/{listing} names runs/{name}, which is not in {namespace}")
+        spec = dict(run["spec"])
+        params = spec.pop("params", [])
+        reference = (spec.get("pipelineRef") or spec.get("taskRef"))["name"]
+        if expected_specs.setdefault(reference, spec) != spec:
+            refuse(f"runs/{listing} names two runs of {reference} that differ but in their params")
+        expected_runs.append(" ".join([reference] + [p["name"] if p["name"] in bare else f"{p['name']}={p['value']}" for p in params]))
+        annotations |= set(run["metadata"].get("annotations", {}))
+    if specs != expected_specs:
+        refuse(f"{policy['metadata']['name']} holds runs to {specs}, and the run files {trigger} creates from say {expected_specs}")
+    if sorted(listed) != sorted(expected_runs):
+        refuse(f"{policy['metadata']['name']} lists {sorted(listed)}, and the run files {trigger} creates from say {sorted(expected_runs)}")
+    if not any(v["expression"] == f'request.namespace == "{namespace}"' for v in policy["spec"]["validations"]):
+        refuse(f"{policy['metadata']['name']} does not hold its runs to {namespace}")
+    allowed = next(
+        (set(json.loads(m.group(1))) for v in policy["spec"]["validations"]
+         for m in [re.search(r"name in\s+(\[[^\]]*\])", v["expression"])] if m and "annotations" in v["expression"]),
+        None,
+    )
+    if allowed != annotations:
+        refuse(f"{policy['metadata']['name']} allows the annotations {allowed}, and the run files {trigger} creates from carry {annotations}")
+
+# --- A step that runs a commit's code holds nothing -------------------------
+
+for namespace in ACCOUNT:
+    for name, task in of("Task", namespace).items():
+        meta = task["metadata"]
+        signs_in = meta.get("labels", {}).get("azure.workload.identity/use") == "true"
+        steps = {step["name"]: step for step in task["spec"]["steps"]}
+        code = CODE.get((namespace, name), set())
+        if not signs_in:
+            if any(m["name"] == "registry" for s in steps.values() for m in s.get("volumeMounts", [])):
+                refuse(f"Task {namespace}/{name} mounts a registry credential and has no workload identity")
+            continue
+        skipped = set(filter(None, meta.get("annotations", {}).get("azure.workload.identity/skip-containers", "").split(";")))
+        if skipped != {f"step-{step}" for step in code}:
+            refuse(f"Task {namespace}/{name} keeps the token from {sorted(skipped)}, not from the steps that run code, {sorted(code)}")
+        if not code <= set(steps):
+            refuse(f"Task {namespace}/{name} has no steps {sorted(code - set(steps))}")
+        secret_volumes = {v["name"] for v in task["spec"].get("volumes", []) if "secret" in v or "projected" in v}
+        for step in code & set(steps):
+            mounted = {m["name"] for m in steps[step].get("volumeMounts", [])}
+            if mounted & ({"registry"} | secret_volumes):
+                refuse(f"step {step} of Task {namespace}/{name} runs code and mounts {sorted(mounted & ({'registry'} | secret_volumes))}")
+
+# --- Egress -----------------------------------------------------------------
+
+for namespace in (BUILD, PUBLISH, TRIGGERS, ADMIT):
+    for name, policy in of("NetworkPolicy", namespace).items():
+        for rule in policy["spec"].get("egress", []):
+            for peer in rule.get("to", []):
+                block = peer.get("ipBlock")
+                if not block:
+                    continue
+                cidr = ipaddress.ip_network(block["cidr"])
+                excepted = [ipaddress.ip_network(e) for e in block.get("except", [])]
+                for network in METADATA:
+                    if network.subnet_of(cidr) and not any(network.subnet_of(e) for e in excepted):
+                        refuse(f"NetworkPolicy {namespace}/{name} admits {network} through {cidr}")
+
+# --- Suspended until cutover ------------------------------------------------
+
+for namespace, name in SUSPENDED:
+    job = of("CronJob", namespace).get(name)
+    if job is None or job["spec"].get("suspend") is not True:
+        refuse(f"CronJob {namespace}/{name} is not suspended until cutover")
+
+# --- Each identity's repositories -------------------------------------------
+
+readme = (ROOT / "README.md").read_text()
+pushes = {}
+for namespace, account in ACCOUNT.items():
+    row = re.search(rf"^\| `{namespace}/{account}` \|.*\| (.*) \|$", readme, re.M)
+    if row is None:
+        refuse(f"README.md has no row of what {namespace}/{account} pushes")
+        continue
+    pushes[namespace] = re.findall(r"`([a-z0-9./_-]+)`", row.group(1))
+
+
+def under(repository, names):
+    return any(repository == n or (n.endswith("/") and repository.startswith(n)) for n in names)
+
+
+if len(pushes) == 2:
+    builds, publishes = pushes[BUILD], pushes[PUBLISH]
+    for name in builds:
+        if under(name, publishes) or any(under(p, [name]) for p in publishes):
+            refuse(f"README.md has {name} on both identities' lists")
+    for namespace in ACCOUNT:
+        written = []
+        for run in runs.values():
+            if run["metadata"]["namespace"] == namespace:
+                written += [p["value"] for p in run["spec"].get("params", []) if p["name"] == "image"]
+        for pipeline in of("Pipeline", namespace).values():
+            for task in pipeline["spec"].get("tasks", []):
+                written += [p["value"] for p in task.get("params", []) if p["name"] in ("image", "release")]
+        for image in written:
+            if not image.startswith(REGISTRY):
+                continue
+            if not under(image[len(REGISTRY):], pushes[namespace]):
+                refuse(f"{namespace} writes {image}, which README.md does not list for {ACCOUNT[namespace]}")
+
+if failures:
+    print("\n".join(failures), file=sys.stderr)
+    raise SystemExit(1)
+print(f"AKS build system: {len(runs)} run files, each namespace's own, held")

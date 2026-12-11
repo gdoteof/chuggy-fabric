@@ -36,6 +36,19 @@ start:
   client for a certificate from the set's CA, and bounds the collector;
 - a missing file of the set, and a key not at 0600, are refused before docker
   is run, and so is a start with no docker to run.
+
+ON AKS, where the Mac takes no part, what runs the linux/arm64 half is the
+`buildarm64` pool, and this holds it there, off the AKS render, its run files
+and infra/azure/builders.tf:
+
+- the pools are `buildarm64` and `buildamd64`, labelled and tainted as the
+  runs select and tolerate;
+- `build-two-platform-image` builds `build-amd64` and `build-arm64` with
+  `build-half`, each of its own platform, and names no daemon elsewhere;
+- every build run places its pods on the amd64 builder pool, and a
+  two-platform run `build-arm64` alone on the arm64 one, with no API token;
+- the half builds with the BuildKit image gtr's Task does. build-half.sh's
+  refusal of a node of the other platform is release-build.py's.
 """
 
 import json
@@ -334,10 +347,86 @@ elif argv[:1] == ["inspect"]:
             report(name, f"was refused after docker was told {calls}")
 
 
+# On AKS the Mac takes no part: the linux/arm64 half is built on the
+# `buildarm64` pool, natively, by the same Task as the amd64 half.
+
+AKS_PIPELINE = "build-two-platform-image"
+AKS_TASK = "build-half"
+BUILDER = {"chuggy.dev/node-role": "builder", "kubernetes.io/os": "linux"}
+TOLERATION = {"key": "chuggy.dev/node-role", "operator": "Equal", "value": "builder", "effect": "NoSchedule"}
+
+
+def aks(rendered, runs, builders, gtr_rendered):
+    documents = [d for d in yaml.safe_load_all(Path(rendered).read_text()) if d]
+    tf = Path(builders).read_text()
+    label = re.search(r'builder_label = \{ "([^"]+)" = "([^"]+)" \}', tf)
+    taint = re.search(r'builder_taint = \["([^=]+)=([^:]+):(\w+)"\]', tf)
+    pools = set(re.findall(r"^    (build\w+) = \{", tf, re.M))
+    if pools != {"buildarm64", "buildamd64"}:
+        report("aks-pools", f"infra/azure/builders.tf declares the pools {sorted(pools)}, not buildarm64 and buildamd64")
+    if not label or {label.group(1): label.group(2)} != {"chuggy.dev/node-role": "builder"}:
+        report("aks-pools", "the build pools are not labelled chuggy.dev/node-role=builder, which the runs select")
+    if not taint or {"key": taint.group(1), "value": taint.group(2), "effect": taint.group(3)} != {k: TOLERATION[k] for k in ("key", "value", "effect")}:
+        report("aks-pools", "the build pools are not tainted as the runs tolerate")
+
+    (pipeline,) = [d for d in documents if d["kind"] == "Pipeline" and d["metadata"]["name"] == AKS_PIPELINE]
+    halves = {}
+    for task in pipeline["spec"]["tasks"]:
+        if task["taskRef"]["name"] == AKS_TASK:
+            platform = {p["name"]: p["value"] for p in task["params"]}.get("platform")
+            halves[task["name"]] = platform
+    if halves != {"build-amd64": "amd64", "build-arm64": "arm64"}:
+        report("aks-halves", f"{AKS_PIPELINE} builds the halves {halves}, not build-amd64 of amd64 and build-arm64 of arm64")
+
+    (task,) = [d for d in documents if d["kind"] == "Task" and d["metadata"]["name"] == AKS_TASK]
+    (build,) = [step for step in task["spec"]["steps"] if step["name"] == "build"]
+    (gtr,) = [
+        d for d in yaml.safe_load_all(Path(gtr_rendered).read_text())
+        if d and d["kind"] == "Task" and d["metadata"]["name"] == TASK
+    ]
+    (gtr_build,) = [step for step in gtr["spec"]["steps"] if step["name"] == "build"]
+    if build["image"] != gtr_build["image"]:
+        report("aks-buildkit", f"the AKS half builds with {build['image']}, and gtr's with {gtr_build['image']}")
+    text = yaml.safe_dump([d for d in documents if d["kind"] in ("Task", "Pipeline")])
+    for daemon in ("arm64-builder", "tcp://", "--addr", "BUILDKIT_HOST"):
+        if daemon in text:
+            report("aks-no-daemon", f"the AKS build system names `{daemon}`: a half is built in its own pod, by no daemon elsewhere")
+
+    two = 0
+    for path in sorted(Path(runs).glob("*-run.yaml")):
+        run = yaml.safe_load(path.read_text())
+        if run["kind"] != "PipelineRun" or run["metadata"]["namespace"] != "chuggy-build":
+            continue
+        template = run["spec"]["taskRunTemplate"]["podTemplate"]
+        if template.get("nodeSelector") != {**BUILDER, "kubernetes.io/arch": "amd64"} or template.get("tolerations") != [TOLERATION]:
+            report("aks-placement", f"runs/{path.name} places its pods {template.get('nodeSelector')}, not on the amd64 builder pool")
+        specs = run["spec"]["taskRunTemplate"].get("taskRunSpecs", []) + run["spec"].get("taskRunSpecs", [])
+        if run["spec"]["pipelineRef"]["name"] != AKS_PIPELINE:
+            if specs:
+                report("aks-placement", f"runs/{path.name} places a task elsewhere, and builds one platform")
+            continue
+        two += 1
+        arm64 = [spec for spec in specs if spec.get("pipelineTaskName") == "build-arm64"]
+        if len(specs) != 1 or len(arm64) != 1:
+            report("aks-placement", f"runs/{path.name} places {[s.get('pipelineTaskName') for s in specs]}, not build-arm64 alone")
+            continue
+        placed = arm64[0].get("podTemplate", {})
+        if placed.get("nodeSelector") != {**BUILDER, "kubernetes.io/arch": "arm64"} or placed.get("tolerations") != [TOLERATION]:
+            report("aks-placement", f"runs/{path.name} places build-arm64 {placed.get('nodeSelector')}, not on the arm64 builder pool")
+        if placed.get("automountServiceAccountToken") is not False:
+            report("aks-placement", f"runs/{path.name} gives build-arm64's pod an API token")
+    if two == 0:
+        report("aks-placement", "no run file builds two platforms, so nothing here was held")
+
+
 def main():
-    if len(sys.argv) != 7:
-        refuse("usage: arm64-builder.py SCRIPT RENDERED_BUILD_SYSTEM RUN BUSYBOX_BIN OPENSSL_BIN WORK")
-    suite = Suite(*sys.argv[1:])
+    if len(sys.argv) != 10:
+        refuse(
+            "usage: arm64-builder.py SCRIPT RENDERED_BUILD_SYSTEM RUN BUSYBOX_BIN OPENSSL_BIN WORK"
+            " RENDERED_AKS_BUILD_SYSTEM AKS_RUNS BUILDERS_TF"
+        )
+    suite = Suite(*sys.argv[1:7])
+    aks(sys.argv[7], sys.argv[8], sys.argv[9], sys.argv[2])
 
     suite.certificates("certificates")
 

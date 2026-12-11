@@ -97,14 +97,57 @@ index.sh:
 - a half with no digest or one that is not a digest, and a missing archive,
   are refused before regctl is run, and a failed import before the tag is
   pushed.
+
+THE AKS BUILD SYSTEM, cluster/aks/build-system, rendered unsubstituted, its
+steps run the same way. Its `regctl` stand-in is a registry that keeps what it
+holds in a file, so a case lays out what the registry has and reads back what
+the step left there; `uname` stands in for the node and
+`buildctl-daemonless.sh` for BuildKit. Its fetch is gtr's fetch.sh, held to be
+the same bytes, and its publish.sh is gtr's but where it reads the registry,
+held to differ in those five places alone.
+
+build-half.sh:
+
+- a half is built on a node of its own platform, by one call held whole: the
+  half's platform, `target` when the run names a stage, an OCI archive and
+  the metadata file out, and no cache in or out;
+- a half on a node of the other platform, or of a platform that is neither,
+  is refused before BuildKit runs, and so is a Dockerfile the commit lacks.
+
+image.sh:
+
+- `push` pushes the archive under its digest and no tag, and refuses one whose
+  image is of the other platform;
+- `index` writes the commit's tag once, as the index of linux/amd64 and then
+  linux/arm64, and leaves its digest; a half of the other platform, or one
+  the staging repository does not hold, is refused and nothing is written; a
+  tag already there as the index is the answer and nothing is written, and
+  one there as one image is refused; one platform's tag is that half;
+- `served` answers no for an absent tag and yes for the index, and refuses a
+  tag of another shape and a registry that does not answer;
+- `publish` copies the digest the staging tag names to the release tag, and
+  refuses a commit with nothing staged, a staged tag of another shape, and a
+  release tag at another digest, which it does not overwrite;
+- `tags` lists a release repository's tags, and none of one the registry
+  does not have.
+
+handoff.sh:
+
+- what a prepare step left is staged as the commit's artifact once, and a
+  stage again writes nothing; a pull unpacks it;
+- an archive with a link, or with an entry out of its directory, is refused
+  and nothing is unpacked.
 """
 
+import difflib
+import io
 import json
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -834,10 +877,444 @@ class Suite:
             report(name, f"was refused and wrote {results}")
 
 
+# The AKS build system's steps: cluster/aks/build-system, rendered.
+#
+# Each step is run as Step runs gtr's, by the `command` the render gives it,
+# under BusyBox, with the arguments after the script's path. The registry is
+# a stand-in `regctl` that keeps what it holds in a file, so that a run of
+# `push` and then `index` against it is what a run of the Pipeline would leave,
+# and `uname` and `buildctl-daemonless.sh` stand in for the node and BuildKit.
+
+AKS_REGISTRY = "chuggy.example.invalid"
+AKS_STAGING = f"{AKS_REGISTRY}/staging/chuggy/worker"
+AKS_RELEASE = f"{AKS_REGISTRY}/chuggy/worker"
+AKS_INDEX = "sha256:" + "d" * 64
+
+AKS_REGCTL = r'''#!PYTHON
+import hashlib, json, os, sys
+STATE, LOG = sys.argv[1], sys.argv[2]
+argv = sys.argv[3:]
+open(LOG, "a").write(json.dumps(argv) + "\n")
+state = json.load(open(STATE))
+
+def save():
+    json.dump(state, open(STATE, "w"))
+
+def split(ref):
+    if "@" in ref:
+        repository, digest = ref.split("@", 1)
+        return repository, digest, None
+    repository, _, tag = ref.rpartition(":")
+    return repository, state["tags"].get(f"{repository}:{tag}"), tag
+
+def held(ref):
+    repository, digest, _ = split(ref)
+    if state.get("broken"):
+        sys.exit("failed to request manifest head: dial tcp: connection refused")
+    if digest is None or digest not in state["repositories"].get(repository, []):
+        sys.exit(f"failed to request manifest head {ref}: not found")
+    return digest
+
+def kept(repository, digest, manifest):
+    state["manifests"].setdefault(digest, manifest)
+    state["repositories"].setdefault(repository, [])
+    if digest not in state["repositories"][repository]:
+        state["repositories"][repository].append(digest)
+
+call = tuple(argv[:2])
+if call == ("manifest", "head"):
+    print(held(argv[2]))
+elif call == ("manifest", "get") and argv[3] == "--format":
+    manifest = state["manifests"][held(argv[2])]
+    if "MediaType" in argv[4]:
+        print(manifest["type"])
+    else:
+        sys.stdout.write("".join(f"{platform} {digest}\n" for platform, digest in manifest["entries"]))
+elif call == ("image", "config") and argv[3] == "--format":
+    print(state["manifests"][held(argv[2])]["config"])
+elif call == ("image", "import"):
+    repository, digest, tag = split(argv[2])
+    if tag is not None:
+        sys.exit("stand-in regctl: imported under a tag")
+    config = open(argv[3]).read().strip()
+    kept(repository, digest, {"type": "application/vnd.oci.image.manifest.v1+json", "config": config, "entries": []})
+    save()
+elif call == ("index", "create"):
+    repository, _, tag = argv[2].rpartition(":")
+    refs = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--ref"]
+    entries = [[state["manifests"][held(ref)]["config"], held(ref)] for ref in refs]
+    digest = "sha256:" + "d" * 64
+    kept(repository, digest, {"type": "application/vnd.oci.image.index.v1+json", "config": None, "entries": entries})
+    state["tags"][f"{repository}:{tag}"] = digest
+    state["written"].append(argv[2])
+    save()
+    print(digest)
+elif call == ("image", "copy"):
+    digest = held(argv[2])
+    repository, _, tag = argv[3].rpartition(":")
+    kept(repository, digest, state["manifests"][digest])
+    state["tags"][f"{repository}:{tag}"] = digest
+    state["written"].append(argv[3])
+    save()
+elif call == ("tag", "ls"):
+    if argv[2] not in state["repositories"]:
+        sys.exit(f"failed to list tags of {argv[2]}: NAME_UNKNOWN")
+    for name in sorted(state["tags"]):
+        if name.rpartition(":")[0] == argv[2]:
+            print(name.rpartition(":")[2])
+elif call == ("artifact", "put"):
+    ref = argv[-1]
+    repository, _, tag = ref.rpartition(":")
+    data = open(argv[argv.index("--file") + 1], "rb").read()
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    kept(repository, digest, {"type": "application/vnd.oci.image.manifest.v1+json", "config": None, "entries": [], "file": data.hex()})
+    state["tags"][f"{repository}:{tag}"] = digest
+    state["written"].append(ref)
+    save()
+elif call == ("artifact", "get"):
+    sys.stdout.buffer.write(bytes.fromhex(state["manifests"][held(argv[2])]["file"]))
+else:
+    sys.exit(f"stand-in regctl: not a call this suite answers: {argv}")
+'''
+
+
+def aks_image(config, entries=()):
+    if config is None:
+        return {"type": OCI_INDEX, "config": None, "entries": [list(entry) for entry in entries]}
+    return {"type": OCI_IMAGE, "config": config, "entries": []}
+
+
+class Aks:
+    """The steps of cluster/aks/build-system that read or write the registry,
+    and the step that builds a half."""
+
+    def __init__(self, rendered, gtr_documents, busybox, work):
+        self.documents = objects(Path(rendered).read_text())
+        self.busybox = Path(busybox)
+        self.work = Path(work) / "aks"
+        self.work.mkdir()
+        # publish.sh is gtr's but where it reads the registry.
+        gtr = one(gtr_documents, "ConfigMap", "release-pipeline-scripts")["data"]["publish.sh"]
+        aks = one(self.documents, "ConfigMap", "publish-scripts")["data"]["publish.sh"]
+        allowed = (
+            "# The second step of `publish-release` runs this.",
+            "# PLAIN HTTP, BY THE REGISTRY'S NAME.",
+            ': "${RELEASE:?}" "${RESULT_VERSION:?}" "${RESULT_DIGEST:?}"',
+            "# Every tag of the release repository, one a line.",
+            '  answer=$(wget -q -S -O "$WORK/tags"',
+        )
+        theirs, mine = gtr.splitlines(), aks.splitlines()
+        hunks = [op for op in difflib.SequenceMatcher(None, theirs, mine, autojunk=False).get_opcodes() if op[0] != "equal"]
+        for _, start, end, first, _ in hunks:
+            if start == end or not theirs[start].startswith(allowed):
+                refuse(f"the AKS publish.sh differs from gtr's at its line {first + 1}, outside where it reads the registry")
+        if len(hunks) != len(allowed):
+            refuse(f"the AKS publish.sh differs from gtr's in {len(hunks)} places, not the {len(allowed)} where it reads the registry")
+        # The fetch is gtr's file.
+        gtr_fetch = one(gtr_documents, "ConfigMap", "release-pipeline-scripts")["data"]["fetch.sh"]
+        for name in ("build-scripts", "publish-scripts"):
+            if one(self.documents, "ConfigMap", name)["data"]["fetch.sh"] != gtr_fetch:
+                refuse(f"ConfigMap {name}'s fetch.sh is not gtr's, so its fetch cases are not this one's")
+
+    def step(self, task_name, step_name):
+        task = one(self.documents, "Task", task_name)
+        steps = [step for step in task["spec"]["steps"] if step["name"] == step_name]
+        if len(steps) != 1:
+            refuse(f"AKS Task {task_name} has {len(steps)} steps named {step_name}")
+        step = steps[0]
+        command = step["command"]
+        if command[0] != "/bin/sh" or not command[1].startswith("/scripts/"):
+            refuse(f"AKS Task {task_name} step {step_name} runs {command}")
+        config = next(v["configMap"]["name"] for v in task["spec"]["volumes"] if v["name"] == "scripts")
+        script = one(self.documents, "ConfigMap", config)["data"][command[1][len("/scripts/"):]]
+        return task, step, script, command[2:]
+
+    def run(self, name, task_name, step_name, params, state=None, machine="x86_64", before=None):
+        task, step, script, arguments = self.step(task_name, step_name)
+        case = self.work / name
+        case.mkdir()
+        root = case / "root"
+        defaults = {p["name"]: p["default"] for p in task["spec"]["params"] if "default" in p}
+        params = {**defaults, **params}
+
+        def resolved(match):
+            kind, _, rest = match.group(1).partition(".")
+            if kind == "params" and rest in params:
+                return params[rest]
+            if kind == "results" and rest.endswith(".path"):
+                return f"/tekton/results/{rest[: -len('.path')]}"
+            refuse(f"AKS Task {task_name} step {step_name} reads $({match.group(1)}), which this suite does not stand in for")
+
+        environment = {}
+        for entry in step["env"]:
+            value = re.sub(r"\$\(([^)]+)\)", resolved, entry["value"])
+            environment[entry["name"]] = str(root / value.lstrip("/")) if value.startswith("/") else value
+        for mount in step["volumeMounts"]:
+            (root / mount["mountPath"].lstrip("/")).mkdir(parents=True, exist_ok=True)
+        (root / "workspace").mkdir(parents=True, exist_ok=True)
+        (root / "tekton" / "results").mkdir(parents=True, exist_ok=True)
+        programs = case / "bin"
+        programs.mkdir()
+        state_file = case / "registry.json"
+        state_file.write_text(json.dumps({"tags": {}, "repositories": {}, "manifests": {}, "written": [], **(state or {})}))
+        executable(case / "regctl.py", AKS_REGCTL.replace("#!PYTHON", f"#!{sys.executable}"))
+        executable(programs / "regctl", f'#!/bin/sh\nexec {case / "regctl.py"} {state_file} {case / "regctl.log"} "$@"\n')
+        executable(programs / "uname", f"#!/bin/sh\n[ \"$1\" = -m ] || exit 9\necho {machine}\n")
+        executable(
+            programs / "buildctl-daemonless.sh",
+            f"""#!{sys.executable}
+import json, sys
+argv = sys.argv[1:]
+open({str(case / 'buildctl.log')!r}, "a").write(json.dumps(argv) + "\\n")
+platform = argv[argv.index("--opt", argv.index("--opt") + 1) + 1].split("=", 1)[1]
+for i, arg in enumerate(argv):
+    if arg == "--output":
+        open(argv[i + 1].split("dest=", 1)[1], "w").write(platform + "\\n")
+    if arg == "--metadata-file":
+        digest = {AMD64!r} if platform == "linux/amd64" else {ARM64!r}
+        open(argv[i + 1], "w").write(json.dumps({{"containerimage.digest": digest}}))
+""",
+        )
+        environment["PATH"] = f"{programs}:{self.busybox}"
+        if before:
+            before(root, environment)
+        (case / "script").write_text(script)
+        completed = subprocess.run(
+            [str(self.busybox / "sh"), str(case / "script"), *arguments], env=environment, text=True, capture_output=True
+        )
+        state = json.loads(state_file.read_text())
+        calls = [json.loads(line) for line in (case / "regctl.log").read_text().splitlines()] if (case / "regctl.log").exists() else []
+        builds = [json.loads(line) for line in (case / "buildctl.log").read_text().splitlines()] if (case / "buildctl.log").exists() else []
+        results = {path.name: path.read_text() for path in (root / "tekton" / "results").iterdir()}
+        return completed, state, calls, builds, results, root
+
+    def expect(self, name, completed, refused):
+        if refused is None and completed.returncode != 0:
+            report(name, f"exited {completed.returncode}: {completed.stderr.strip()}")
+            return False
+        if refused is not None:
+            if completed.returncode == 0:
+                report(name, "succeeded, and it is a step this must refuse")
+                return False
+            if refused not in completed.stderr:
+                report(name, f"was refused without saying `{refused}`: {completed.stderr.strip()}")
+                return False
+        return True
+
+    # build-half.sh
+
+    def half(self, name, platform, machine, target="", refused=None, source=True):
+        params = {"url": "unused", "commit": COMMIT, "image": AKS_STAGING, "dockerfile": "images/worker/Dockerfile", "target": target, "platform": platform}
+
+        def checkout(root, environment):
+            (root / "workspace" / "source" / "images" / "worker").mkdir(parents=True)
+            if source:
+                (root / "workspace" / "source" / "images" / "worker" / "Dockerfile").write_text("FROM scratch\n")
+
+        completed, _, _, builds, _, root = self.run(name, "build-half", "build", params, machine=machine, before=checkout)
+        if not self.expect(name, completed, refused):
+            return
+        if refused is not None:
+            if builds:
+                report(name, "was refused after BuildKit ran")
+            return
+        source_dir, work = root / "workspace" / "source", root / "workspace" / "half"
+        expected = [
+            "build",
+            "--frontend=dockerfile.v0",
+            "--opt", "filename=Dockerfile",
+            "--opt", f"platform=linux/{platform}",
+            "--local", f"context={source_dir}/.",
+            "--local", f"dockerfile={source_dir}/images/worker",
+            "--output", f"type=oci,dest={work}/image.tar",
+            "--metadata-file", f"{work}/metadata.json",
+            "--progress=plain",
+        ] + (["--opt", f"target={target}"] if target else [])
+        if builds != [expected]:
+            report(name, f"ran BuildKit as {builds}, not once as {expected}: no cache in or out, the half's own platform")
+
+    # image.sh
+
+    def push(self, name, platform, built, refused=None):
+        def archive(root, environment):
+            work = Path(environment["WORK"])
+            work.mkdir(parents=True)
+            (work / "image.tar").write_text(f"linux/{built}\n")
+            (work / "metadata.json").write_text(json.dumps({"containerimage.digest": AMD64 if built == "amd64" else ARM64}))
+
+        params = {"image": AKS_STAGING, "platform": platform}
+        completed, state, _, _, results, _ = self.run(name, "build-half", "push", params, before=archive)
+        if not self.expect(name, completed, refused):
+            return
+        digest = ARM64 if built == "arm64" else AMD64
+        if refused is not None:
+            if results:
+                report(name, f"was refused and wrote {results}")
+            return
+        if results != {"digest": digest} or state["tags"] or state["repositories"] != {AKS_STAGING: [digest]}:
+            report(name, f"left {results}, tags {state['tags']}, holding {state['repositories']}: not the half under its digest alone")
+
+    def halves(self, amd64="linux/amd64", arm64="linux/arm64"):
+        return {
+            "repositories": {AKS_STAGING: [AMD64, ARM64]},
+            "manifests": {AMD64: aks_image(amd64), ARM64: aks_image(arm64)},
+        }
+
+    def index(self, name, state, platforms="amd64 arm64", refused=None, written=None, result=None):
+        params = {"image": AKS_STAGING, "commit": COMMIT, "platforms": platforms, "amd64-digest": AMD64, "arm64-digest": ARM64 if " " in platforms else ""}
+        completed, after, _, _, results, _ = self.run(name, "image-index", "index", params, state=state)
+        if not self.expect(name, completed, refused):
+            return
+        if after["written"] != (written or []):
+            report(name, f"wrote {after['written']}, not {written or []}: the tag is written once, as the index, or not at all")
+        if refused is None and results != {"digest": result}:
+            report(name, f"left {results}, not the digest {result}")
+        if refused is not None and results:
+            report(name, f"was refused and wrote {results}")
+        if refused is None and " " in platforms and after["manifests"][after["tags"][f"{AKS_STAGING}:{COMMIT}"]]["entries"] != [["linux/amd64", AMD64], ["linux/arm64", ARM64]]:
+            report(name, "wrote a tag that is not the index of linux/amd64 and then linux/arm64")
+
+    def served(self, name, state, expected=None, refused=None):
+        params = {"image": AKS_STAGING, "commit": COMMIT, "platforms": "amd64 arm64"}
+        completed, after, _, _, results, _ = self.run(name, "image-served", "served", params, state=state)
+        if not self.expect(name, completed, refused):
+            return
+        if after["written"]:
+            report(name, f"wrote {after['written']}")
+        if refused is None and results != {"served": expected}:
+            report(name, f"left {results}, not served {expected}")
+
+    def publish(self, name, state, refused=None, written=None):
+        params = {"image": AKS_RELEASE, "staging": AKS_STAGING, "commit": COMMIT, "platforms": "amd64 arm64"}
+        completed, after, _, _, results, _ = self.run(name, "publish-image", "publish", params, state=state)
+        if not self.expect(name, completed, refused):
+            return
+        if after["written"] != (written or []):
+            report(name, f"wrote {after['written']}, not {written or []}")
+        if refused is None:
+            if results != {"digest": AKS_INDEX} or after["tags"].get(f"{AKS_RELEASE}:{COMMIT}") != AKS_INDEX:
+                report(name, f"left {results} and the release tag at {after['tags'].get(f'{AKS_RELEASE}:{COMMIT}')}, not the staging tag's digest")
+        elif results:
+            report(name, f"was refused and wrote {results}")
+
+    def tags(self, name, state, expected):
+        completed, _, _, _, _, root = self.run(name, "publish-release", "tags", {"release": f"{AKS_REGISTRY}/chuggy/release"}, state=state)
+        if not self.expect(name, completed, None):
+            return
+        listed = (root / "workspace" / "tags").read_text()
+        if listed != expected:
+            report(name, f"listed {listed!r}, not {expected!r}")
+
+    # handoff.sh
+
+    def handoff(self, name, entries, refused=None):
+        """Stage what a prepare step left, and pull it in a publish."""
+        artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
+
+        def prepared(root, environment):
+            directory = Path(environment["DIRECTORY"])
+            entries(directory)
+
+        params = {"url": "unused", "commit": COMMIT, "repository": "kasofsk/chuggy", "image": artifact}
+        completed, state, _, _, _, _ = self.run(name + "-stage", "stage-worker-contract", "stage", params, before=prepared)
+        if not self.expect(name + "-stage", completed, None):
+            return
+        if state["written"] != [f"{artifact}:{COMMIT}"]:
+            report(name + "-stage", f"wrote {state['written']}, not the commit's artifact once")
+        again, state_again, _, _, _, _ = self.run(name + "-stage-again", "stage-worker-contract", "stage", params, state={**state, "written": []}, before=prepared)
+        if self.expect(name + "-stage-again", again, None) and state_again["written"]:
+            report(name + "-stage-again", f"wrote {state_again['written']} over a staged commit")
+        pulled, _, _, _, _, root = self.run(name + "-pull", "publish-worker-contract", "pull", {"commit": COMMIT, "repository": "kasofsk/chuggy", "staging": artifact}, state={**state, "written": []})
+        if not self.expect(name + "-pull", pulled, refused):
+            return
+        directory = root / "handoff"
+        if refused is None and not (directory / "release.json").is_file():
+            report(name + "-pull", "unpacked no release.json")
+        if refused is not None and directory.exists() and any(directory.iterdir()):
+            report(name + "-pull", f"was refused and unpacked {sorted(p.name for p in directory.iterdir())}")
+
+
+def aks_cases(aks):
+    aks.half("aks-half-arm64-native", "arm64", "aarch64", target="chat")
+    aks.half("aks-half-amd64-native", "amd64", "x86_64")
+    aks.half("aks-half-arm64-on-x86_64", "arm64", "x86_64", refused="this node is x86_64, and the linux/arm64 half is built on aarch64 alone")
+    aks.half("aks-half-amd64-on-aarch64", "amd64", "aarch64", refused="this node is aarch64, and the linux/amd64 half is built on x86_64 alone")
+    aks.half("aks-half-other-platform", "riscv64", "riscv64", refused="PLATFORM is 'riscv64'")
+    aks.half("aks-half-no-dockerfile", "amd64", "x86_64", refused="is not a file of the commit", source=False)
+
+    aks.push("aks-push-arm64", "arm64", "arm64")
+    aks.push("aks-push-amd64", "amd64", "amd64")
+    aks.push("aks-push-of-the-other-platform", "arm64", "amd64", refused="is an image for 'linux/amd64'")
+
+    tag = f"{AKS_STAGING}:{COMMIT}"
+    aks.index("aks-index-two-halves", aks.halves(), written=[tag], result=AKS_INDEX)
+    aks.index("aks-index-arm64-half-of-amd64", aks.halves(arm64="linux/amd64"), refused=f"the linux/arm64 image at {AKS_STAGING}@{ARM64} is an image for 'linux/amd64'")
+    aks.index("aks-index-amd64-half-of-arm64", aks.halves(amd64="linux/arm64"), refused=f"the linux/amd64 image at {AKS_STAGING}@{AMD64} is an image for 'linux/arm64'")
+    aks.index("aks-index-half-not-in-staging", {**aks.halves(), "repositories": {AKS_STAGING: [AMD64]}}, refused="not found")
+    built = aks.halves()
+    built["manifests"][AKS_INDEX] = aks_image(None, [("linux/amd64", AMD64), ("linux/arm64", ARM64)])
+    built["repositories"][AKS_STAGING].append(AKS_INDEX)
+    built["tags"] = {tag: AKS_INDEX}
+    aks.index("aks-index-already-written", built, result=AKS_INDEX)
+    one_image = {**aks.halves(), "tags": {tag: AMD64}}
+    aks.index("aks-index-already-one-image", one_image, refused="is one image, not an index of linux/amd64 and linux/arm64")
+    aks.index("aks-index-one-platform", aks.halves(), platforms="amd64", written=[tag], result=AMD64)
+
+    aks.served("aks-served-absent", aks.halves(), expected="no")
+    aks.served("aks-served-index", built, expected="yes")
+    aks.served("aks-served-one-image", one_image, refused="is one image, not an index")
+    aks.served("aks-served-registry-fails", {**aks.halves(), "broken": True}, refused="the registry did not say whether it has")
+
+    aks.publish("aks-publish-copies-the-staged-digest", built, written=[f"{AKS_RELEASE}:{COMMIT}"])
+    aks.publish("aks-publish-nothing-staged", aks.halves(), refused="nothing of that commit was built")
+    aks.publish("aks-publish-staged-one-image", one_image, refused="is one image, not an index")
+    elsewhere = json.loads(json.dumps(built))
+    elsewhere["repositories"][AKS_RELEASE] = [AMD64]
+    elsewhere["tags"][f"{AKS_RELEASE}:{COMMIT}"] = AMD64
+    aks.publish("aks-publish-release-at-another-digest", elsewhere, refused="a commit's image is published once")
+    again = json.loads(json.dumps(built))
+    again["repositories"][AKS_RELEASE] = [AKS_INDEX]
+    again["tags"][f"{AKS_RELEASE}:{COMMIT}"] = AKS_INDEX
+    aks.publish("aks-publish-already-published", again)
+
+    aks.tags("aks-tags-of-no-repository", {}, "")
+    aks.tags(
+        "aks-tags-listed",
+        {"repositories": {f"{AKS_REGISTRY}/chuggy/release": [AMD64]}, "tags": {f"{AKS_REGISTRY}/chuggy/release:v1": AMD64, f"{AKS_REGISTRY}/chuggy/release:v2": AMD64}},
+        "v1\nv2\n",
+    )
+
+    aks.handoff("aks-handoff", lambda d: (d / "release.json").write_text("{}\n"))
+    aks.handoff("aks-handoff-link", lambda d: ((d / "release.json").write_text("{}\n"), (d / "key").symlink_to("/etc/passwd")), refused="is not a directory of regular files")
+    crafted = io.BytesIO()
+    with tarfile.open(fileobj=crafted, mode="w") as archive:
+        for entry in ("release.json", "../escape"):
+            info = tarfile.TarInfo(entry)
+            info.size = 3
+            archive.addfile(info, io.BytesIO(b"{}\n"))
+    artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
+    digest = "sha256:" + "e" * 64
+    completed, _, _, _, _, root = aks.run(
+        "aks-handoff-out-of-its-directory",
+        "publish-worker-contract",
+        "pull",
+        {"commit": COMMIT, "repository": "kasofsk/chuggy", "staging": artifact},
+        state={
+            "repositories": {artifact: [digest]},
+            "tags": {f"{artifact}:{COMMIT}": digest},
+            "manifests": {digest: {"type": OCI_IMAGE, "config": None, "entries": [], "file": crafted.getvalue().hex()}},
+        },
+    )
+    if aks.expect("aks-handoff-out-of-its-directory", completed, "names an entry outside its directory"):
+        if (root / "escape").exists() or ((root / "handoff").exists() and any((root / "handoff").iterdir())):
+            report("aks-handoff-out-of-its-directory", "was refused and unpacked something")
+
+
 def main():
-    if len(sys.argv) != 5:
-        refuse("usage: release-build.py RENDERED_BUILD_SYSTEM BUSYBOX_BIN WORK TWO_PLATFORM_RUN")
-    suite = Suite(*sys.argv[1:])
+    if len(sys.argv) != 6:
+        refuse("usage: release-build.py RENDERED_BUILD_SYSTEM BUSYBOX_BIN WORK TWO_PLATFORM_RUN RENDERED_AKS_BUILD_SYSTEM")
+    suite = Suite(*sys.argv[1:5])
+    aks_cases(Aks(sys.argv[5], objects(Path(sys.argv[1]).read_text()), sys.argv[2], sys.argv[3]))
 
     suite.checked_out("fetch-tip", "tip")
     suite.checked_out("fetch-behind-the-tip", "earlier")

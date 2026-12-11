@@ -1,0 +1,652 @@
+# The triggers: each minute, which builds start in `chuggy-build`, and which
+# publishes of what they built start in `chuggy-publish`.
+#
+# A NAMESPACE OF ITS OWN, `chuggy-triggers`, BECAUSE THE TRIGGERS ARE THE ONE
+# PART THAT READS THE API SERVER, as gtr's release-trigger.yaml argues for its
+# own. Two service accounts, so that what each token can do is said once:
+#
+# - `build-trigger` gets the sources it compares, by name, in `flux-system`,
+#   and lists, creates and deletes runs in `chuggy-build`. It runs
+#   runs/build-triggers: gtr's trigger.sh for chuggy's release, run-trigger.sh
+#   for every other build.
+# - `publish-trigger` lists runs in `chuggy-build`, and lists, creates and
+#   deletes runs in `chuggy-publish`. It runs runs/publish-triggers,
+#   follow-trigger.sh for each, and it is the only subject anywhere that may
+#   create a run in `chuggy-publish` (tests/aks-build-system.py).
+#
+# WHAT `create` CREATES IS HELD BY ADMISSION, because a Role cannot say it: a
+# run may carry a pipeline, a pod template and a service account of its
+# writer's choosing. The policies below admit from each service account a
+# run whose `spec` is one of the run files' under runs/, with the parameters
+# a file fixes, and from `build-trigger` one for the address, the commit and
+# the inputs its source holds. tests/aks-build-system.py writes the first
+# two from the run files and refuses a difference.
+#
+# SUSPENDED UNTIL CUTOVER. gtr builds, publishes, reports and admits every
+# one of these today; two clusters doing it would make each GitHub release
+# twice, report each action twice, and open two admits of one worker. The
+# operator who moves chuggy to AKS sets `suspend: false` on both, in git,
+# when gtr's triggers stop (README.md, "The build system").
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-triggers
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: build-trigger
+  namespace: chuggy-triggers
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publish-trigger
+  namespace: chuggy-triggers
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: build-trigger-reads-sources
+  namespace: flux-system
+rules:
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories]
+    resourceNames: [chuggy, fabric-release, chuggy-worker, chug-gy, chuggy-docs, chuggy-linux, chuggy-darwin]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: build-trigger-reads-sources
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: build-trigger-reads-sources
+subjects:
+  - kind: ServiceAccount
+    name: build-trigger
+    namespace: chuggy-triggers
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: build-trigger-runs
+  namespace: chuggy-build
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: build-trigger-runs
+  namespace: chuggy-build
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: build-trigger-runs
+subjects:
+  - kind: ServiceAccount
+    name: build-trigger
+    namespace: chuggy-triggers
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: publish-trigger-reads-builds
+  namespace: chuggy-build
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: publish-trigger-reads-builds
+  namespace: chuggy-build
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: publish-trigger-reads-builds
+subjects:
+  - kind: ServiceAccount
+    name: publish-trigger
+    namespace: chuggy-triggers
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: publish-trigger-runs
+  namespace: chuggy-publish
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: publish-trigger-runs
+  namespace: chuggy-publish
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: publish-trigger-runs
+subjects:
+  - kind: ServiceAccount
+    name: publish-trigger
+    namespace: chuggy-triggers
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chuggy-triggers
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# THE CLUSTER'S DNS, AND HTTPS AT EVERY ADDRESS OUTSIDE THE POD AND SERVICE
+# RANGES: the API server, which AKS serves at a public address on 443 that
+# no setting names. gtr's rule, on AKS's port, and without the link-local
+# range and 168.63.129.16, as platform.yaml's: these pods hold an API token,
+# and the node's metadata service would hand them the node's identities too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trigger-egress
+  namespace: chuggy-triggers
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: build-trigger
+  namespace: chuggy-triggers
+  labels: { app: build-trigger }
+spec:
+  schedule: "* * * * *"
+  # Until cutover: this file's header.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 55
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels: { app: build-trigger }
+        spec:
+          serviceAccountName: build-trigger
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: trigger
+              image: alpine/k8s:1.33.1@sha256:7f8133af0dd210cb5b168f889c5bc77dd65ecc935f3e3cb72d1b98ff96bfed40
+              imagePullPolicy: IfNotPresent
+              command: [/bin/sh, /scripts/triggers.sh]
+              env:
+                # kubectl keeps a discovery cache under it.
+                - { name: HOME, value: /tmp }
+                - { name: SCRIPTS, value: /scripts }
+                - { name: TRIGGERS, value: /runs/build-triggers }
+                - { name: SOURCES_NAMESPACE, value: flux-system }
+                - { name: RUNS_NAMESPACE, value: chuggy-build }
+                - { name: RETRY_DELAY_SECONDS, value: "300" }
+                - { name: KEEP_RUNS, value: "10" }
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: runs, mountPath: /runs, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap:
+                name: trigger-scripts
+            - name: runs
+              configMap:
+                name: trigger-runs
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: publish-trigger
+  namespace: chuggy-triggers
+  labels: { app: publish-trigger }
+spec:
+  schedule: "* * * * *"
+  # Until cutover: this file's header.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 55
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels: { app: publish-trigger }
+        spec:
+          serviceAccountName: publish-trigger
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: trigger
+              image: alpine/k8s:1.33.1@sha256:7f8133af0dd210cb5b168f889c5bc77dd65ecc935f3e3cb72d1b98ff96bfed40
+              imagePullPolicy: IfNotPresent
+              command: [/bin/sh, /scripts/triggers.sh]
+              env:
+                # kubectl keeps a discovery cache under it.
+                - { name: HOME, value: /tmp }
+                - { name: SCRIPTS, value: /scripts }
+                - { name: TRIGGERS, value: /runs/publish-triggers }
+                - { name: BUILDS_NAMESPACE, value: chuggy-build }
+                - { name: RUNS_NAMESPACE, value: chuggy-publish }
+                - { name: RETRY_DELAY_SECONDS, value: "300" }
+                - { name: KEEP_RUNS, value: "10" }
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: runs, mountPath: /runs, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap:
+                name: trigger-scripts
+            - name: runs
+              configMap:
+                name: trigger-runs
+            - name: tmp
+              emptyDir: {}
+---
+# A RUN, LESS WHAT ITS TRIGGER WRITES INTO IT, as gtr's policies of this shape
+# say: as the API server will store it, after Tekton's webhook, in
+# tekton.dev/v1 only, and asked of nobody but the trigger.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: build-trigger-creates-a-run-file
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tekton.dev]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pipelineruns, taskruns]
+  matchConditions:
+    - name: created-by-the-build-trigger
+      expression: request.userInfo.username == "system:serviceaccount:chuggy-triggers:build-trigger"
+  variables:
+    - name: reference
+      expression: >-
+        request.resource.resource == "pipelineruns"
+        ? (has(object.spec.pipelineRef) && has(object.spec.pipelineRef.name) ? object.spec.pipelineRef.name : "")
+        : (has(object.spec.taskRef) && has(object.spec.taskRef.name) ? object.spec.taskRef.name : "")
+    - name: specs
+      expression: |-
+        {
+          "build-two-platform-image": dyn({"pipelineRef": dyn({"name": dyn("build-two-platform-image")}), "timeouts": dyn({"pipeline": dyn("3h0m0s")}), "taskRunTemplate": dyn({"serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("amd64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})}), "taskRunSpecs": dyn([{"pipelineTaskName": dyn("build-arm64"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("arm64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})}])}),
+          "build-image": dyn({"pipelineRef": dyn({"name": dyn("build-image")}), "timeouts": dyn({"pipeline": dyn("2h0m0s")}), "taskRunTemplate": dyn({"serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("amd64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})})}),
+          "build-chuggy-release": dyn({"pipelineRef": dyn({"name": dyn("build-chuggy-release")}), "timeouts": dyn({"pipeline": dyn("2h0m0s")}), "taskRunTemplate": dyn({"serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("amd64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})})}),
+          "stage-runner-release": dyn({"taskRef": dyn({"name": dyn("stage-runner-release"), "kind": dyn("Task")}), "timeout": dyn("30m0s"), "serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("amd64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})}),
+          "stage-worker-contract": dyn({"taskRef": dyn({"name": dyn("stage-worker-contract"), "kind": dyn("Task")}), "timeout": dyn("30m0s"), "serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("amd64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})})
+        }
+    - name: runs
+      expression: |-
+        [
+          "build-two-platform-image url commit image=${REGISTRY_LOGIN_SERVER}/staging/chuggy/chat dockerfile=images/worker/Dockerfile target=chat",
+          "build-image url commit image=${REGISTRY_LOGIN_SERVER}/staging/chug-gy/web dockerfile=Dockerfile",
+          "build-image url commit image=${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs dockerfile=Dockerfile",
+          "build-chuggy-release url commit manifests-url manifests-commit",
+          "build-two-platform-image url commit image=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker dockerfile=images/worker/Dockerfile target=",
+          "build-two-platform-image url commit image=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime dockerfile=images/worker/Dockerfile target=runtime",
+          "stage-runner-release url commit package=chuggy-darwin image=${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release",
+          "stage-runner-release url commit package=chuggy-linux image=${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release",
+          "stage-worker-contract url commit repository=kasofsk/chuggy image=${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract"
+        ]
+    - name: params
+      expression: >-
+        (has(object.spec.params) ? object.spec.params : []).map(param,
+        param.name in ["url", "commit", "manifests-url", "manifests-commit"] ? param.name : param.name + "=" + string(param.value))
+  validations:
+    - expression: object.apiVersion == "tekton.dev/v1"
+      message: >-
+        a run the build-trigger creates is tekton.dev/v1, and in another version what
+        is held here goes by other names
+    - expression: request.namespace == "chuggy-build"
+      message: a run the build-trigger creates is in chuggy-build
+    - expression: >-
+        !has(object.metadata.labels) || object.metadata.labels
+        == {"app.kubernetes.io/managed-by": "tekton-pipelines"}
+      message: >-
+        a run the build-trigger creates carries no label but the one Tekton's
+        defaulting writes on every run, and a run's labels are its pods'
+    - expression: >-
+        !has(object.metadata.annotations) || object.metadata.annotations.all(name, name in
+        ["fabric.chuggy.dev/chuggy-commit", "fabric.chuggy.dev/docs-inputs", "fabric.chuggy.dev/manifests-commit", "fabric.chuggy.dev/manifests-digest", "fabric.chuggy.dev/manifests-url", "fabric.chuggy.dev/worker-inputs"])
+      message: >-
+        a run the build-trigger creates carries no annotation but a run file's, and a
+        run's annotations are its pods'
+    - expression: >-
+        variables.reference in variables.specs
+        && object.spec.all(field, field == "params" || field in variables.specs[variables.reference])
+        && variables.specs[variables.reference].all(field, field in object.spec
+        && object.spec[field] == variables.specs[variables.reference][field])
+      message: >-
+        a run the build-trigger creates is of a run file's Pipeline or Task, within
+        its time, and its pods run where and as what that file says: as
+        `builder`, with no token mounted
+    - expression: >-
+        ([variables.reference] + variables.params).join(" ") in variables.runs
+      message: >-
+        a run the build-trigger creates passes the parameters a run file passes, in
+        its order, with the values that file fixes
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-creates-a-run-file
+spec:
+  policyName: build-trigger-creates-a-run-file
+  validationActions: [Deny]
+---
+# WHAT A BUILD IS FOR IS WHAT A SOURCE HOLDS, as gtr's triggers' policies of
+# this shape say: the policy is asked once a binding, with that binding's
+# GitRepository as `params`, and a run of one of that source's subjects --
+# the staging repository it builds, or chuggy's release -- must be for the
+# address the source fetches, the commit it holds, and, where a run is for
+# the source's inputs, their digest. A source that moved between the
+# trigger's read and its create is refused here, and the next minute reads
+# again. A source that is not there refuses nothing, as gtr's image
+# triggers' do, and its trigger, which reads it first, starts nothing.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: build-trigger-builds-what-a-source-holds
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: source.toolkit.fluxcd.io/v1
+    kind: GitRepository
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tekton.dev]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pipelineruns, taskruns]
+  matchConditions:
+    - name: created-by-the-build-trigger
+      expression: request.userInfo.username == "system:serviceaccount:chuggy-triggers:build-trigger"
+  variables:
+    - name: params
+      expression: >-
+        has(object.spec.params) ? object.spec.params : []
+    - name: subject
+      expression: >-
+        has(object.spec.pipelineRef) && has(object.spec.pipelineRef.name)
+        && object.spec.pipelineRef.name == "build-chuggy-release" ? "release"
+        : variables.params.exists(param, param.name == "image")
+        ? string(variables.params.filter(param, param.name == "image")[0].value) : ""
+    - name: named
+      expression: >-
+        {
+          "chuggy": dyn({"subjects": ["release", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract"], "address": "url", "commit": "commit", "inputs": ""}),
+          "fabric-release": dyn({"subjects": ["release"], "address": "manifests-url", "commit": "manifests-commit", "inputs": ""}),
+          "chuggy-worker": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime", "${REGISTRY_LOGIN_SERVER}/staging/chuggy/chat"], "address": "url", "commit": "commit", "inputs": "fabric.chuggy.dev/worker-inputs"}),
+          "chug-gy": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/web"], "address": "url", "commit": "commit", "inputs": ""}),
+          "chuggy-docs": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs"], "address": "url", "commit": "commit", "inputs": "fabric.chuggy.dev/docs-inputs"}),
+          "chuggy-linux": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release"], "address": "url", "commit": "commit", "inputs": ""}),
+          "chuggy-darwin": dyn({"subjects": ["${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release"], "address": "url", "commit": "commit", "inputs": ""})
+        }[params.metadata.name]
+  validations:
+    - expression: >-
+        !(variables.subject in variables.named.subjects)
+        || (has(params.status.artifact)
+        && variables.params.exists(param, param.name == variables.named.address && param.value == params.spec.url)
+        && variables.params.exists(param, param.name == variables.named.commit && type(param.value) == string
+        && params.status.artifact.revision.endsWith("@sha1:" + param.value))
+        && (variables.named.inputs == "" || (has(object.metadata.annotations)
+        && variables.named.inputs in object.metadata.annotations
+        && object.metadata.annotations[variables.named.inputs] == params.status.artifact.digest)))
+      messageExpression: >-
+        "a run the build trigger creates of " + variables.subject
+        + " is for the address, the commit and the inputs GitRepository "
+        + params.metadata.name + " holds"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chuggy-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chuggy
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-fabric-release-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: fabric-release
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chuggy-worker-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chuggy-worker
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chug-gy-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chug-gy
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chuggy-docs-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chuggy-docs
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chuggy-linux-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chuggy-linux
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: build-trigger-builds-what-chuggy-darwin-holds
+spec:
+  policyName: build-trigger-builds-what-a-source-holds
+  validationActions: [Deny]
+  paramRef:
+    name: chuggy-darwin
+    namespace: flux-system
+    parameterNotFoundAction: Allow
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: publish-trigger-creates-a-run-file
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tekton.dev]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pipelineruns, taskruns]
+  matchConditions:
+    - name: created-by-the-publish-trigger
+      expression: request.userInfo.username == "system:serviceaccount:chuggy-triggers:publish-trigger"
+  variables:
+    - name: reference
+      expression: >-
+        request.resource.resource == "pipelineruns"
+        ? (has(object.spec.pipelineRef) && has(object.spec.pipelineRef.name) ? object.spec.pipelineRef.name : "")
+        : (has(object.spec.taskRef) && has(object.spec.taskRef.name) ? object.spec.taskRef.name : "")
+    - name: specs
+      expression: |-
+        {
+          "publish-image": dyn({"taskRef": dyn({"name": dyn("publish-image"), "kind": dyn("Task")}), "timeout": dyn("30m0s"), "serviceAccountName": dyn("release-publisher"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false)})}),
+          "publish-chuggy-release": dyn({"pipelineRef": dyn({"name": dyn("publish-chuggy-release")}), "timeouts": dyn({"pipeline": dyn("1h0m0s")}), "taskRunTemplate": dyn({"serviceAccountName": dyn("release-publisher"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false)})})}),
+          "publish-runner-release": dyn({"taskRef": dyn({"name": dyn("publish-runner-release"), "kind": dyn("Task")}), "timeout": dyn("30m0s"), "serviceAccountName": dyn("release-publisher"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false)})}),
+          "publish-worker-contract": dyn({"taskRef": dyn({"name": dyn("publish-worker-contract"), "kind": dyn("Task")}), "timeout": dyn("30m0s"), "serviceAccountName": dyn("release-publisher"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false)})})
+        }
+    - name: runs
+      expression: |-
+        [
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/chuggy/chat staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/chat commit platforms=amd64 arm64",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/chug-gy/web staging=${REGISTRY_LOGIN_SERVER}/staging/chug-gy/web commit platforms=amd64",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/chug-gy/docs staging=${REGISTRY_LOGIN_SERVER}/staging/chug-gy/docs commit platforms=amd64",
+          "publish-chuggy-release url commit manifests-url manifests-commit",
+          "publish-runner-release commit package=chuggy-darwin staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release",
+          "publish-runner-release commit package=chuggy-linux staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/track-record/server staging=${REGISTRY_LOGIN_SERVER}/staging/track-record/server commit platforms=amd64",
+          "publish-worker-contract commit repository=kasofsk/chuggy staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/chuggy/worker staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker commit platforms=amd64 arm64",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/chuggy/worker-runtime staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime commit platforms=amd64 arm64"
+        ]
+    - name: params
+      expression: >-
+        (has(object.spec.params) ? object.spec.params : []).map(param,
+        param.name in ["url", "commit", "manifests-url", "manifests-commit"] ? param.name : param.name + "=" + string(param.value))
+  validations:
+    - expression: object.apiVersion == "tekton.dev/v1"
+      message: >-
+        a run the publish-trigger creates is tekton.dev/v1, and in another version what
+        is held here goes by other names
+    - expression: request.namespace == "chuggy-publish"
+      message: a run the publish-trigger creates is in chuggy-publish
+    - expression: >-
+        !has(object.metadata.labels) || object.metadata.labels
+        == {"app.kubernetes.io/managed-by": "tekton-pipelines"}
+      message: >-
+        a run the publish-trigger creates carries no label but the one Tekton's
+        defaulting writes on every run, and a run's labels are its pods'
+    - expression: >-
+        !has(object.metadata.annotations) || object.metadata.annotations.all(name, name in
+        ["fabric.chuggy.dev/build-run", "fabric.chuggy.dev/worker-inputs"])
+      message: >-
+        a run the publish-trigger creates carries no annotation but a run file's, and a
+        run's annotations are its pods'
+    - expression: >-
+        variables.reference in variables.specs
+        && object.spec.all(field, field == "params" || field in variables.specs[variables.reference])
+        && variables.specs[variables.reference].all(field, field in object.spec
+        && object.spec[field] == variables.specs[variables.reference][field])
+      message: >-
+        a run the publish-trigger creates is of a run file's Pipeline or Task, within
+        its time, and its pods run where and as what that file says: as
+        `release-publisher`, with no token mounted
+    - expression: >-
+        ([variables.reference] + variables.params).join(" ") in variables.runs
+      message: >-
+        a run the publish-trigger creates passes the parameters a run file passes, in
+        its order, with the values that file fixes
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: publish-trigger-creates-a-run-file
+spec:
+  policyName: publish-trigger-creates-a-run-file
+  validationActions: [Deny]

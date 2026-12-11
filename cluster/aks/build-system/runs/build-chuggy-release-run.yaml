@@ -1,0 +1,42 @@
+# chuggy's build for a release, from gtr's trigger.sh, which writes the
+# five values. A build the trigger `build-trigger` creates, and the only manifest for one.
+# NOT APPLIED: kustomization.yaml generates it into `trigger-runs`, and the
+# trigger writes each `@name@` into it (README.md, "The build system").
+# triggers.yaml holds what this may be, by admission.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: build-chuggy-release-
+  namespace: chuggy-build
+  annotations:
+    fabric.chuggy.dev/chuggy-commit: "@chuggy-commit@"
+    fabric.chuggy.dev/manifests-digest: "@manifests-digest@"
+    fabric.chuggy.dev/manifests-commit: "@manifests-commit@"
+    fabric.chuggy.dev/manifests-url: "@manifests-url@"
+spec:
+  pipelineRef:
+    name: build-chuggy-release
+  params:
+  - name: url
+    value: "@chuggy-url@"
+  - name: commit
+    value: "@chuggy-commit@"
+  - name: manifests-url
+    value: "@manifests-url@"
+  - name: manifests-commit
+    value: "@manifests-commit@"
+  timeouts:
+    pipeline: 2h0m0s
+  taskRunTemplate:
+    serviceAccountName: builder
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        chuggy.dev/node-role: builder
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: chuggy.dev/node-role
+          operator: Equal
+          value: builder
+          effect: NoSchedule

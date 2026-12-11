@@ -1,0 +1,937 @@
+# What runs in `chuggy-build`: every image's build, a half a platform, and
+# the stage of each GitHub release, all as `builder`.
+#
+# A COMMIT'S IMAGE IS BUILT ONCE, EACH HALF NATIVELY, AND TAGGED ONCE, AS THE
+# INDEX. A two-platform image is two TaskRuns of `build-half`, one on each
+# builder pool, at once; neither emulates the other's platform, and
+# build-half.sh refuses a node of the wrong one. Each half is pushed to the
+# image's staging repository under its digest and no tag, and held there to
+# one image of its platform. `image-index` writes the commit's tag last, once
+# both halves are held, as an index of the two: the tag never names one half
+# alone. `image-served` comes first, and a commit whose tag is already there
+# builds nothing. That is chosen over gtr's (one pod that builds amd64 and asks
+# the Mac's daemon for arm64) because the Mac takes no part here, and over
+# one pod emulating arm64 because QEMU is slower than a second node and is a
+# build that is not native. image.sh says how each half and the index are
+# held to their shape.
+#
+# NO CACHE IS SHARED, SO NO REPOSITORY CAN POISON ANOTHER'S. Each half runs its
+# own rootless BuildKit in its own pod, from an emptyDir, importing and
+# exporting no cache, so a half's cache is trusted as far as that half's own
+# build and no further: nothing a build leaves is read by a later one. What
+# a half reports is trusted as far as its staging repository (image.sh). The
+# cost is a cold build every time.
+#
+# A STEP THAT RUNS A COMMIT'S CODE HOLDS NOTHING. `fetch`, `build` and
+# `prepare` run what a commit wrote: a Dockerfile's RUN, an `npm ci`. Every
+# Task here names those steps in `azure.workload.identity/skip-containers`,
+# so the webhook gives them neither the federated token nor its variables,
+# and none of them mounts `registry`, the emptyDir the registry credential is
+# written into. The steps that hold a credential (`login`, `served`, `push`,
+# `index`, `stage`) run images pinned here and scripts this repository
+# carries, and read what a code step left in /workspace as data. Steps run
+# one after another, each in its own container with its own process
+# namespace, so a code step is over before a credential step starts. The
+# instance metadata service, through which a pod would act as its node's
+# identity, is outside every egress rule (platform.yaml). And no service
+# account here mounts a token for the API server: a build can push under
+# `staging/` as `builder` and do nothing else.
+#
+# WHERE A POD RUNS IS ITS RUN'S TO SAY, as in gtr: the run files under
+# cluster/aks/build-system/ place every pod on the amd64 builder pool, and a
+# two-platform run its `build-arm64` task on the arm64 one. Both pools carry
+# the builder taint, and the runs tolerate it.
+#
+# WHAT A STEP RUNS IS A FILE, `build-scripts`, as gtr's are
+# `release-pipeline-scripts`. Every step names its `command`, so Tekton never
+# asks a registry for an entrypoint.
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: image-served
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  params:
+    - name: image
+      description: The staging repository of the image, with no tag.
+      type: string
+    - name: commit
+      description: The full hash of the commit. It is the image's tag.
+      type: string
+    - name: platforms
+      description: amd64, arm64, or `amd64 arm64`.
+      type: string
+  results:
+    - name: served
+      description: yes when the tag is there as the image of PLATFORMS, no when it is not there.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: served
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, served]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.image) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PLATFORMS, value: $(params.platforms) }
+        - { name: RESULT_SERVED, value: $(results.served.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+---
+# One platform's half of one image of one commit, built where the run placed
+# it. THE `build` STEP CARRIES WHAT ROOTLESS BUILDKIT NEEDS, as gtr's
+# `build-image` says: two capabilities, no seccomp or AppArmor profile, the
+# daemon's flag, and its state and runtime directories as volumes.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-half
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch;step-build
+spec:
+  params:
+    - name: url
+      description: The repository the image is built from.
+      type: string
+    - name: commit
+      description: The full hash of the commit to build.
+      type: string
+    - name: image
+      description: The staging repository the half is pushed to, with no tag.
+      type: string
+    - name: dockerfile
+      description: The Dockerfile, as a path from the repository's root.
+      type: string
+    - name: context
+      description: The build context, as a path from the repository's root.
+      type: string
+      default: "."
+    - name: target
+      description: The Dockerfile stage to build. Empty builds the last.
+      type: string
+      default: ""
+    - name: platform
+      description: amd64 or arm64, which must be the node's own.
+      type: string
+  results:
+    - name: digest
+      description: The digest the half is pushed under, in the staging repository.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: buildkit-state
+      emptyDir: {}
+    - name: buildkit-runtime
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /workspace/source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+    - name: build
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/build-half.sh]
+      env:
+        - { name: XDG_RUNTIME_DIR, value: /home/user/.local/tmp }
+        - { name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox }
+        # Where buildctl makes its client configuration directory. It holds
+        # no credential: this step pushes nothing.
+        - { name: DOCKER_CONFIG, value: /tmp/.docker }
+        - { name: PLATFORM, value: $(params.platform) }
+        - { name: SOURCE, value: /workspace/source }
+        - { name: CONTEXT, value: $(params.context) }
+        - { name: DOCKERFILE, value: $(params.dockerfile) }
+        - { name: TARGET, value: $(params.target) }
+        - { name: WORK, value: /workspace/half }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: true
+        capabilities:
+          add: [SETGID, SETUID]
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: Unconfined }
+        appArmorProfile: { type: Unconfined }
+      computeResources:
+        requests: { cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi }
+        limits: { cpu: "4", memory: 14Gi, ephemeral-storage: 40Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: buildkit-state, mountPath: /home/user/.local/share/buildkit }
+        - { name: buildkit-runtime, mountPath: /home/user/.local/tmp }
+    - name: push
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, push]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.image) }
+        - { name: PLATFORM, value: $(params.platform) }
+        - { name: WORK, value: /workspace/half }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+---
+# The commit's tag, written once, last, from the halves' digests.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: image-index
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+spec:
+  params:
+    - name: image
+      description: The staging repository of the image, with no tag.
+      type: string
+    - name: commit
+      description: The full hash of the commit. It is the tag written.
+      type: string
+    - name: platforms
+      description: amd64, arm64, or `amd64 arm64`.
+      type: string
+    - name: amd64-digest
+      description: The digest of the linux/amd64 half, where PLATFORMS has it.
+      type: string
+      default: ""
+    - name: arm64-digest
+      description: The digest of the linux/arm64 half, where PLATFORMS has it.
+      type: string
+      default: ""
+  results:
+    - name: digest
+      description: The digest the staging repository serves under the commit's tag.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: index
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, index]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.image) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PLATFORMS, value: $(params.platforms) }
+        - { name: AMD64, value: $(params.amd64-digest) }
+        - { name: ARM64, value: $(params.arm64-digest) }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+---
+# One image of one commit for linux/amd64 alone: Track Record's, the site's,
+# the docs'.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-image
+  namespace: chuggy-build
+spec:
+  params:
+    - { name: url, type: string }
+    - { name: commit, type: string }
+    - { name: image, type: string }
+    - { name: dockerfile, type: string }
+    - { name: context, type: string, default: "." }
+    - { name: target, type: string, default: "" }
+  tasks:
+    - name: served
+      retries: 2
+      taskRef: { name: image-served }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+    - name: build-amd64
+      retries: 2
+      when:
+        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: $(params.image) }
+        - { name: dockerfile, value: $(params.dockerfile) }
+        - { name: context, value: $(params.context) }
+        - { name: target, value: $(params.target) }
+        - { name: platform, value: amd64 }
+    - name: index
+      retries: 2
+      taskRef: { name: image-index }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+        - { name: amd64-digest, value: $(tasks.build-amd64.results.digest) }
+---
+# One image of one commit for linux/amd64 and linux/arm64, one half on each
+# builder pool, at once: the worker, its runtime, the chat image.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-two-platform-image
+  namespace: chuggy-build
+spec:
+  params:
+    - { name: url, type: string }
+    - { name: commit, type: string }
+    - { name: image, type: string }
+    - { name: dockerfile, type: string }
+    - { name: context, type: string, default: "." }
+    - { name: target, type: string, default: "" }
+  tasks:
+    - name: served
+      retries: 2
+      taskRef: { name: image-served }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 arm64 }
+    - name: build-amd64
+      retries: 2
+      when:
+        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: $(params.image) }
+        - { name: dockerfile, value: $(params.dockerfile) }
+        - { name: context, value: $(params.context) }
+        - { name: target, value: $(params.target) }
+        - { name: platform, value: amd64 }
+    - name: build-arm64
+      retries: 2
+      when:
+        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: $(params.image) }
+        - { name: dockerfile, value: $(params.dockerfile) }
+        - { name: context, value: $(params.context) }
+        - { name: target, value: $(params.target) }
+        - { name: platform, value: arm64 }
+    - name: index
+      retries: 2
+      taskRef: { name: image-index }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 arm64 }
+        - { name: amd64-digest, value: $(tasks.build-amd64.results.digest) }
+        - { name: arm64-digest, value: $(tasks.build-arm64.results.digest) }
+---
+# chuggy's two images at one commit, each staged; publish.yaml's
+# `publish-chuggy-release` releases them once this has succeeded.
+#
+# THE FABRIC'S COMMIT IS A PARAMETER NOTHING HERE READS. It is what the run
+# was started for, which admission holds to `fabric-release`, and what the
+# publish that follows it releases (follow-trigger.sh).
+#
+# THE RUN REPORTS ITS BUILDS LAST, as gtr's `chuggy-release` does and under
+# the same actions, `build-api` and `build-console`; release-pipeline.yaml in
+# cluster/build-system/ argues `onError` and `timeout`. A build that was
+# already there is skipped, and report.sh reports only what ended.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-chuggy-release
+  namespace: chuggy-build
+spec:
+  params:
+    - { name: url, type: string, description: The chuggy repository. }
+    - { name: commit, type: string, description: The full hash of the chuggy commit to build. }
+    - { name: manifests-url, type: string, description: The fabric repository. }
+    - { name: manifests-commit, type: string, description: The fabric commit the release will be made of. }
+  tasks:
+    - name: served-api
+      retries: 2
+      taskRef: { name: image-served }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+    - name: build-api-amd64
+      retries: 2
+      when:
+        - { input: $(tasks.served-api.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
+        - { name: dockerfile, value: images/api/Dockerfile }
+        - { name: platform, value: amd64 }
+    - name: build-api
+      retries: 2
+      taskRef: { name: image-index }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+        - { name: amd64-digest, value: $(tasks.build-api-amd64.results.digest) }
+    - name: served-console
+      retries: 2
+      taskRef: { name: image-served }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+    - name: build-console-amd64
+      retries: 2
+      when:
+        - { input: $(tasks.served-console.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
+        - { name: dockerfile, value: images/chuggy-ui/Dockerfile }
+        - { name: platform, value: amd64 }
+    - name: build-console
+      retries: 2
+      taskRef: { name: image-index }
+      params:
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 }
+        - { name: amd64-digest, value: $(tasks.build-console-amd64.results.digest) }
+  finally:
+    - name: report
+      timeout: 5m0s
+      onError: continue
+      taskRef: { name: report-actions }
+      params:
+        - { name: actions, value: https://chuggy.vteng.io/api/v1/tenants/vteng/projects/chuggy/actions }
+        - { name: commit, value: $(params.commit) }
+        - { name: detail, value: $(context.pipelineRun.name) }
+        - name: link
+          value: https://grafana.vteng.io/d/chuggy-releases?var-run=$(context.pipelineRun.name)
+        - name: statuses
+          value: |
+            build-api $(tasks.build-api.status)
+            build-console $(tasks.build-console.status)
+---
+# The stage of a GitHub release: the commit's release prepared as gtr's
+# `publish-worker-contract` and `publish-runner-release` prepare it, and what
+# that left handed to `chuggy-publish` through the registry (handoff.sh),
+# where the release step and its token are. `fetch` and `prepare` run the
+# commit's `npm ci` and are named in `skip-containers`.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: stage-worker-contract
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch;step-prepare
+spec:
+  params:
+    - name: url
+      description: The repository the contract is released from, as GitRepository `chuggy` fetches it.
+      type: string
+    - name: commit
+      description: The full hash of the commit to release.
+      type: string
+    - name: repository
+      description: The owner and name of the repository the release is made on.
+      type: string
+    - name: image
+      description: The staging repository the handoff is pushed to, with no tag.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: source
+      emptyDir: {}
+    - name: handoff
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: node:24.22.0-trixie@sha256:03795b45b3153ccaf7459e36c09d4e7ad6bdc08c5c2c2df1fce7e9f465c9103f
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /source }
+        - { name: GIT_CONFIG_COUNT, value: "1" }
+        - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+        - { name: GIT_CONFIG_VALUE_0, value: /source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source, mountPath: /source }
+    - name: prepare
+      image: node:24.22.0-trixie@sha256:03795b45b3153ccaf7459e36c09d4e7ad6bdc08c5c2c2df1fce7e9f465c9103f
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/contract-prepare.sh]
+      env:
+        - { name: SOURCE, value: /source }
+        - { name: OUT, value: /handoff }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: REPOSITORY, value: $(params.repository) }
+        - { name: GH, value: /tmp/gh }
+        - { name: HOME, value: /tmp/home }
+        - { name: npm_config_cache, value: /tmp/npm }
+        - { name: GIT_CONFIG_COUNT, value: "1" }
+        - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+        - { name: GIT_CONFIG_VALUE_0, value: /source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { memory: 2Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source, mountPath: /source }
+        - { name: handoff, mountPath: /handoff }
+    - name: stage
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/handoff.sh, stage]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: ARTIFACT, value: $(params.image) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /handoff }
+        - { name: WORK, value: /registry/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+        - { name: handoff, mountPath: /handoff, readOnly: true }
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: stage-runner-release
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch;step-prepare
+spec:
+  params:
+    - name: url
+      description: The runner package's repository, as its GitRepository fetches it.
+      type: string
+    - name: commit
+      description: The full hash of the commit to release.
+      type: string
+    - name: package
+      description: chuggy-linux or chuggy-darwin.
+      type: string
+    - name: image
+      description: The staging repository the handoff is pushed to, with no tag.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: source
+      emptyDir: {}
+    - name: handoff
+      emptyDir: {}
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: node:24.22.0-trixie@sha256:03795b45b3153ccaf7459e36c09d4e7ad6bdc08c5c2c2df1fce7e9f465c9103f
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /source }
+        - { name: GIT_CONFIG_COUNT, value: "1" }
+        - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+        - { name: GIT_CONFIG_VALUE_0, value: /source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source, mountPath: /source }
+    - name: prepare
+      image: node:24.22.0-trixie@sha256:03795b45b3153ccaf7459e36c09d4e7ad6bdc08c5c2c2df1fce7e9f465c9103f
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/runner-prepare.sh]
+      env:
+        - { name: SOURCE, value: /source }
+        - { name: OUT, value: /handoff }
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PACKAGE, value: $(params.package) }
+        - { name: REPOSITORY, value: kasofsk/$(params.package) }
+        - { name: HOME, value: /tmp/home }
+        - { name: npm_config_cache, value: /tmp/npm }
+        - { name: GIT_CONFIG_COUNT, value: "1" }
+        - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+        - { name: GIT_CONFIG_VALUE_0, value: /source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { memory: 2Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source, mountPath: /source }
+        - { name: handoff, mountPath: /handoff }
+    - name: stage
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/handoff.sh, stage]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: ARTIFACT, value: $(params.image) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /handoff }
+        - { name: WORK, value: /registry/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+        - { name: handoff, mountPath: /handoff, readOnly: true }
+---
+# What a run tells chuggy of the tasks that ended: gtr's `report-actions`,
+# which release-pipeline.yaml in cluster/build-system/ argues, reading
+# `chuggy-report-build`, which the `secrets` layer writes here. No other Task
+# names the Secret, and the one step runs report.sh and nothing a commit
+# wrote.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: report-actions
+  namespace: chuggy-build
+spec:
+  params:
+    - name: actions
+      description: The address a project's actions are under. A report is posted to `/<action>/reports` below it.
+      type: string
+    - name: commit
+      description: The full hash of the commit the tasks ran at.
+      type: string
+    - name: detail
+      description: What names the run to a person.
+      type: string
+    - name: link
+      description: Where a person reads more of the run.
+      type: string
+    - name: statuses
+      description: One line a task, the action it is reported as and then how it ended.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: tmp
+      emptyDir: {}
+    - name: bearer
+      secret:
+        secretName: chuggy-report-build
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
+  steps:
+    - name: report
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/report.sh]
+      env:
+        - { name: ACTIONS, value: $(params.actions) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DETAIL, value: $(params.detail) }
+        - { name: LINK, value: $(params.link) }
+        - { name: STATUSES, value: $(params.statuses) }
+        - { name: BEARER, value: /var/run/chuggy/reporter/token }
+        - { name: ANSWER, value: /tmp/answer }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: bearer, mountPath: /var/run/chuggy/reporter, readOnly: true }

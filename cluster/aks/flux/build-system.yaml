@@ -1,0 +1,27 @@
+# What cluster/aks/build-system/ declares: Tekton, the namespaces every image
+# is built and published in with their two push identities, the builds, the
+# publishes, their triggers and admission policies, and gtr's admits.
+#
+# NO `dependsOn`. The release tokens and `chuggy-report-build` are written
+# into its namespaces by the `github-app-token-minter` and `secrets` layers
+# once this has made them, and every Task mounts them as optional. Tekton's
+# kinds and their objects are one apply: Flux applies the kinds first.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: build-system
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/build-system
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

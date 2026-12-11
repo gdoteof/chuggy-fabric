@@ -1,0 +1,35 @@
+# A build of Track Record's image, which a person starts, as gtr's
+# track-record-image-run.yaml says: write the commit for
+# @track-record-commit@ and create it in `chuggy-build`. NOT APPLIED.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: build-track-record-
+  namespace: chuggy-build
+spec:
+  pipelineRef:
+    name: build-image
+  params:
+  - name: url
+    value: https://github.com/kasofsk/track-record.git
+  - name: commit
+    value: "@track-record-commit@"
+  - name: image
+    value: ${REGISTRY_LOGIN_SERVER}/staging/track-record/server
+  - name: dockerfile
+    value: Dockerfile
+  timeouts:
+    pipeline: 2h0m0s
+  taskRunTemplate:
+    serviceAccountName: builder
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        chuggy.dev/node-role: builder
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: chuggy.dev/node-role
+          operator: Equal
+          value: builder
+          effect: NoSchedule
