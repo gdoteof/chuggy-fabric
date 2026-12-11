@@ -149,6 +149,7 @@ processes = [
             "kube-apiserver",
             f"--etcd-servers=http://127.0.0.1:{etcd_client}",
             "--bind-address=127.0.0.1",
+            "--advertise-address=127.0.0.1",
             f"--secure-port={secure}",
             f"--cert-dir={WORK / 'certificates'}",
             f"--token-auth-file={WORK / 'tokens.csv'}",
