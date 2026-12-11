@@ -11,8 +11,9 @@
 #
 # THE MAIL GOES THROUGH A RELAY whose address, account and recipients are the
 # Secret `spend-check-mail`, which the `secrets` layer writes from the Key
-# Vault (../secrets/milestone.yaml). Until it is there the pod does not start,
-# and the run is not recorded either.
+# Vault (../secrets/milestone.yaml). Its keys are optional: recording needs no
+# relay, so until the Secret is there a run still records, and fails only on a
+# day it has a dip to mail.
 ---
 apiVersion: v1
 kind: Namespace
@@ -78,19 +79,19 @@ spec:
                   value: "1"
                 - name: MAIL_SERVER
                   valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: server }
+                    secretKeyRef: { name: spend-check-mail, key: server, optional: true }
                 - name: MAIL_USERNAME
                   valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: username }
+                    secretKeyRef: { name: spend-check-mail, key: username, optional: true }
                 - name: MAIL_PASSWORD
                   valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: password }
+                    secretKeyRef: { name: spend-check-mail, key: password, optional: true }
                 - name: MAIL_FROM
                   valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: from }
+                    secretKeyRef: { name: spend-check-mail, key: from, optional: true }
                 - name: MAIL_TO
                   valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: to }
+                    secretKeyRef: { name: spend-check-mail, key: to, optional: true }
               resources:
                 requests: { cpu: 10m, memory: 64Mi }
                 limits: { memory: 128Mi }

@@ -1,9 +1,9 @@
 # What cluster/aks/milestone/ declares: the credit milestone's daily spend
 # check. Nothing depends on it.
 #
-# NO `dependsOn`. Its pod waits on the Secret the `secrets` layer writes once
-# this layer has made the namespace, and a day it waits is a day not
-# recorded, which the next run's count still covers.
+# NO `dependsOn`. The `secrets` layer writes its mail Secret once this layer
+# has made the namespace, and its pod starts without it: a run before then
+# records, and fails only when it has a dip to mail.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

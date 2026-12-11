@@ -1721,7 +1721,9 @@ the superadmins' addresses, comma-separated, are the Key Vault's
 `spend-check-mail-*` (the mapping above), and so out of this public
 repository. External Secrets reads them once they are loaded and their names
 are in `external_secrets_reads` (infra/azure/identities.tf), as for any
-mapping. A run that cannot read the cost or send the mail fails, and the
+mapping. Until then the pod still runs and records, as the relay is optional
+to it: a day without a dip passes, and a day with one fails for want of the
+relay. A run that cannot read the cost or send the mail fails, and the
 chart's `KubeJobFailed` shows it in Prometheus, which is
 [found by looking](#alerts-evaluate-and-go-nowhere). A run missed altogether
 does not mail that day's dip; the next run's counts still show it.

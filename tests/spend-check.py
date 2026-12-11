@@ -24,7 +24,9 @@ than sent. What each case holds:
 
 And, without a response: the window queried, a run that reaches back over the
 window, a response in another currency or without the columns refused, and a
-run whose query or mail fails exiting 1.
+run whose query or mail fails exiting 1, as does a dip with no mail relay in
+the environment, which the pod has until its Secret is written, after its
+records are printed.
 """
 
 import datetime
@@ -52,6 +54,9 @@ spec = importlib.util.spec_from_file_location("spend_check", SCRIPT)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
+SEND = check.send
+MAIL = ("MAIL_SERVER", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_FROM", "MAIL_TO")
+
 failures = []
 
 
@@ -60,9 +65,10 @@ def expect(where, got, wanted):
         failures.append(f"{where}: {got!r}, not {wanted!r}")
 
 
-def run_main(pages=None, query_fails=False, send_fails=False):
+def run_main(pages=None, query_fails=False, send_fails=False, relay=True):
     """main() as the pod runs it: its exit, its records by category, the
-    other lines it printed, and the mails it sent."""
+    other lines it printed, and the mails it sent. Without a relay, the
+    script's own send() runs with no MAIL_* in the environment."""
     sent, asked = [], []
 
     def query(subscription, first, last):
@@ -76,7 +82,7 @@ def run_main(pages=None, query_fails=False, send_fails=False):
             raise OSError("connection refused")
         sent.append((subject, text))
 
-    check.query, check.send, check.today = query, send, lambda: TODAY
+    check.query, check.send, check.today = query, send if relay else SEND, lambda: TODAY
     output = io.StringIO()
     with redirect_stdout(output):
         status = check.main()
@@ -179,6 +185,13 @@ expect("a query refused: exit", (status, records, sent), (1, {}, []))
 status, records, others, sent = run_main(case("dip.json"), send_fails=True)
 expect("a mail refused: exit", status, 1)
 expect("a mail refused: still recorded", len(records), 7)
+for name in MAIL:
+    check.os.environ.pop(name, None)
+status, records, others, sent = run_main(case("dip.json"), relay=False)
+expect("a dip without a relay: exit", status, 1)
+expect("a dip without a relay: still recorded", len(records), 7)
+status, records, others, sent = run_main(case("late.json"), relay=False)
+expect("no dip without a relay: exit", (status, len(records)), (0, 6))
 
 for failure in failures:
     print(failure, file=sys.stderr)
