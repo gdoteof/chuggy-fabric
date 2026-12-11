@@ -121,6 +121,7 @@ locals {
     # The server administrator's, for the Job that makes Ory's databases.
     "postgres-admin-password",
     "postgres-backup-password",
+    "spend-check-mail-to",
   ])
 }
 
