@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Render the `azure-settings` ConfigMap from `tofu output -json`.
+"""Render the `azure-settings` ConfigMap from `terraform output -json`.
 
-    tofu -chdir=infra/azure output -json | python3 cluster/aks/settings.py
+    terraform -chdir=infra/azure output -json | python3 cluster/aks/settings.py
 
 Every layer under cluster/aks/flux/ substitutes `${NAME}` from that ConfigMap
 after it is rendered, so a value only Terraform knows reaches a manifest
@@ -16,7 +16,7 @@ a sensitive one is a credential, which goes in a Secret and not in a
 ConfigMap. Every refusal is reported, not the first.
 
 Exit 0 with the ConfigMap on stdout, 1 on a refusal, 2 when the input is not
-`tofu output -json`.
+`terraform output -json`.
 """
 
 import json

@@ -97,7 +97,7 @@ command that needs it, and not left in the shell:
 
     export ARM_TENANT_ID=$(az account show --query tenantId --output tsv)
     export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
-    terraform init -backend-config=environments/production.backend.hcl
+    terraform init -lockfile=readonly -backend-config=environments/production.backend.hcl
     CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production \
       --name cloudflare-token-admin --query value --output tsv) \
       terraform plan -var-file=environments/production.tfvars -out=plan.tfplan
