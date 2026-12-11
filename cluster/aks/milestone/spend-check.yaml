@@ -1,19 +1,15 @@
 # The credit milestone's spend check: once a day, the cost of each service
 # category on the last settled day, and its run of days at or above $1, from
-# the Cost Management query API. What it reads, prints and mails is
+# the Cost Management query API. What it reads, prints and sends is
 # spend-check.py's header; README.md, "The credit milestone", says why.
 #
 # IT SIGNS IN AS THE SERVICE ACCOUNT `spend-check` IN `milestone`, which
 # Terraform federates with an identity that reads the subscription's cost and
-# nothing else (infra/azure/identities.tf), and whose client ID is
-# SPEND_CHECK_CLIENT_ID. The webhook mounts the token for a pod labelled
-# `azure.workload.identity/use` and names the identity from the annotation.
-#
-# THE MAIL GOES THROUGH A RELAY whose address, account and recipients are the
-# Secret `spend-check-mail`, which the `secrets` layer writes from the Key
-# Vault (../secrets/milestone.yaml). Its keys are optional: recording needs no
-# relay, so until the Secret is there a run still records, and fails only on a
-# day it has a dip to mail.
+# sends records by the data collection rule SPEND_CHECK_RULE_ID, through the
+# endpoint LOGS_INGESTION_ENDPOINT, and nothing else (infra/azure/), and whose
+# client ID is SPEND_CHECK_CLIENT_ID. The webhook mounts the token for a pod
+# labelled `azure.workload.identity/use` and names the identity from the
+# annotation. It holds no credential of its own.
 ---
 apiVersion: v1
 kind: Namespace
@@ -44,7 +40,7 @@ spec:
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   # A run missed by more than this is the next day's: each settled day is
-  # read as the last one once, so a missed day's dip is not mailed.
+  # read as the last one once, so a missed day's dip is not sent.
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -77,21 +73,10 @@ spec:
                   value: "${SUBSCRIPTION_ID}"
                 - name: PYTHONDONTWRITEBYTECODE
                   value: "1"
-                - name: MAIL_SERVER
-                  valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: server, optional: true }
-                - name: MAIL_USERNAME
-                  valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: username, optional: true }
-                - name: MAIL_PASSWORD
-                  valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: password, optional: true }
-                - name: MAIL_FROM
-                  valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: from, optional: true }
-                - name: MAIL_TO
-                  valueFrom:
-                    secretKeyRef: { name: spend-check-mail, key: to, optional: true }
+                - name: LOGS_INGESTION_ENDPOINT
+                  value: "${LOGS_INGESTION_ENDPOINT}"
+                - name: SPEND_CHECK_RULE_ID
+                  value: "${SPEND_CHECK_RULE_ID}"
               resources:
                 requests: { cpu: 10m, memory: 64Mi }
                 limits: { memory: 128Mi }
@@ -109,8 +94,8 @@ spec:
               configMap:
                 name: spend-check
 ---
-# Nothing connects to the check: it dials out to Entra, Azure Resource Manager
-# and the mail relay.
+# Nothing connects to the check: it dials out over the internet to Entra,
+# Azure Resource Manager and the Logs Ingestion endpoint.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

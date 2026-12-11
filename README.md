@@ -1489,7 +1489,9 @@ empty or sensitive: a credential goes in a Secret.
 | `TOKEN_MINTER_CLIENT_ID` | `token_minter_client_id` | the client ID of the identity the GitHub App token minter reads its keys as |
 | `BUILD_PUSH_CLIENT_ID` | `build_push_client_id` | the client ID of the identity builds in `chuggy-build` push as |
 | `RELEASE_PUBLISH_CLIENT_ID` | `release_publish_client_id` | the client ID of the identity chuggy's publish steps in `chuggy-publish` push as |
-| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost as |
+| `SPEND_CHECK_CLIENT_ID` | `spend_check_client_id` | the client ID of the identity the milestone's spend check reads cost and sends its records as |
+| `LOGS_INGESTION_ENDPOINT` | `logs_ingestion_endpoint` | the data collection endpoint the cluster's workloads send records to Log Analytics through |
+| `SPEND_CHECK_RULE_ID` | `spend_check_rule_id` | the immutable ID of the data collection rule the spend check's records go in by |
 | `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
@@ -1591,11 +1593,6 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `ory-ui-csrf-cookie-secret` | `ory` | `ory-ui` | `csrf-cookie-secret` |
 | `postgres-admin-password` | `postgres-setup` | `postgres-admin` | `password` |
 | `postgres-backup-password` | `postgres-backup`, `postgres-setup` | `postgres-backup` | `password` |
-| `spend-check-mail-server` | `milestone` | `spend-check-mail` | `server` |
-| `spend-check-mail-username` | `milestone` | `spend-check-mail` | `username` |
-| `spend-check-mail-password` | `milestone` | `spend-check-mail` | `password` |
-| `spend-check-mail-from` | `milestone` | `spend-check-mail` | `from` |
-| `spend-check-mail-to` | `milestone` | `spend-check-mail` | `to` |
 | `postgres-backup-r2-endpoint` | `postgres-backup` | `postgres-backup-r2` | `endpoint` |
 | `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
 | `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
@@ -1618,8 +1615,7 @@ there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes
 none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
 the Job that sets it. The three `postgres-backup-r2-*` are
-the R2 credential that section says how to load. The `spend-check-mail` rows
-are the mail relay [the spend check](#the-credit-milestone) alerts through.
+the R2 credential that section says how to load.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1799,8 +1795,9 @@ restarts that category's count. Azure's budgets alert only on going over, so
 the `milestone` layer runs `spend-check`, a CronJob in `milestone`, at 12:00
 UTC each day. It reads the subscription's actual cost a day by service name
 from the Cost Management query API, as the service account `spend-check`, which
-Terraform federates with an identity that reads cost and nothing else; its
-client ID is `SPEND_CHECK_CLIENT_ID`, and the subscription `SUBSCRIPTION_ID`.
+Terraform federates with an identity that reads cost and sends records by one
+data collection rule, and nothing else; its client ID is
+`SPEND_CHECK_CLIENT_ID`, and the subscription `SUBSCRIPTION_ID`.
 
 It reads settled days only: usage posts a day or two late, so the last day it
 reads is three days before the run, and each day is that last day once. It
@@ -1811,30 +1808,38 @@ Registry`, `Log Analytics` and `Storage`. The seventh, the spare, joins
 Application Insights or Azure OpenAI is chosen. Each run:
 
 - **records** every category's run, the watched ones and any other the
-  subscription spent on: one JSON line each, with that day's cost and its
-  count of consecutive days at or above $1 ending there (`run`, and
-  `run_reaches_window` when the count reaches back over the 90 days it reads).
-  Loki keeps them 90 days; in Grafana's Explore,
+  subscription spent on: one JSON line each, keyed by the columns below, with
+  that day's cost (`CostUsd`), its count of consecutive days at or above $1
+  ending there (`Run`, and `RunReachesWindow` when the count reaches back over
+  the 90 days it reads), and `Dip` when it is watched and spent under $1.50:
+  under $1 has restarted its count, and under $1.50 is a dip close to it. A
+  watched category with no row that day spent nothing, and is recorded at $0.
+  Loki keeps the lines 90 days; in Grafana's Explore,
   `{namespace="milestone", app="spend-check"} | json` lists them.
-- **alerts** both superadmins when a watched category spent under $1.50 that
-  day: under $1 has restarted its count, and under $1.50 is a dip close to it.
-  A category with no row that day spent nothing.
+- **sends** the same records, last and in one request, to the table
+  `SpendCheck_CL` in the Log Analytics workspace, through the Logs Ingestion
+  API at `LOGS_INGESTION_ENDPOINT` by the data collection rule
+  `SPEND_CHECK_RULE_ID` (`infra/azure/milestone.tf`), as the same identity.
+  The table keeps them a year, past the milestone's deadline. The columns are
+  `Day`, `Category`, `Watched`, `CostUsd`, `Run`, `RunReachesWindow` and
+  `Dip`, spelled as the rule declares them: it drops a key it does not.
 
-**The alert path is mail from the check itself**, through any relay that takes
-STARTTLS, not Grafana's alerting. Alertmanager here routes to no receiver, and
-Grafana has no SMTP of its own either, so that path would need the same relay
-and an alert rule over these lines besides; mailing from the pod that saw the
-dip is one step and one Secret. The relay's `host:port`, account, sender and
-the superadmins' addresses, comma-separated, are the Key Vault's
-`spend-check-mail-*` (the mapping above), and so out of this public
-repository. External Secrets reads them once they are loaded and their names
-are in `external_secrets_reads` (infra/azure/identities.tf), as for any
-mapping. Until then the pod still runs and records, as the relay is optional
-to it: a day without a dip passes, and a day with one fails for want of the
-relay. A run that cannot read the cost or send the mail fails, and the
-chart's `KubeJobFailed` shows it in Prometheus, which is
+**The alert path is Azure Monitor's**, to the operators' action group, as every
+other platform alert: one alert on a record with `Dip` true, naming its
+`Category`, and one when no well-formed record of a watched category has
+arrived in 26 hours, which is a run that failed, did not run or could not
+send; that one is off until `spend_check_reporting` turns it on, once the
+check has reported, as the empty table would fire it. The cluster holds no
+mail credential. An operator reads the records in
+the workspace's Logs with
+
+    SpendCheck_CL | where Watched | order by Day desc
+
+A run that cannot read the cost or whose send is refused fails, and sends
+nothing, so the missing-record alert fires; the chart's `KubeJobFailed` also
+shows it in Prometheus, which is
 [found by looking](#alerts-evaluate-and-go-nowhere). A run missed altogether
-does not mail that day's dip; the next run's counts still show it.
+sends no record of that day; the next run's counts still show a dip in it.
 `tests/spend-check.py` runs the check over responses in the API's shape.
 
 ### Postgres backup
@@ -2034,8 +2039,6 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
-The `spend-check-mail-*` values are the mail relay's, as
-[the credit milestone](#the-credit-milestone) says.
 
 The API server checks Headlamp's id_tokens through a JWT authenticator that
 mirrors gtr's `chuggy.k3s.jwtAuthenticators`, under the prefix AKS requires.
