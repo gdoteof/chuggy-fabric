@@ -1432,8 +1432,13 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/flux/               the layers its root applies, one
                                     Kustomization each, as cluster/flux/ is
                                     for gtr
-    cluster/aks/platform/           Traefik and the retaining disk class
+    cluster/aks/platform/           Traefik and the two disk classes
     cluster/aks/tunnel/             cloudflared
+    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI, and
+                                    the Job making their databases
+    cluster/aks/monitoring/         gtr's Prometheus, Grafana, Loki and
+                                    Alloy, with Alertmanager
+    cluster/aks/headlamp/           gtr's Headlamp
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
@@ -1473,6 +1478,8 @@ empty or sensitive: a credential goes in a Secret.
 | `BLOB_ENDPOINT` | `storage_blob_endpoint` | the storage account's Blob endpoint |
 | `POSTGRES_HOST` | `postgres_fqdn` | the Postgres flexible server's host name |
 | `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
+| `STORAGE_ACCOUNT_NAME` | `storage_account_name` | the storage account's name, which holds the Blob container `loki` |
+| `LOKI_CLIENT_ID` | `loki_client_id` | the client ID of the identity Loki writes that container as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. A managed identity's
@@ -1554,6 +1561,22 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `headlamp-oidc-oidc-client-secret` | `headlamp` | `headlamp-oidc` | `OIDC_CLIENT_SECRET` |
 | `chug-gy-oidc-client-secret` | `chug-gy` | `chug-gy-oidc` | `client-secret` |
 | `chug-gy-oidc-session-key` | `chug-gy` | `chug-gy-oidc` | `session-key` |
+| `hydra-owner-password` | `ory` | `hydra` | `owner-password` |
+| `hydra-app-password` | `ory` | `hydra` | `app-password` |
+| `hydra-secrets-system` | `ory` | `hydra` | `secrets-system` |
+| `hydra-secrets-cookie` | `ory` | `hydra` | `secrets-cookie` |
+| `hydra-secrets-pagination` | `ory` | `hydra` | `secrets-pagination` |
+| `kratos-owner-password` | `ory` | `kratos` | `owner-password` |
+| `kratos-app-password` | `ory` | `kratos` | `app-password` |
+| `kratos-secrets-default` | `ory` | `kratos` | `secrets-default` |
+| `kratos-secrets-cookie` | `ory` | `kratos` | `secrets-cookie` |
+| `kratos-secrets-cipher` | `ory` | `kratos` | `secrets-cipher` |
+| `kratos-github-app-portal-client-client-secret` | `ory` | `kratos-github-app-portal-client` | `client-secret` |
+| `keto-owner-password` | `ory` | `keto` | `owner-password` |
+| `keto-app-password` | `ory` | `keto` | `app-password` |
+| `ory-ui-cookie-secret` | `ory` | `ory-ui` | `cookie-secret` |
+| `ory-ui-csrf-cookie-secret` | `ory` | `ory-ui` | `csrf-cookie-secret` |
+| `postgres-admin-password` | `ory` | `postgres-admin` | `password` |
 
 The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1561,8 +1584,13 @@ vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
 the ticket service, the finalizer, the importer and the worker plane mount,
 in `chuggy` alone. The tokens gtr's host mints from them for a build's pods
-are not here. `postgres-admin-password`, which Terraform writes, is mapped to
-nothing until a layer needs it.
+are not here. Ory's rows are what gtr's operator creates by hand in `ory`
+(cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
+and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
+composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
+once. `postgres-admin-password` is Terraform's, the server administrator's,
+and lands in `ory` alone, for the Job that makes Ory's databases: whoever reads
+Secrets in `ory` holds the server.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1591,6 +1619,11 @@ Secret a workload under `cluster/aks/` reads to one of them.
   the worker plane, so a disk holds all four **to one node**, not one zone.
   The Container Registry replaces `chuggy-registry`'s claim and Azure's
   Postgres the StatefulSet's.
+- **Zone-redundant disks.** `platform` also declares `managed-csi-zrs`, a
+  StandardSSD_ZRS disk any zone can attach, bound where its first pod is
+  scheduled. Ory, monitoring and Headlamp claim on it alone, so their pods are
+  not held to a zone; `aks-entry-point` refuses a claim of theirs on another
+  class, a chart's values included.
 - **Traefik.** `platform` installs it as k3s does: released as `traefik` into
   `kube-system`, with the default IngressClass `traefik`, so the Ingresses
   and the NetworkPolicies admitting Traefik read as they do on gtr.
@@ -1609,9 +1642,49 @@ Secret a workload under `cluster/aks/` reads to one of them.
   `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
   that label once the core pool's `node_labels` say so.
 
+- **Ory.** `ory` is an overlay naming gtr's files under `cluster/apps/`, which
+  Flux builds as kustomize does with `--load-restrictor LoadRestrictionsNone`,
+  so its generated configuration is gtr's to the byte. Its four Deployments run
+  two replicas one per zone, each with a disruption budget keeping one, and
+  read the Azure server, PostgreSQL 16 or later, over TLS. The Job
+  `ory-database` makes each database and its two roles as
+  `cluster/apps/ory-namespace.yaml` describes, as the administrator, who on
+  Azure is no superuser: `cluster/aks/ory/database.sql` says what that
+  changes. It can run again; to run it, delete it and the layer makes it
+  again. Kratos's registration hook calls `chuggy-access-plane` in `chuggy`,
+  which is not here yet, so a registration fails until it is.
+- **Monitoring.** `monitoring` is gtr's three releases, with Alertmanager,
+  which routes to no receiver yet. Prometheus, Alertmanager and Loki run two
+  replicas one per zone. Grafana runs one: its database is SQLite on a
+  `ReadWriteOnce` disk. Loki keeps its chunks and index in the Blob container
+  `loki`, writing as the identity Terraform federates with the service account
+  `loki` in `monitoring`, whose client ID is `LOKI_CLIENT_ID`; each pod's disk
+  holds only its write-ahead log. Alloy runs on every node, the build pools'
+  under their taint too.
+- **Log retention.** 90 days, against gtr's 15, so a log is still there as
+  audit evidence a quarter on. What it costs is the Blob it fills, $0.023 a
+  GB-month for Hot ZRS in westus2 (Azure's retail price list, 2026-12-11). gtr
+  sized Loki's disk at 20Gi for 15 days, at most 1.33 GiB of stored chunks a
+  day; at that rate 90 days hold 120 GiB, about **$0.10 a day**, $3 a month,
+  before transactions. That is a bound read off gtr's sizing, not a
+  measurement: the container's size after a month is.
+- **Headlamp.** `headlamp` is gtr's, with two replicas one per zone and a
+  Traefik cookie holding each browser to one, since a pod keeps a sign-in's
+  state and refresh token in memory. The API server checks the person's
+  id_token through an AKS JWT authenticator, an Azure resource (Bootstrap
+  below), and AKS names every user it maps `aks:jwt:...`, so the binding names
+  gtr's users `aks:jwt:chuggy:<id>`.
+- **Arm.** Every image these three layers run, the charts' included, has a
+  `linux/arm64` variant in its index, checked against each registry on
+  2026-12-11.
+- **Requests and limits** for Ory, monitoring and Headlamp are what
+  gdoteof/chuggy-fabric#614 measured on gtr; Alertmanager's are not measured.
+
+None of them is public yet: their hostnames are gtr's, and the tunnel here
+routes none.
+
 Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
-the build system, Ory and monitoring, and
-chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
+the build system and chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
 with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
 `cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
@@ -1631,7 +1704,45 @@ Vault as `cloudflared-tunnel-token`, loaded without being printed:
         --name cloudflared-tunnel-token --file /dev/stdin --output none
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
-the same way before the layer that reads it.
+the same way before the layer that reads it. Ory's are new, none of them
+gtr's, generated as `cluster/apps/ory-namespace.yaml` generates them: hex for
+a password, which the DSN carries unescaped, and exactly 32 characters for
+Kratos's cipher key, without a newline:
+
+    vault() { tr -d '\n' | az keyvault secret set --vault-name chuggy-production \
+      --name "$1" --file /dev/stdin --output none; }
+    for name in hydra-owner-password hydra-app-password kratos-owner-password \
+        kratos-app-password keto-owner-password keto-app-password; do
+      openssl rand -hex 24 | vault "$name"
+    done
+    for name in hydra-secrets-system hydra-secrets-cookie hydra-secrets-pagination \
+        kratos-secrets-default kratos-secrets-cookie \
+        ory-ui-cookie-secret ory-ui-csrf-cookie-secret; do
+      openssl rand -base64 32 | vault "$name"
+    done
+    openssl rand -hex 16 | vault kratos-secrets-cipher
+
+`kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
+App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+
+The API server checks Headlamp's id_tokens through a JWT authenticator that
+mirrors gtr's `chuggy.k3s.jwtAuthenticators`, under the prefix AKS requires.
+It is an AKS preview feature, added by an operator and not by Terraform:
+
+    az extension add --name aks-preview
+    az feature register --namespace Microsoft.ContainerService --name JWTAuthenticatorPreview
+    cat > chuggy-authenticator.json <<'EOF'
+    {
+      "issuer": { "url": "https://auth.vteng.io", "audiences": ["chuggy-headlamp"] },
+      "claimMappings": {
+        "username": { "claim": "sub", "prefix": "aks:jwt:chuggy:" },
+        "groups": { "expression": "['aks:jwt:chuggy:members']" }
+      }
+    }
+    EOF
+    az aks jwtauthenticator add --resource-group chuggy-production \
+      --cluster-name chuggy-production --name chuggy \
+      --config-file chuggy-authenticator.json
 
     az aks get-credentials --resource-group chuggy-production --name chuggy-production
     kubelogin convert-kubeconfig -l azurecli
@@ -1654,6 +1765,9 @@ ConfigMap:
     flux diff kustomization tunnel --path ./cluster/aks/tunnel
     flux diff kustomization external-secrets --path ./cluster/aks/external-secrets
     flux diff kustomization secrets --path ./cluster/aks/secrets
+    flux diff kustomization ory --path ./cluster/aks/ory
+    flux diff kustomization monitoring --path ./cluster/aks/monitoring
+    flux diff kustomization headlamp --path ./cluster/aks/headlamp
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either. Applying

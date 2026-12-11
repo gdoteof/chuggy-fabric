@@ -1,0 +1,15 @@
+# What the `monitoring` layer applies on AKS: kube-prometheus-stack, Loki and
+# Alloy, from gtr's own files under cluster/apps/, read by path as the `ory`
+# layer reads its own (../ory/kustomization.yaml says why that is allowed).
+# What differs here is ./aks.yaml, and nothing else.
+#
+# NOT HERE: gtr's dashboards and its scrapes of chuggy, Track Record and the
+# runners' Mac, whose services AKS does not run yet. Each comes with the layer
+# that brings what it reads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../apps/monitoring.yaml
+  - ../../apps/logging.yaml
+patches:
+  - path: aks.yaml

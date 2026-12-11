@@ -1,0 +1,27 @@
+# What cluster/aks/monitoring/ declares: gtr's Prometheus, Grafana, Loki and
+# Alloy, with Alertmanager, Loki storing to the Blob container `loki`, and
+# their disks on `managed-csi-zrs`.
+#
+# NO `dependsOn`. A claim on a class `platform` has not yet made stays
+# Pending, and its pod with it, until the class exists; each waits by being
+# retried. What Loki keeps is in the storage account, which deleting this
+# layer does not touch.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: monitoring
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/monitoring
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

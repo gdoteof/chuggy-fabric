@@ -28,12 +28,24 @@ output missing, sensitive or empty, and input that is not `tofu output -json`.
 NOTHING RENDERED NAMES WHAT AKS DOES NOT HAVE: an image field naming
 `registry.chuggy.internal`, which only k3s's registries.yaml resolves, or a
 claim on `local-path` or `chuggy-retained`, which only k3s and gtr's static
-volumes provide. That is held of every layer, and of the components tried over
+volumes provide, a chart's values among the claims. That is held of every layer, and of the components tried over
 directories gtr applies: ../cluster/aks/components/registry and azure-disk over
 track-record, chug-gy and headlamp, and azure-disk-retained over apps, whose
 claims are all retained (its one StatefulSet is PostgreSQL's, which moves to
 Azure's, and is not read). The retained claims lose their volume's name, and the
 static volumes are not rendered.
+
+THE SERVICES GTR RUNS RUN HERE AS THE TICKET FOR THEM SAYS. `ory`,
+`monitoring` and `headlamp` claim on `managed-csi-zrs` alone, a
+StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
+the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
+replicas required one per zone, each Ory Deployment with a disruption budget.
+Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
+Ory's generated configuration is gtr's, byte for byte. Loki stores to the
+container `loki` by a federated token, as the service account `loki` that
+Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
+the webhook. Alloy tolerates the build pools' taint. Headlamp's binding names
+users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
@@ -75,7 +87,11 @@ def refuse(message):
 
 def kustomize(path):
     result = subprocess.run(
-        ["kubectl", "kustomize", str(path)], capture_output=True, text=True
+        # As kustomize-controller builds: a layer may name a file anywhere in
+        # the source, as cluster/aks/ory/ names gtr's under cluster/apps/.
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(path)],
+        capture_output=True,
+        text=True,
     )
     if result.returncode != 0:
         refuse(f"{path} does not render: {result.stderr.strip()}")
@@ -133,10 +149,17 @@ def images(value):
 
 
 def claim_classes(document):
-    if document.get("kind") == "PersistentVolumeClaim":
-        yield (document.get("spec") or {}).get("storageClassName")
-    for template in ((document.get("spec") or {}).get("volumeClaimTemplates") or []):
-        yield (template.get("spec") or {}).get("storageClassName")
+    """Every class a claim names, a chart's values among them: kube-prometheus-
+    stack's `storageClassName` and Loki's and Grafana's `storageClass`."""
+    if isinstance(document, dict):
+        for key, item in document.items():
+            if key in ("storageClassName", "storageClass") and isinstance(item, str):
+                yield item
+            else:
+                yield from claim_classes(item)
+    elif isinstance(document, list):
+        for item in document:
+            yield from claim_classes(item)
 
 
 def substitutes(document):
@@ -351,6 +374,106 @@ if not any(
 budget = (one("PodDisruptionBudget", "cloudflared", "cloudflared").get("spec")) or {}
 if budget.get("minAvailable") != 1 or (budget.get("selector") or {}).get("matchLabels") != labels:
     refuse("no disruption budget keeps one cloudflared")
+
+zrs = one("StorageClass", None, "managed-csi-zrs")
+if (
+    zrs.get("provisioner"),
+    (zrs.get("parameters") or {}).get("skuName"),
+    zrs.get("volumeBindingMode"),
+) != ("disk.csi.azure.com", "StandardSSD_ZRS", "WaitForFirstConsumer"):
+    refuse("managed-csi-zrs is not a StandardSSD_ZRS Azure Disk bound where its first pod is")
+for layer in ("ory", "monitoring", "headlamp"):
+    for document in documents.get(layer, []):
+        for storage_class in claim_classes(document):
+            if storage_class != "managed-csi-zrs":
+                refuse(f"layer {layer}: {name(document)} claims on `{storage_class}`, not managed-csi-zrs")
+
+
+def values_of(namespace, release):
+    return (one("HelmRelease", namespace, release).get("spec") or {}).get("values") or {}
+
+
+def dig(value, *keys):
+    for key in keys:
+        value = (value or {}).get(key)
+    return value
+
+
+def spread(where, spec):
+    """At least two replicas, required one per zone."""
+    if (spec.get("replicas") or spec.get("replicaCount") or 0) < 2:
+        refuse(f"{where} runs fewer than two replicas")
+    if not any(
+        constraint.get("topologyKey") == "topology.kubernetes.io/zone"
+        and constraint.get("whenUnsatisfiable") == "DoNotSchedule"
+        and constraint.get("labelSelector")
+        for constraint in spec.get("topologySpreadConstraints") or []
+    ):
+        refuse(f"{where} is not spread across zones")
+
+
+for deployment in ("hydra", "kratos", "keto", "ory-ui"):
+    spec = one("Deployment", "ory", deployment).get("spec") or {}
+    spread(f"Deployment ory/{deployment}", {**spec, **(dig(spec, "template", "spec") or {})})
+    selector = dig(one("PodDisruptionBudget", "ory", deployment), "spec", "selector", "matchLabels")
+    if not selector or selector != dig(spec, "selector", "matchLabels"):
+        refuse(f"no disruption budget holds Deployment ory/{deployment}")
+stack = values_of("monitoring", "kube-prometheus-stack")
+spread("Prometheus", dig(stack, "prometheus", "prometheusSpec") or {})
+spread("Alertmanager", dig(stack, "alertmanager", "alertmanagerSpec") or {})
+# A rolling update's new pod, on another node, waits on the disk the old pod
+# holds attached, and the old pod waits on it to be Ready.
+if dig(stack, "grafana", "deploymentStrategy", "type") != "Recreate":
+    refuse("Grafana, one replica on a ReadWriteOnce disk, is not replaced by Recreate")
+headlamp = values_of("headlamp", "headlamp")
+spread("Headlamp", headlamp)
+
+# The same generators over the same files as gtr's: AKS runs gtr's Ory.
+gtr_ory = {
+    d["metadata"]["name"]: d.get("data")
+    for d in kustomize(ROOT / "cluster" / "apps")
+    if d.get("kind") == "ConfigMap" and d["metadata"].get("namespace") == "ory"
+}
+for document in documents.get("ory", []):
+    if document.get("kind") == "ConfigMap" and not document["metadata"]["name"].startswith("ory-database-"):
+        if gtr_ory.get(document["metadata"]["name"]) != document.get("data"):
+            refuse(f"layer ory: {name(document)} is not gtr's")
+
+# Loki writes the Blob container as the identity Terraform federates with the
+# service account `loki` in `monitoring`, and nothing else names that subject.
+loki = values_of("monitoring", "loki")
+storage = dig(loki, "loki", "storage") or {}
+if (
+    storage.get("type"),
+    dig(storage, "azure", "accountName"),
+    dig(storage, "azure", "useFederatedToken"),
+    set((storage.get("bucketNames") or {}).values()),
+) != ("azure", "${STORAGE_ACCOUNT_NAME}", True, {"loki"}):
+    refuse("Loki does not store to the container `loki` by its federated token")
+if (dig(loki, "serviceAccount", "name"), dig(loki, "serviceAccount", "annotations")) != (
+    "loki",
+    {"azure.workload.identity/client-id": "${LOKI_CLIENT_ID}"},
+):
+    refuse("Loki's service account is not `loki`, annotated with LOKI_CLIENT_ID")
+if dig(loki, "singleBinary", "podLabels", "azure.workload.identity/use") != "true":
+    refuse("Loki's pods are not labelled for workload identity")
+spread("Loki", dig(loki, "singleBinary") or {})
+
+# Alloy on every node, the build pools' under their taint too.
+builder = {"key": "chuggy.dev/node-role", "value": "builder", "effect": "NoSchedule"}
+if not any(
+    toleration.get("key") in (None, builder["key"])
+    and toleration.get("effect") in (None, builder["effect"])
+    and (toleration.get("operator") == "Exists" or toleration.get("value") == builder["value"])
+    for toleration in dig(values_of("monitoring", "alloy"), "controller", "tolerations") or []
+):
+    refuse("Alloy does not tolerate the build pools' taint")
+
+# AKS's JWT authenticator names every user `aks:jwt:...`; a binding to any
+# other name grants no one.
+for subject in dig(one("ClusterRoleBinding", None, "chuggy-company-view"), "subjects") or []:
+    if not subject.get("name", "").startswith("aks:jwt:chuggy:"):
+        refuse(f"chuggy-company-view binds {subject.get('name')}, whom AKS never names")
 
 # --- the components over directories gtr applies ----------------------------
 
