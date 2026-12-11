@@ -1,14 +1,14 @@
 terraform {
-  required_version = ">= 1.9"
+  required_version = ">= 1.9, <= 1.17.3"
 
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+      version = "= 4.81.0"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "~> 5.30"
+      version = "= 5.30.0"
     }
   }
 }

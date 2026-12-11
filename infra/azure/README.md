@@ -28,6 +28,19 @@ Nothing here names the tenant or subscription. A plan against any other
 subscription fails while reading the state account (`providers.tf`) before
 it proposes a change.
 
+**Versions are exact.** `versions.tf`, here and in `infra/cloudflare`, names
+one version of each provider, the one `.terraform.lock.hcl` holds with its
+hashes, and a highest Terraform. `terraform init` installs those builds alone
+and refuses one whose hash differs, `-upgrade` cannot move them, and a newer
+CLI refuses to run. An upgrade is one pull request that changes both files;
+`tests/terraform-pins.py` refuses a range, a pin the lock does not hold, or a
+CLI without a ceiling. `terraform init` accepts a build signed by whatever key
+the registry serves for it, HashiCorp's own providers included, so before the
+lock takes a new build its hashes are checked against checksums the registry
+does not serve: a partner's SHA256SUMS on its own GitHub release, or
+HashiCorp's on releases.hashicorp.com with their signature checked against the
+key Terraform's source carries (`internal/getproviders/public_keys.go`).
+
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the
 account layer's `operator_ip_ranges`, which this reads from that layer's state
