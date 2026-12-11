@@ -1,8 +1,9 @@
 # What cluster/aks/tunnel/ declares: cloudflared, which gtr runs as a NixOS
 # service.
 #
-# A LAYER OF ITS OWN, AND NOTHING DEPENDS ON IT: its pods wait on a Secret no
-# layer declares yet, and in `platform` that wait would be the platform's.
+# A LAYER OF ITS OWN, AND NOTHING DEPENDS ON IT: its pods wait on a Secret
+# the `secrets` layer writes from the Key Vault, and in `platform` that wait
+# would be the platform's.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

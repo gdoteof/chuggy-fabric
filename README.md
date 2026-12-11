@@ -1434,6 +1434,9 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     for gtr
     cluster/aks/platform/           Traefik and the retaining disk class
     cluster/aks/tunnel/             cloudflared
+    cluster/aks/external-secrets/   External Secrets Operator
+    cluster/aks/secrets/            every Secret a workload reads, from the
+                                    Key Vault
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `tofu output`
@@ -1467,17 +1470,80 @@ empty or sensitive: a credential goes in a Secret.
 | `KEY_VAULT_URI` | `key_vault_uri` | the Key Vault's URI |
 | `BLOB_ENDPOINT` | `storage_blob_endpoint` | the storage account's Blob endpoint |
 | `POSTGRES_HOST` | `postgres_fqdn` | the Postgres flexible server's host name |
+| `EXTERNAL_SECRETS_CLIENT_ID` | `external_secrets_client_id` | the client ID of the identity External Secrets reads the Key Vault as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. A managed identity's
-client ID is one row each, added with the workload that federates with it;
-none does yet. The ConfigMap is created again whenever an output changes.
+client ID is one row each, added with the workload that federates with it. The ConfigMap is created again whenever an output changes.
 
 Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
 `${...}` that names no setting becomes empty: a Grafana dashboard's
 `${datasource}` or a script's `${1}`, reused from `cluster/apps/`. Such an
 object carries `kustomize.toolkit.fluxcd.io/substitute: disabled` in its
 overlay here, and the check refuses a layer with one that does not.
+
+### Secrets from the Key Vault
+
+Every Secret here is written by External Secrets Operator from a Key Vault
+secret an operator has loaded; nothing writes a value into the cluster by hand,
+and none is in Git. Two layers do it, because one cannot apply an object of a
+kind its own HelmRelease installs: `external-secrets` installs the operator,
+and `secrets`, which waits on it, declares the store and the mapping.
+
+The operator runs as the service account `external-secrets` in the namespace
+`external-secrets`, which Terraform federates with a managed identity holding
+Key Vault Secrets User on the vault and nothing else, and whose client ID is
+`EXTERNAL_SECRETS_CLIENT_ID`. The ClusterSecretStore `key-vault` reads
+`KEY_VAULT_URI` as that identity, and serves only the namespaces below: an
+ExternalSecret anywhere else is refused, since it would read any secret in the
+vault.
+
+Each Secret is a ClusterExternalSecret, which makes its ExternalSecret in the
+namespace once a layer has made the namespace: until then there is nothing to
+write into, and an ExternalSecret declared there would fail the layer. Each
+lands under the name and keys the workloads read on gtr, and each Key Vault
+secret is named `<Secret>-<key>`, lower case, `_` as `-`:
+
+| Key Vault secret | Namespace | Secret | Key |
+|---|---|---|---|
+| `chuggy-postgres-credentials-owner-password` | `chuggy` | `chuggy-postgres-credentials` | `owner-password` |
+| `chuggy-postgres-credentials-api-password` | `chuggy` | `chuggy-postgres-credentials` | `api-password` |
+| `chuggy-postgres-credentials-ticket-service-password` | `chuggy` | `chuggy-postgres-credentials` | `ticket-service-password` |
+| `chuggy-postgres-credentials-selector-service-password` | `chuggy` | `chuggy-postgres-credentials` | `selector-service-password` |
+| `chuggy-postgres-credentials-scheduler-password` | `chuggy` | `chuggy-postgres-credentials` | `scheduler-password` |
+| `chuggy-postgres-credentials-finalizer-password` | `chuggy` | `chuggy-postgres-credentials` | `finalizer-password` |
+| `chuggy-postgres-credentials-worker-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `worker-plane-password` |
+| `chuggy-postgres-credentials-pool-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `pool-plane-password` |
+| `chuggy-postgres-credentials-access-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `access-plane-password` |
+| `chuggy-postgres-credentials-metrics-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `metrics-plane-password` |
+| `chuggy-postgres-credentials-agreement-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `agreement-plane-password` |
+| `chuggy-postgres-credentials-configuration-importer-password` | `chuggy` | `chuggy-postgres-credentials` | `configuration-importer-password` |
+| `chuggy-api-idempotency-keying` | `chuggy` | `chuggy-api` | `idempotency-keying` |
+| `chuggy-report-flux-token` | `chuggy` | `chuggy-report-flux` | `token` |
+| `chuggy-report-build-token` | `chuggy`, `chuggy-build` | `chuggy-report-build` | `token` |
+| `chuggy-github-app-portal-private-key` | `chuggy` | `chuggy-github-app-portal` | `private-key` |
+| `chuggy-github-app-worker-private-key` | `chuggy` | `chuggy-github-app-worker` | `private-key` |
+| `cloudflared-tunnel-token` | `cloudflared` | `cloudflared-tunnel` | `token` |
+| `grafana-admin-admin-user` | `monitoring` | `grafana-admin` | `admin-user` |
+| `grafana-admin-admin-password` | `monitoring` | `grafana-admin` | `admin-password` |
+| `grafana-oauth-client-secret` | `monitoring` | `grafana-oauth` | `client-secret` |
+| `headlamp-oidc-oidc-client-secret` | `headlamp` | `headlamp-oidc` | `OIDC_CLIENT_SECRET` |
+| `chug-gy-oidc-client-secret` | `chug-gy` | `chug-gy-oidc` | `client-secret` |
+| `chug-gy-oidc-session-key` | `chug-gy` | `chug-gy-oidc` | `session-key` |
+
+The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
+[Generated credentials](#generated-credentials) says of them holds of the
+vault's value: a Postgres password is the vault's and the role's, and changing
+the first changes nothing in Postgres. The two App keys are the ones the api,
+the ticket service, the finalizer, the importer and the worker plane mount,
+in `chuggy` alone. The tokens gtr's host mints from them for a build's pods
+are not here. `postgres-admin-password`, which Terraform writes, is mapped to
+nothing until a layer needs it.
+
+A value loaded into the vault reaches its Secret within the hour, an
+ExternalSecret's default refresh.
+`tests/aks-secrets.py` holds this table to the ClusterExternalSecrets, and every
+Secret a workload under `cluster/aks/` reads to one of them.
 
 ### What differs from k3s
 
@@ -1512,12 +1578,15 @@ overlay here, and the check refuses a layer with one that does not.
   that may not share a node, with a disruption budget keeping one, and its
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
   `chuggy.tunnel.hostnames` is. It routes no hostname yet.
+- **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
+  from an operator's `kubectl create secret`. Here every one comes from the
+  Key Vault, as the next section lists.
 - **The durable node.** Manifests pin what must not evaporate to
   `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
   that label once the core pool's `node_labels` say so.
 
 Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
-secrets through External Secrets, the build system, Ory and monitoring, and
+the build system, Ory and monitoring, and
 chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
 with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
@@ -1530,7 +1599,15 @@ An operator runs it once, after merge; nothing in this repository does.
 Before it, Terraform has the outputs in the table above, the core pool labelled
 `chuggy.dev/durable=true`, and a Cloudflare tunnel made for the cluster with
 `cloudflared tunnel create chuggy-production`, whose routes are therefore the
-config file and not Cloudflare's dashboard.
+config file and not Cloudflare's dashboard. The tunnel's token is in the Key
+Vault as `cloudflared-tunnel-token`, loaded without being printed:
+
+    cloudflared tunnel token chuggy-production |
+      az keyvault secret set --vault-name chuggy-production \
+        --name cloudflared-tunnel-token --file /dev/stdin --output none
+
+and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
+the same way before the layer that reads it.
 
     az aks get-credentials --resource-group chuggy-production --name chuggy-production
     kubelogin convert-kubeconfig -l azurecli
@@ -1541,17 +1618,17 @@ config file and not Cloudflare's dashboard.
       kubectl apply --server-side -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
 
-Once the `tunnel` layer has made its namespace, the tunnel's token, which is
-never printed:
-
-    cloudflared tunnel token chuggy-production |
-      kubectl -n cloudflared create secret generic cloudflared-tunnel --from-file=token=/dev/stdin
+The `secrets` layer writes `cloudflared-tunnel` once the `tunnel` layer has
+made its namespace. A cluster where an operator created that Secret by hand has
+it taken over, with the vault's value.
 
 Then a server-side dry run of each layer, substituted from the cluster's own
 ConfigMap:
 
     flux diff kustomization platform --path ./cluster/aks/platform
     flux diff kustomization tunnel --path ./cluster/aks/tunnel
+    flux diff kustomization external-secrets --path ./cluster/aks/external-secrets
+    flux diff kustomization secrets --path ./cluster/aks/secrets
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either.
