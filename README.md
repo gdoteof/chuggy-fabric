@@ -1768,8 +1768,9 @@ into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
 `chuggy` holds a copy. Terraform grants the minter's identity Key Vault
 Secrets User on each key in `token_minter_reads` (`infra/azure/identities.tf`)
 and on nothing else; a grant made by hand would stop Terraform making the
-same one. The admit key is on gtr's host alone, so an operator loads it from
-there, adds it to `token_minter_reads`, and applies:
+same one. The admit key in the vault is the one gtr's host signs with,
+`/var/lib/chuggy/secrets/github-app/chuggy-admit.pem`; a new key goes into
+both, never printed, the vault's from the file:
 
     az keyvault secret set --vault-name chuggy-production \
       --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
