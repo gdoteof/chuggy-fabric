@@ -54,7 +54,9 @@ Two GitHub Apps divide control-plane authority from workload authority:
 
 `modules/github-app-token.nix` mints short-lived installation tokens from
 root-only host key files and projects them into narrowly scoped Kubernetes
-Secrets. When operating manually, mint the smallest repository and permission
+Secrets. On AKS, `cluster/aks/github-app-token-minter` mints the same tokens
+from keys in the Key Vault that only it reads (README.md, "GitHub App
+tokens"). When operating manually, mint the smallest repository and permission
 scope needed, never print a token, and do not persist it in the worktree or shell
 history.
 

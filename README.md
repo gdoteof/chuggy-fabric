@@ -1442,6 +1442,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/github-app-token-minter/
+                                    the GitHub App tokens gtr's host mints
     cluster/aks/milestone/          the credit milestone's daily spend check
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
@@ -1603,8 +1605,8 @@ The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
 vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
 the ticket service, the finalizer, the importer and the worker plane mount,
-in `chuggy` alone. The tokens gtr's host mints from them for a build's pods
-are not here. Ory's rows are what gtr's operator creates by hand in `ory`
+in `chuggy` alone. The tokens gtr's host mints from them are not here: the
+minter mints them ([GitHub App tokens](#github-app-tokens)). Ory's rows are what gtr's operator creates by hand in `ory`
 (cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
@@ -1619,6 +1621,94 @@ A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
 `tests/aks-secrets.py` holds this table to the ClusterExternalSecrets, and every
 Secret a workload under `cluster/aks/` reads to one of them.
+
+### GitHub App tokens
+
+gtr's host mints four installation tokens from root-only key files
+([GitHub App credentials](#github-app-credentials)). Here the
+`github-app-token-minter` layer mints the same four in the cluster, each with
+the host's App, installation, repository, permissions and Secret name, under
+the key `token`, and the label `chuggy.dev/managed-by=github-app-token`. One
+namespace differs: chuggy's publish steps run in `chuggy-publish`, apart from
+every build in `chuggy-build`, and the release tokens go there.
+
+| Secret | Namespace | App key | Repository | Permissions |
+|---|---|---|---|---|
+| `chuggy-contract-publish-token` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy` | `contents: write` |
+| `chuggy-runner-release-token-chuggy-linux` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy-linux` | `contents: write` |
+| `chuggy-runner-release-token-chuggy-darwin` | `chuggy-publish` | `chuggy-github-app-portal-private-key` | `chuggy-darwin` | `contents: write` |
+| `chuggy-admit-token` | `chuggy-admit` | `chuggy-github-app-admit-private-key` | `chuggy-fabric` | `contents: write`, `pull_requests: write` |
+
+Nothing goes into `chuggy-build`. The list is
+`cluster/aks/github-app-token-minter/tokens.json`, and `tests/aks-github-app-tokens.py`
+holds it, this table, the minter's rights and its policy to the host's
+entries, which the gtr checks hold to the pods that mount them.
+
+**The minter.** One Deployment, `minter` in `github-app-token-minter`,
+running as the service account `minter`, which Terraform federates with the
+identity whose client ID is `TOKEN_MINTER_CLIENT_ID`. At each refresh it reads
+the two App keys from the Key Vault, `chuggy-github-app-portal-private-key` and
+`chuggy-github-app-admit-private-key`, and holds them only in memory: openssl
+signs the App's JWT from a pipe. A token lives an hour, GitHub's choice; each
+is written again every 30 minutes, as the host's timer does, and one that
+failed is tried again after two minutes. `chuggy-publish` and `chuggy-admit`
+come with the build system, not with this layer: until a namespace exists, the
+minter tries a dry run of its write every two minutes, mints nothing for it and
+stays up. `kubectl -n github-app-token-minter logs deploy/minter` says what
+each round did, one JSON line a token; no line carries a token.
+
+**Its rights.** A Role in `chuggy-publish` or `chuggy-admit` would fail this
+layer while they do not exist, so the minter holds a ClusterRole:
+`create` on Secrets, and `patch` on the four names. It cannot get, list or
+watch any Secret. RBAC cannot narrow `create` by name, nor by namespace without
+a Role there, so alone it would reach every namespace, and a service account's
+token Secret among them, which the cluster fills with that account's token. The
+ValidatingAdmissionPolicy `github-app-token-minter-writes-its-tokens` takes
+that back: a write of the minter's is refused unless it is one of the four
+Secrets in its namespace, Opaque, carrying `token` alone and the label, and an
+update is refused unless the Secret already carries the label, so a Secret made
+by hand is never replaced, as the host refuses to. The test refuses the role
+without the policy.
+
+**Its keys.** The minter's identity reads those two Key Vault secrets and no
+other. The admit key goes into no Secret, as gtr's host copies it into none:
+`tests/aks-secrets.py` refuses a mapping of it, External Secrets' identity
+reads only what `cluster/aks/secrets/` maps (`external_secrets_reads`), and no
+namespace role may create an ExternalSecret. The portal key is also mapped,
+into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
+`chuggy` holds a copy. An operator loads the admit key, then grants the
+minter's identity Key Vault Secrets User on the two secrets alone, once each
+exists:
+
+    az keyvault secret set --vault-name chuggy-production \
+      --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
+    minter=$(az identity show --resource-group chuggy-production \
+      --name chuggy-production-token-minter --query principalId --output tsv)
+    vault=$(az keyvault show --name chuggy-production --query id --output tsv)
+    for key in chuggy-github-app-portal-private-key chuggy-github-app-admit-private-key; do
+      az role assignment create --role "Key Vault Secrets User" \
+        --assignee-object-id "$minter" --assignee-principal-type ServicePrincipal \
+        --scope "$vault/secrets/$key" --output none
+    done
+
+**What a compromise reaches, against gtr.** Whoever may create a pod or a
+TaskRun in a namespace may mount any Secret there, so a namespace is as much as
+its most exposed pod.
+
+| Compromised | On AKS | On gtr |
+|---|---|---|
+| the minter, or `github-app-token-minter` | both App keys: whatever the portal App and the admit App may do where they are installed, `main` included where the rulesets admit the portal App; and the four Secrets, written | root on the host, which holds every App key, the worker's too, and the cluster |
+| a build pod, or `chuggy-build` | no App key and no token | the three release tokens: `contents: write` on kasofsk/chuggy, chuggy-linux and chuggy-darwin, an hour at a time, for as long as the hold lasts |
+| a publish pod, or `chuggy-publish` | the three release tokens, as gtr's `chuggy-build` | not a namespace there: its steps run in `chuggy-build` |
+| an admission pod, or `chuggy-admit` | `chuggy-admit-token`: contents and pull requests on gdoteof/chuggy-fabric, which the ruleset keeps off `main` but through a merged pull request | the same |
+| `chuggy` | the portal and worker App keys | the same |
+| `external-secrets` | every secret the mapping names, the portal key among them, and not the admit key | not a namespace there |
+
+So a build no longer reaches a release token, and the minter reaches the App
+keys without reaching the cluster. Nobody but a cluster administrator and Flux
+may create a pod in `github-app-token-minter`; Azure's "Azure Kubernetes
+Service RBAC Admin", held on that namespace, would be both keys, as
+[on the mapping's namespaces](#secrets-from-the-key-vault).
 
 ### What differs from k3s
 
@@ -1660,7 +1750,8 @@ Secret a workload under `cluster/aks/` reads to one of them.
   `chuggy.tunnel.hostnames` is. It routes no hostname yet.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
-  Key Vault, as the next section lists.
+  Key Vault, as the mapping lists, but the GitHub App tokens, which the
+  minter mints.
 - **The durable node.** Manifests pin what must not evaporate to
   `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
   that label once the core pool's `node_labels` say so.
@@ -2000,6 +2091,7 @@ ConfigMap, and failing, as the controller does, on a setting it lacks:
     flux diff kustomization headlamp --path ./cluster/aks/headlamp --strict-substitute
     flux diff kustomization milestone --path ./cluster/aks/milestone --strict-substitute
     flux diff kustomization postgres-backup --path ./cluster/aks/postgres-backup --strict-substitute
+    flux diff kustomization github-app-token-minter --path ./cluster/aks/github-app-token-minter --strict-substitute
 
 A new Flux release is the first command again, and a change to
 `bootstrap.yaml` the last: no Flux object applies either. Applying

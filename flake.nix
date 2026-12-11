@@ -530,6 +530,16 @@
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
+        # And its GitHub App tokens: the four gtr's host mints, minted in the
+        # cluster with the host's App, installation, repository, permissions
+        # and Secret, into chuggy-publish and chuggy-admit, by a minter that
+        # can write those four and nothing else; and the minter's script, run.
+        aks-github-app-tokens = import ./tests/aks-github-app-tokens.nix {
+          inherit pkgs;
+          host = self.nixosConfigurations.gtr;
+        };
+        aks-token-minter = import ./tests/aks-token-minter.nix { inherit pkgs; };
+
         # And the credit milestone's spend check, the script its pod runs,
         # over Cost Management responses: a dip, a day posting late, a
         # category missing and a run restarting.
