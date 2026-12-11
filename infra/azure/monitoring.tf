@@ -11,8 +11,13 @@ resource "azurerm_log_analytics_workspace" "main" {
   tags                = local.tags
 
   # A ceiling on a runaway source, several times the expected volume. Past
-  # it, ingestion stops until the next UTC day.
+  # it, ingestion stops, audit logs included, until the workspace's daily
+  # reset (08:00 UTC for this one).
   daily_quota_gb = var.log_daily_quota_gb
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # kube-audit-admin is the API server's audit log without reads (get, list,

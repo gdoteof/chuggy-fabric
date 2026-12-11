@@ -73,7 +73,7 @@ variable "log_retention_days" {
 }
 
 variable "log_daily_quota_gb" {
-  description = "The most the Log Analytics workspace takes in a day, in GB, before it stops until the next UTC day."
+  description = "The most the Log Analytics workspace takes in a day, in GB, before it stops until the workspace's daily reset."
   type        = number
   default     = 5
 }

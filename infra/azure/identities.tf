@@ -29,11 +29,13 @@ locals {
       service_account = "builder"
     }
     # The pipelines that build kasofsk/chuggy and publish its releases, which
-    # Flux applies with cluster-wide rights: kept apart from every other
-    # build, so no other repository's build can write a release. Granted per
-    # repository with the build system, as above.
+    # Flux applies with cluster-wide rights. They run in a namespace of their
+    # own, because whatever may create a pod or a TaskRun in a namespace may
+    # run it as any service account there: sharing `chuggy-build` would let
+    # any build's trigger publish a release. Granted per repository with the
+    # build system, as above.
     release-publish = {
-      namespace       = "chuggy-build"
+      namespace       = "chuggy-release"
       service_account = "release-publisher"
     }
     # The credit milestone's daily spend check, reading cost.
