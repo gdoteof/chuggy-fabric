@@ -66,8 +66,8 @@ variable "builder_max_count" {
   type        = number
 }
 
-variable "spend_check_alerts" {
-  description = "Whether the milestone's two alerts are on. Off until a run first reports every watched category at $1.50 or more: before the platform runs whole every day is a dip, and the milestone's 60-day run cannot start."
+variable "spend_check_dip_alert" {
+  description = "Whether the milestone's dip alert is on. Off until a run first reports every watched category at $1.50 or more: before the platform runs whole every day is a dip, and the milestone's 60-day run cannot start."
   type        = bool
   default     = false
 }

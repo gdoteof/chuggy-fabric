@@ -1919,9 +1919,10 @@ Application Insights or Azure OpenAI is chosen. Each run:
 other platform alert: one alert on a record with `Dip` true, naming its
 `Category`, and one when no well-formed record of a watched category has
 arrived in 26 hours, which is a run that failed, did not run or could not
-send; that one is off until `spend_check_reporting` turns it on, once the
-check has reported, as the empty table would fire it. The cluster holds no
-mail credential. An operator reads the records in
+send. The dip alert is off until `spend_check_dip_alert` turns it on, once a
+run first reports every watched category at $1.50 or more: before the
+platform runs whole, every day is a dip. The cluster holds no mail
+credential. An operator reads the records in
 the workspace's Logs with
 
     SpendCheck_CL | where Watched | order by Day desc
