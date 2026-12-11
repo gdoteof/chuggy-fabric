@@ -1,0 +1,23 @@
+# Images gtr pulls as `registry.chuggy.internal/...`, which k3s's
+# registries.yaml mirrors to the in-cluster registry, named instead under the
+# Container Registry's login server. The digest is kept, so AKS runs what gtr
+# runs, once the same digest is in that registry.
+#
+# The login server is Terraform's, so it is not written here: Flux substitutes
+# ${REGISTRY_LOGIN_SERVER} from the `azure-settings` ConfigMap after this is
+# rendered.
+#
+# The images transformer reads image fields and nothing else. An image named
+# inside a string, as the scheduler's worker list in cluster/chuggy/ names
+# them, is not rewritten, and an image left out of this list keeps its gtr
+# name: tests/aks-entry-point.py refuses an image field naming
+# registry.chuggy.internal in every AKS layer.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+  - name: registry.chuggy.internal/chug-gy/docs
+    newName: ${REGISTRY_LOGIN_SERVER}/chug-gy/docs
+  - name: registry.chuggy.internal/chug-gy/web
+    newName: ${REGISTRY_LOGIN_SERVER}/chug-gy/web
+  - name: registry.chuggy.internal/track-record/server
+    newName: ${REGISTRY_LOGIN_SERVER}/track-record/server

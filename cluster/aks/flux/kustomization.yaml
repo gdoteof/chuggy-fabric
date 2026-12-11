@@ -1,0 +1,16 @@
+# The layers Flux reconciles the AKS cluster `chuggy-production` in, one
+# Kustomization object each: what cluster/flux/ is for gtr. The root that
+# applies this directory is ../bootstrap.yaml, which an operator applies once.
+#
+# Every layer reads `fabric`, a directory under cluster/aks/, and substitutes
+# from the ConfigMap `azure-settings` (README.md, "The AKS cluster"). A layer
+# that reuses a directory gtr applies is an overlay here of that directory
+# with the components under ../components.
+#
+# A file that is not in `resources` below is a layer the root does not apply,
+# and the root prunes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform.yaml
+  - tunnel.yaml

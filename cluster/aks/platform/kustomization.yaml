@@ -1,0 +1,7 @@
+# What the `platform` layer applies on AKS: what k3s gives gtr before Flux
+# starts and AKS does not. Every manifest here, and nothing else.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - storage.yaml
+  - traefik.yaml

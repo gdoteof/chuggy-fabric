@@ -55,6 +55,9 @@ only by their own directory.
                                     cluster read-only for the company's
                                     own people, in a layer of its own the
                                     same way
+    cluster/aks/                    the AKS cluster's Flux: its entry point,
+                                    its own layers, and the components
+                                    gtr's directories are reused through
     dashboards/                     what writes the usage, tickets,
                                     ticket timings and runners
                                     dashboards' manifests in
@@ -1418,6 +1421,140 @@ kasofsk/chuggy is where both are made — and retiring them is the rig's to do.
 `flux` needs a kubeconfig, and `sudo` drops the `KUBECONFIG` environment
 variable, so `sudo flux ...` silently talks to `localhost:8080` and fails. Run it
 as your own user — the kubeconfig is world-readable.
+
+## The AKS cluster
+
+`chuggy-production`, the AKS cluster [`infra/azure`](infra/azure/README.md)
+makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
+
+    cluster/aks/bootstrap.yaml      its source and root Kustomization, both
+                                    `fabric`, applied once by an operator
+    cluster/aks/flux/               the layers its root applies, one
+                                    Kustomization each, as cluster/flux/ is
+                                    for gtr
+    cluster/aks/platform/           Traefik and the retaining disk class
+    cluster/aks/tunnel/             cloudflared
+    cluster/aks/components/         what a directory gtr applies is rendered
+                                    through to run here
+    cluster/aks/settings.py         the settings ConfigMap, from `tofu output`
+
+**Nothing gtr's Flux renders reads `cluster/aks/`.** gtr's root applies
+`cluster/flux/`, each layer there a directory beside `cluster/aks/` and not
+under it, and `fabric-release` keeps only `cluster/chuggy-migrate/` and
+`cluster/chuggy/`. A change here is a deployment on AKS alone. One that changes
+what AKS reuses is a change to gtr, and is held to that:
+
+    tests/gtr-render-unchanged.sh <base>
+
+renders `cluster/flux/` and every directory its layers name at `<base>` and at
+`HEAD`, and compares them, the install and generated sources' inputs, and the
+files `fabric-release` keeps, byte for byte. `nix build
+.#checks.x86_64-linux.aks-entry-point` renders the entry point and every layer
+in it against `tests/aks-tofu-output.json`, a sample of the outputs below.
+
+### Settings from Terraform
+
+What only Terraform knows is not written here: this repository is public. Every
+layer under `cluster/aks/flux/` substitutes `${NAME}` in what it renders from
+the ConfigMap `azure-settings` in `flux-system`, and a layer that finds no
+ConfigMap fails rather than applying an empty value. `cluster/aks/settings.py`
+renders it from `tofu output -json`, and refuses an output that is missing,
+empty or sensitive: a credential goes in a Secret.
+
+| Variable | `tofu output` | What it is |
+|---|---|---|
+| `REGISTRY_LOGIN_SERVER` | `registry_login_server` | the Container Registry's login server |
+| `KEY_VAULT_URI` | `key_vault_uri` | the Key Vault's URI |
+| `BLOB_ENDPOINT` | `storage_blob_endpoint` | the storage account's Blob endpoint |
+| `POSTGRES_HOST` | `postgres_fqdn` | the Postgres flexible server's host name |
+
+A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
+`aks-entry-point` check holds the two to each other. A managed identity's
+client ID is one row each, added with the workload that federates with it;
+none does yet. The ConfigMap is created again whenever an output changes.
+
+Flux substitutes in every object a layer renders, so `$$` becomes `$` and a
+`${...}` that names no setting becomes empty: a Grafana dashboard's
+`${datasource}` or a script's `${1}`, reused from `cluster/apps/`. Such an
+object carries `kustomize.toolkit.fluxcd.io/substitute: disabled` in its
+overlay here, and the check refuses a layer with one that does not.
+
+### What differs from k3s
+
+- **Images.** `registry.chuggy.internal` is resolved by k3s's `registries.yaml`
+  mirror to the registry in the cluster, which AKS has neither of.
+  `components/registry` names each such image under
+  `${REGISTRY_LOGIN_SERVER}` at the same digest, so the same digest has to be
+  in the Container Registry; its kubelet identity's pull right is Terraform's.
+  It rewrites image fields only: the worker images the scheduler names in a
+  string, under `cluster/chuggy/`, are that layer's to move.
+- **Storage.** `components/azure-disk` moves `local-path` claims to AKS's
+  `managed-csi`, and `components/azure-disk-retained` moves `chuggy-retained`
+  claims to `managed-csi-retain`, which `platform` declares because no class
+  AKS provides keeps the disk after its claim, and drops gtr's static volumes.
+  Each refuses to render a claim on the other class. Both are LRS disks, made
+  in the zone of the first pod that mounts one, and **every pod mounting one is
+  held to that zone from then on**: Track Record (`track-record-data`),
+  chug.gy (`chug-gy-data`), the migration Job's dump (`chuggy-dumps`) and the
+  VM registry (`registry` in `chuggy-vm-registry`). `chuggy-artifacts` is
+  `ReadWriteOnce` and mounted by the api, the ticket service, the finalizer and
+  the worker plane, so a disk holds all four **to one node**, not one zone.
+  The Container Registry replaces `chuggy-registry`'s claim and Azure's
+  Postgres the StatefulSet's.
+- **Traefik.** `platform` installs it as k3s does: released as `traefik` into
+  `kube-system`, with the default IngressClass `traefik`, so the Ingresses
+  and the NetworkPolicies admitting Traefik read as they do on gtr.
+- **servicelb.** Nothing replaces it. AKS gives a `LoadBalancer` Service an
+  Azure load balancer, and nothing here asks for one: Traefik's Service is
+  `ClusterIP`, and everything comes in through the tunnel.
+- **local-path.** As Storage above. `managed-csi` is AKS's.
+- **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two replicas
+  that may not share a node, with a disruption budget keeping one, and its
+  routes are `cluster/aks/tunnel/config.yaml`, enumerated as
+  `chuggy.tunnel.hostnames` is. It routes no hostname yet.
+- **The durable node.** Manifests pin what must not evaporate to
+  `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
+  that label once the core pool's `node_labels` say so.
+
+Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
+secrets through External Secrets, the build system, Ory and monitoring, and
+chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
+with the components it needs, as `tests/aks-entry-point.py` tries them over
+`cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
+`cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
+are, do not run on the core pool's Arm nodes.
+
+### Bootstrap
+
+An operator runs it once, after merge; nothing in this repository does.
+Before it, Terraform has the outputs in the table above, the core pool labelled
+`chuggy.dev/durable=true`, and a Cloudflare tunnel made for the cluster with
+`cloudflared tunnel create chuggy-production`, whose routes are therefore the
+config file and not Cloudflare's dashboard.
+
+    az aks get-credentials --resource-group chuggy-production --name chuggy-production
+    kubelogin convert-kubeconfig -l azurecli
+
+    kubectl apply --server-side -f cluster/flux-system/gotk-components.yaml
+    tofu -chdir=infra/azure output -json |
+      python3 cluster/aks/settings.py |
+      kubectl apply --server-side -f -
+    kubectl apply --server-side -f cluster/aks/bootstrap.yaml
+
+Once the `tunnel` layer has made its namespace, the tunnel's token, which is
+never printed:
+
+    cloudflared tunnel token chuggy-production |
+      kubectl -n cloudflared create secret generic cloudflared-tunnel --from-file=token=/dev/stdin
+
+Then a server-side dry run of each layer, substituted from the cluster's own
+ConfigMap:
+
+    flux diff kustomization platform --path ./cluster/aks/platform
+    flux diff kustomization tunnel --path ./cluster/aks/tunnel
+
+A new Flux release is the first command again, and a change to
+`bootstrap.yaml` the last: no Flux object applies either.
 
 ## Monitoring
 

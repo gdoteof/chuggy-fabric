@@ -522,6 +522,10 @@
         # and services where the NetworkPolicies expect them.
         azure-infra = azureInfra;
 
+        # The AKS cluster's Flux entry point under cluster/aks/: every layer
+        # renders, substitutes only its settings, and names nothing AKS lacks.
+        aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
+
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
         # find.
