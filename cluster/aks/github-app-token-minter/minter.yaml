@@ -5,9 +5,10 @@
 #
 # IT SIGNS IN AS THE SERVICE ACCOUNT `minter` IN `github-app-token-minter`,
 # which Terraform federates with an identity whose client ID is
-# TOKEN_MINTER_CLIENT_ID, and which an operator grants Key Vault Secrets User on
-# the two App keys alone. No other pod runs here, and no namespace role grants
-# anything here: who may create a pod in this namespace holds both keys.
+# TOKEN_MINTER_CLIENT_ID, and grants Key Vault Secrets User on the two App keys
+# alone (`token_minter_reads`, infra/azure/identities.tf). No other pod runs
+# here, and no namespace role grants anything here: who may create a pod in
+# this namespace holds both keys.
 #
 # IT WRITES INTO NAMESPACES THAT MAY NOT EXIST, `chuggy-publish` and
 # `chuggy-admit`, which the build system brings. A Role there would fail this

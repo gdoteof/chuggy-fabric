@@ -1058,8 +1058,7 @@ is built, holds the result to `tests/session-placement.py`, and
 opens and merges the pull request as a GitHub App of its own; the header says
 its token is minted on the host (`tokens.worker-admit` in
 `hosts/gtr/default.nix`, held to the CronJob by `tests/worker-admit-token.nix`)
-into Secret `chuggy-admit-token` in `chuggy-admit`; until the key is placed a
-run with something to admit fails in its last step and changes nothing.
+into Secret `chuggy-admit-token` in `chuggy-admit`.
 `tests/worker-admit.nix` runs its three scripts. To read the digests of the
 runs for one inputs digest by hand:
 
@@ -1541,8 +1540,8 @@ The operator runs as the service account `external-secrets` in the namespace
 client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
 User on each Key Vault secret in the table below, one role assignment each
 (`external_secrets_reads` in `infra/azure/identities.tf`), and on nothing else:
-the vault's other secrets, such as `postgres-admin-password`, are out of its
-reach. A row added here is read only once its secret is loaded and its name is
+the vault's other secrets, such as `chuggy-github-app-admit-private-key`, are
+out of its reach. A row added here is read only once its secret is loaded and its name is
 added there; until then its ExternalSecret fails to sync. The
 ClusterSecretStore `key-vault` reads `KEY_VAULT_URI` as that identity, and
 serves only the namespaces below: an ExternalSecret anywhere else is refused,
@@ -1769,11 +1768,15 @@ into `chuggy-github-app-portal` in `chuggy`, for the control plane, as gtr's
 Secrets User on each key in `token_minter_reads` (`infra/azure/identities.tf`)
 and on nothing else; a grant made by hand would stop Terraform making the
 same one. The admit key in the vault is the one gtr's host signs with,
-`/var/lib/chuggy/secrets/github-app/chuggy-admit.pem`; a new key goes into
-both, never printed, the vault's from the file:
+`/var/lib/chuggy/secrets/github-app/chuggy-admit.pem`. A new key, generated
+on the App, goes into both, never printed; the vault's from where it was
+downloaded, from an operator's address:
 
     az keyvault secret set --vault-name chuggy-production \
       --name chuggy-github-app-admit-private-key --file chuggy-admit.pem --output none
+
+The old key is deleted from the App only once both hold the new one: until
+then the minter, which reads the key each round, or gtr's host fails to mint.
 
 **What a compromise reaches, against gtr.** Whoever may create a pod or a
 TaskRun in a namespace may mount any Secret there, so a namespace is as much as
