@@ -1208,12 +1208,16 @@ for i, arg in enumerate(argv):
     # handoff.sh
 
     def handoff(self, name, entries, refused=None):
-        """Stage what a prepare step left, and pull it in a publish."""
+        """Stage what a prepare step left, and pull it in a publish: what is
+        pulled is what was left, each directory and each file's bytes."""
         artifact = f"{AKS_REGISTRY}/staging/chuggy/contract"
+        left = {}
 
         def prepared(root, environment):
             directory = Path(environment["DIRECTORY"])
             entries(directory)
+            left.clear()
+            left.update(tree(directory))
 
         params = {"url": "unused", "commit": COMMIT, "repository": "kasofsk/chuggy", "image": artifact}
         completed, state, _, _, _, _ = self.run(name + "-stage", "stage-worker-contract", "stage", params, before=prepared)
@@ -1228,20 +1232,21 @@ for i, arg in enumerate(argv):
         if not self.expect(name + "-pull", pulled, refused):
             return
         directory = root / "handoff"
-        if refused is None and not (directory / "release.json").is_file():
-            report(name + "-pull", "unpacked no release.json")
+        if refused is None and tree(directory) != left:
+            report(name + "-pull", f"unpacked {sorted(tree(directory))}, not what was staged, {sorted(left)}, byte for byte")
         if refused is not None and directory.exists() and any(directory.iterdir()):
             report(name + "-pull", f"was refused and unpacked {sorted(p.name for p in directory.iterdir())}")
 
 
-    def raw(self, name, entries, refused):
+    def raw(self, name, entries, refused, tail=bytes(1024)):
         """Pull an archive of headers written byte by byte, each `(name,
-        type, size field)` with no data after it, for the fields `tarfile`
-        will not write wrong. Where `refused` names a refusal it is refused,
+        type, size field)` or `(name, type, size field, link name)`, with no
+        data after it, for the fields `tarfile` will not write wrong; `tail`
+        ends it. Where `refused` names a refusal it is refused,
         saying so, and nothing is unpacked; where it is None, each entry is
         unpacked."""
         crafted = b""
-        for entry, kind, size in entries:
+        for entry, kind, size, *link in entries:
             header = bytearray(512)
             header[0 : len(entry)] = entry.encode()
             header[100:108] = b"0000644\0"
@@ -1250,17 +1255,17 @@ for i, arg in enumerate(argv):
             header[124:136] = size
             header[136:148] = b"00000000000\0"
             header[156:157] = kind
-            if kind == tarfile.SYMTYPE:
-                header[157 : 157 + len("/etc")] = b"/etc"
+            link = link[0] if link else b"/etc" if kind == tarfile.SYMTYPE else b""
+            header[157 : 157 + len(link)] = link
             header[257:265] = b"ustar\x0000"
             header[148:156] = b" " * 8
             header[148:156] = b"%06o\0 " % sum(header)
             assert len(header) == 512, f"{name}: a header of {len(header)} bytes"
             crafted += bytes(header)
-        crafted += bytes(1024)
+        crafted += tail
         root = self.pull(name, crafted, refused)
         if refused is None:
-            for entry, _, _ in entries:
+            for entry, *_ in entries:
                 if not (root / "handoff" / entry).is_file():
                     report(name, f"did not unpack {entry}")
 
@@ -1302,6 +1307,25 @@ for i, arg in enumerate(argv):
             if (root / "escape").exists() or ((root / "handoff").exists() and any((root / "handoff").iterdir())):
                 report(name, "was refused and unpacked something")
         return root
+
+
+def tree(directory):
+    """Each path under DIRECTORY, a directory as None and a file as its
+    bytes; a link or anything else as what it is, which no handoff holds."""
+    if not directory.is_dir():
+        return {}
+    found = {}
+    for path in sorted(directory.rglob("*")):
+        relative = str(path.relative_to(directory))
+        if path.is_symlink():
+            found[relative] = "link"
+        elif path.is_dir():
+            found[relative] = None
+        elif path.is_file():
+            found[relative] = path.read_bytes()
+        else:
+            found[relative] = "other"
+    return found
 
 
 def aks_cases(aks):
@@ -1378,6 +1402,12 @@ def aks_cases(aks):
     aks.raw("aks-handoff-size-past-a-space", [("release.json", tarfile.REGTYPE, b"0 " + b"0000000777"), ("key", tarfile.SYMTYPE, b"00000000000\0")], "is not a directory of regular files")
     # A size as the standard allows it, spaces before its digits and spaces
     # and NULs after, is read and unpacked.
+    # A plain file whose name ends in `/` is a directory to BusyBox, of no
+    # size whatever its header says; an entry naming a link target, of any
+    # type, is a link to it. Neither is taken.
+    aks.raw("aks-handoff-file-named-as-a-directory", [("d/", tarfile.REGTYPE, b"00000001000\0"), ("key", tarfile.SYMTYPE, b"00000000000\0")], "is not a directory of regular files")
+    aks.raw("aks-handoff-file-naming-a-link", [("release.json", tarfile.REGTYPE, b"00000000000\0"), ("key", tarfile.REGTYPE, b"00000000000\0", b"release.json")], "is not a directory of regular files")
+    aks.raw("aks-handoff-past-its-end", [("release.json", tarfile.REGTYPE, b"00000001000\0")], "is not a directory of regular files", tail=b"")
     aks.raw("aks-handoff-size-spaced", [("release.json", tarfile.REGTYPE, b"  0000000\0 \0"), ("key.json", tarfile.REGTYPE, b"00000000000 ")], None)
 
 
