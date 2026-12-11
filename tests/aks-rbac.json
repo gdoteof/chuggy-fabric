@@ -56,104 +56,6 @@
         },
         {
           "apiGroups": [
-            "external-secrets.io"
-          ],
-          "resources": [
-            "externalsecrets",
-            "secretstores",
-            "clustersecretstores",
-            "pushsecrets",
-            "clusterpushsecrets"
-          ],
-          "verbs": [
-            "create",
-            "delete",
-            "deletecollection",
-            "patch",
-            "update"
-          ]
-        },
-        {
-          "apiGroups": [
-            "generators.external-secrets.io"
-          ],
-          "resources": [
-            "acraccesstokens",
-            "cloudsmithaccesstokens",
-            "clustergenerators",
-            "ecrauthorizationtokens",
-            "fakes",
-            "gcraccesstokens",
-            "githubaccesstokens",
-            "gitlabdeploytokens",
-            "quayaccesstokens",
-            "passwords",
-            "sshkeys",
-            "vaultdynamicsecrets",
-            "webhooks",
-            "grafanas",
-            "generatorstates",
-            "mfas",
-            "beyondtrustworkloadcredentialsdynamicsecrets",
-            "uuids"
-          ],
-          "verbs": [
-            "create",
-            "delete",
-            "deletecollection",
-            "patch",
-            "update"
-          ]
-        },
-        {
-          "apiGroups": [
-            "external-secrets.io"
-          ],
-          "resources": [
-            "externalsecrets",
-            "secretstores",
-            "clustersecretstores",
-            "pushsecrets",
-            "clusterpushsecrets"
-          ],
-          "verbs": [
-            "get",
-            "watch",
-            "list"
-          ]
-        },
-        {
-          "apiGroups": [
-            "generators.external-secrets.io"
-          ],
-          "resources": [
-            "acraccesstokens",
-            "beyondtrustworkloadcredentialsdynamicsecrets",
-            "cloudsmithaccesstokens",
-            "clustergenerators",
-            "ecrauthorizationtokens",
-            "fakes",
-            "gcraccesstokens",
-            "githubaccesstokens",
-            "gitlabdeploytokens",
-            "quayaccesstokens",
-            "passwords",
-            "sshkeys",
-            "vaultdynamicsecrets",
-            "webhooks",
-            "grafanas",
-            "generatorstates",
-            "mfas",
-            "uuids"
-          ],
-          "verbs": [
-            "get",
-            "watch",
-            "list"
-          ]
-        },
-        {
-          "apiGroups": [
             "notification.toolkit.fluxcd.io",
             "source.toolkit.fluxcd.io",
             "helm.toolkit.fluxcd.io",
@@ -738,104 +640,6 @@
         },
         {
           "apiGroups": [
-            "external-secrets.io"
-          ],
-          "resources": [
-            "externalsecrets",
-            "secretstores",
-            "clustersecretstores",
-            "pushsecrets",
-            "clusterpushsecrets"
-          ],
-          "verbs": [
-            "create",
-            "delete",
-            "deletecollection",
-            "patch",
-            "update"
-          ]
-        },
-        {
-          "apiGroups": [
-            "generators.external-secrets.io"
-          ],
-          "resources": [
-            "acraccesstokens",
-            "cloudsmithaccesstokens",
-            "clustergenerators",
-            "ecrauthorizationtokens",
-            "fakes",
-            "gcraccesstokens",
-            "githubaccesstokens",
-            "gitlabdeploytokens",
-            "quayaccesstokens",
-            "passwords",
-            "sshkeys",
-            "vaultdynamicsecrets",
-            "webhooks",
-            "grafanas",
-            "generatorstates",
-            "mfas",
-            "beyondtrustworkloadcredentialsdynamicsecrets",
-            "uuids"
-          ],
-          "verbs": [
-            "create",
-            "delete",
-            "deletecollection",
-            "patch",
-            "update"
-          ]
-        },
-        {
-          "apiGroups": [
-            "external-secrets.io"
-          ],
-          "resources": [
-            "externalsecrets",
-            "secretstores",
-            "clustersecretstores",
-            "pushsecrets",
-            "clusterpushsecrets"
-          ],
-          "verbs": [
-            "get",
-            "watch",
-            "list"
-          ]
-        },
-        {
-          "apiGroups": [
-            "generators.external-secrets.io"
-          ],
-          "resources": [
-            "acraccesstokens",
-            "beyondtrustworkloadcredentialsdynamicsecrets",
-            "cloudsmithaccesstokens",
-            "clustergenerators",
-            "ecrauthorizationtokens",
-            "fakes",
-            "gcraccesstokens",
-            "githubaccesstokens",
-            "gitlabdeploytokens",
-            "quayaccesstokens",
-            "passwords",
-            "sshkeys",
-            "vaultdynamicsecrets",
-            "webhooks",
-            "grafanas",
-            "generatorstates",
-            "mfas",
-            "uuids"
-          ],
-          "verbs": [
-            "get",
-            "watch",
-            "list"
-          ]
-        },
-        {
-          "apiGroups": [
             "notification.toolkit.fluxcd.io",
             "source.toolkit.fluxcd.io",
             "helm.toolkit.fluxcd.io",
@@ -1240,9 +1044,7 @@
           "app.kubernetes.io/managed-by": "Helm",
           "app.kubernetes.io/name": "external-secrets",
           "app.kubernetes.io/version": "v2.15.0",
-          "helm.sh/chart": "external-secrets-2.15.0",
-          "rbac.authorization.k8s.io/aggregate-to-admin": "true",
-          "rbac.authorization.k8s.io/aggregate-to-edit": "true"
+          "helm.sh/chart": "external-secrets-2.15.0"
         },
         "name": "external-secrets-edit"
       },
@@ -1341,8 +1143,6 @@
           "app.kubernetes.io/name": "external-secrets",
           "app.kubernetes.io/version": "v2.15.0",
           "helm.sh/chart": "external-secrets-2.15.0",
-          "rbac.authorization.k8s.io/aggregate-to-admin": "true",
-          "rbac.authorization.k8s.io/aggregate-to-edit": "true",
           "rbac.authorization.k8s.io/aggregate-to-view": "true"
         },
         "name": "external-secrets-view"
