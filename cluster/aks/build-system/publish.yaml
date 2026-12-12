@@ -242,8 +242,11 @@ spec:
         - { name: RESULT_DIGEST, value: $(results.digest.path) }
       securityContext:
         runAsNonRoot: true
-        runAsUser: 65534
-        runAsGroup: 65534
+        # As `login`, which writes the registry's credential readable by its
+        # own user alone (acr-login.sh's umask 077); as any other user flux
+        # finds no credential and pushes unauthorized.
+        runAsUser: 1000
+        runAsGroup: 1000
         allowPrivilegeEscalation: false
         capabilities:
           drop: [ALL]

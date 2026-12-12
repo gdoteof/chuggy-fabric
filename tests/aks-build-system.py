@@ -400,6 +400,36 @@ if len(pushes) == 2:
             if not under(image[len(REGISTRY):], pushes[namespace]):
                 refuse(f"{namespace} writes {image}, which README.md does not list for {ACCOUNT[namespace]}")
 
+# --- A credential read as the user that wrote it ----------------------------
+# acr-login.sh writes the registry's credential under umask 077, readable by
+# the login step's user alone. A later step of the same Task that mounts it
+# and runs as another user finds no credential, and its push or pull goes
+# unauthorized: the release's publish did, as nobody, until AKS first ran it.
+
+for namespace in (BUILD, PUBLISH):
+    for name, task in of("Task", namespace).items():
+        steps = task["spec"].get("steps", [])
+        # Found by its script, wherever the scripts are mounted.
+        logins = [s for s in steps if any(str(word).endswith("/acr-login.sh") for word in (s.get("command") or []) + (s.get("args") or []))]
+        for login in logins:
+            config = next((e["value"] for e in login.get("env", []) if e["name"] == "CONFIG"), None)
+            mount = next((m for m in login.get("volumeMounts", []) if config and (config == m["mountPath"] or config.startswith(m["mountPath"].rstrip("/") + "/"))), None)
+            if mount is None:
+                refuse(f"{namespace}/{name}'s login writes {config}, which none of its mounts holds")
+                continue
+            writer = (login.get("securityContext") or {}).get("runAsUser")
+            # Unset, each step would run as its own image's user, and they differ.
+            if writer is None:
+                refuse(f"{namespace}/{name}'s login names no runAsUser")
+            for step in steps:
+                if step is login or not any(m["name"] == mount["name"] for m in step.get("volumeMounts", [])):
+                    continue
+                reader = (step.get("securityContext") or {}).get("runAsUser")
+                if reader is None:
+                    refuse(f"{namespace}/{name}: step {step['name']} reads the login's credential and names no runAsUser")
+                elif reader != writer:
+                    refuse(f"{namespace}/{name}: step {step['name']} reads the login's credential as {reader}, and login wrote it as {writer}, readable by that user alone")
+
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
