@@ -287,7 +287,7 @@ For each database it does the following:
 2. runs `pg_dump -Fc`;
 3. takes the counts again, and refuses a difference ("writes are not
    stopped");
-4. has gtr's own `pg_restore` read the archive.
+4. has gtr's own `pg_restore` read the whole archive.
 
 Last it writes `SHA256SUMS`.
 
