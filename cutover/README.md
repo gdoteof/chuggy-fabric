@@ -44,6 +44,15 @@ Each of these holds before the cutover is scheduled:
    runbook suspends: `chuggy-migrate`, `chuggy`, `ory`, `sirdocalot`,
    `chug-gy`, `track-record` and `chuggy-git`, from the rehearsal until the
    cutover.
+
+   `chug-gy` and `track-record` run the digests gtr's files name, and AKS's
+   core nodes are arm64, so each must be built for both platforms
+   (["gtr's services on AKS"](../README.md#gtrs-services-on-aks)). A build on
+   gtr is amd64 alone: if gtr has admitted one since, build that commit here,
+   copy it into gtr's registry and pin it. Each prints `amd64,arm64`:
+
+       grep -ohE '[a-z-]+/[a-z-]+@sha256:[0-9a-f]{64}' cluster/chug-gy/chug-gy.yaml cluster/track-record/track-record.yaml |
+         while read -r ref; do crane manifest "$ACR/$ref" | jq -r '[.manifests[]?.platform.architecture] | join(",")'; done
 2. **AKS has built and published its first release** and every image a
    publish line names. AKS's triggers are suspended
    (["The build system"](../README.md#the-build-system)), so the operator

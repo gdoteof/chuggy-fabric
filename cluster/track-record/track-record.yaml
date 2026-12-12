@@ -94,7 +94,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: track-record
-          image: registry.chuggy.internal/track-record/server@sha256:12fa409a0d97d9631caf97e425d9a1f0edbd75a94e8a4969ecbd781250e8d975
+          image: registry.chuggy.internal/track-record/server@sha256:e3e628a8d5480956cc13f896074333f7ad6d5d52968ac47d052ce75a001672e9
           imagePullPolicy: IfNotPresent
           command: [/usr/local/bin/track-record]
           args: [serve, --listen, ":8080", --metrics-listen, ":9090", --db, /data/track-record.db]

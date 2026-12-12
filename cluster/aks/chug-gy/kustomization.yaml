@@ -3,10 +3,14 @@
 # Traefik's read of this namespace's Secrets. Its hosts are gtr's, `chug.gy`
 # and `www.chug.gy`, and ../tunnel/config.yaml routes them.
 #
-# ITS IMAGES ARE THE DIGESTS gtr's FILE NAMES. Those are amd64 alone and in
-# gtr's registry, so the pod waits on its pull until `chug-gy-admit`, which is
-# suspended until the cutover (../build-system/), writes a digest both
-# platforms built into that file.
+# ITS IMAGES ARE THE DIGESTS gtr's FILE NAMES, built here for both platforms
+# (the docs at kasofsk/chuggy-docs e5c691a, the site at kasofsk/chug.gy
+# 1ba8816) and copied into gtr's registry, so both clusters run the same
+# images. Until the switch, gtr's `chug-gy-admit` admits gtr's builds, which
+# are amd64 alone: a new commit of either built on gtr names a digest whose
+# pod does not start here (cutover/README.md, "Before"). Once the switch
+# resumes this cluster's `chug-gy-admit` (../build-system/), every digest it
+# writes is built for both.
 #
 # ITS DATA IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
 # services on AKS", gives: the claim is made empty.
