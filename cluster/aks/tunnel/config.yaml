@@ -3,12 +3,16 @@
 #
 # ENUMERATED, as chuggy.tunnel.hostnames is on gtr, so this file is the record
 # of what the cluster exposes. A hostname also needs a DNS route to this
-# tunnel, and one routed to gtr's tunnel is not served here. None is yet: a
-# service that moves adds its line above the last rule, of the form
+# tunnel, and one routed to gtr's tunnel is not served here. A service that
+# moves adds its line above the last rule, of the form
 #
 #   - hostname: <host>
 #     service: http://traefik.kube-system.svc.cluster.local:80
 #
 # The last rule answers every other hostname.
 ingress:
+  # The read-only registry front's staging host (../registry-public/), until
+  # the cutover moves chuggy-registry.vteng.io here.
+  - hostname: chuggy-registry-staging.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
   - service: http_status:404

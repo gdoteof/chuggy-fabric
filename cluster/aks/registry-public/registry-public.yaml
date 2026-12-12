@@ -1,0 +1,306 @@
+# The read-only front members' runners and chat hosts pull chuggy's worker and
+# chat images through, on AKS: gtr's cluster/apps/registry-public.yaml, for
+# runners outside the cluster, whose images here are in the Container
+# Registry, which only the cluster and operators reach.
+#
+# THE SAME CONTRACT AS gtr's. `/v2` pulls only, of the repositories a runner
+# or a chat host is handed and no other, and every request put first to the
+# pool plane's /registry/authorize, whose refusal and 401 challenge are what
+# the client is answered. The Middleware and the NetworkPolicy admitting
+# Traefik are gtr's, object for object.
+#
+# A PULL-THROUGH CACHE OVER THE CONTAINER REGISTRY, NOT A COPY. Distribution
+# in proxy mode, reading the registry as the workload identity Terraform
+# federates with the service account `registry-public` here, whose client ID
+# is REGISTRY_FRONT_CLIENT_ID, by the credential acr-credential.sh exchanges
+# its token for. So:
+#
+# - A worker image is pullable here once a publish has written it to its
+#   release repository: the front fetches a digest on its first pull, and no
+#   step of a publish writes anything for it.
+# - It writes nowhere. Distribution refuses a push to a proxy, the
+#   configuration is read-only and refuses deletion, and the identity holds
+#   Repository Reader on the repositories README.md lists ("The read-only
+#   registry front"), and nothing that writes.
+# - A compromise of it reaches those repositories, read-only, the images it
+#   has cached of them, and the network its egress below allows: no Secret,
+#   no Kubernetes credential, no other repository of the registry.
+#
+# A copy written into a volume this serves, as gtr's front shares
+# `registry`'s, would be one more thing each publish writes, from a namespace
+# whose pods could not mount a volume here.
+#
+# THE CACHE IS AN emptyDir. It holds only what the registry holds, by digest,
+# so losing it with the pod costs a pull from the registry and nothing else.
+#
+# ITS HOSTNAME IS A STAGING ONE, until the cutover moves
+# `chuggy-registry.vteng.io` here; ../tunnel/config.yaml routes it.
+# tests/aks-registry-public.py holds all of the above to the render.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-registry
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: registry-public
+  namespace: chuggy-registry
+  annotations:
+    azure.workload.identity/client-id: "${REGISTRY_FRONT_CLIENT_ID}"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-registry
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry-public
+  namespace: chuggy-registry
+  labels: { app: registry-public }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: registry-public }
+  template:
+    metadata:
+      labels:
+        app: registry-public
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: registry-public
+      # The webhook projects its own token for Entra; the pod does not call
+      # the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: registry
+          image: registry:3@sha256:1be55279f18a2fe1a74edf2664cac61c1bea305b7b4642dab412e7affdcb3e33
+          imagePullPolicy: IfNotPresent
+          args: [/etc/distribution/config.yml]
+          env:
+            # The host acr-credential.sh signs in to, and no other: proxy.yml's
+            # remoteurl.
+            - name: UPSTREAM
+              value: "${REGISTRY_LOGIN_SERVER}"
+          ports:
+            - name: registry
+              containerPort: 5000
+          readinessProbe:
+            httpGet: { path: /v2/, port: registry }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /v2/, port: registry }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/distribution/config.yml
+              subPath: config.yml
+              readOnly: true
+            - name: credential
+              mountPath: /opt/registry-public
+              readOnly: true
+            - name: cache
+              mountPath: /var/lib/registry
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: registry-public-config
+        - name: credential
+          configMap:
+            name: registry-public-credential
+            defaultMode: 0555
+        # A day's pulls (proxy.yml's ttl). A pod past this is evicted, and
+        # starts again with an empty cache.
+        - name: cache
+          emptyDir:
+            sizeLimit: 20Gi
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry-public
+  namespace: chuggy-registry
+spec:
+  selector: { app: registry-public }
+  ports:
+    - name: registry
+      port: 5000
+      targetPort: registry
+---
+# Nothing else here: what the pods below are admitted to is theirs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chuggy-registry
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Traefik alone, as on gtr. The kubelet's probes need no element, for the
+# reason chuggy-control-plane-network-policy.yaml gives over the API's.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: registry-public-admits-traefik
+  namespace: chuggy-registry
+spec:
+  podSelector:
+    matchLabels: { app: registry-public }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 5000 }
+---
+# What gtr's front reaches without a network: the registry it reads. The
+# cluster's DNS; HTTPS at public addresses, which is Entra; and HTTPS at the
+# private addresses outside the pod and service ranges, where the Container
+# Registry's private endpoint is. Never the instance metadata service or
+# Azure's host address, through which a pod would act as its node: the rule
+# ../build-system/platform.yaml gives its pods that pull.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: registry-public-egress
+  namespace: chuggy-registry
+spec:
+  podSelector:
+    matchLabels: { app: registry-public }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# gtr's: the pool plane decides from the X-Forwarded-Method and
+# X-Forwarded-Uri Traefik sets, so a client's own must not reach it. Its
+# refusal, 401 challenge included, is what the client is answered.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: pool-plane-authorizes-pulls
+  namespace: chuggy-registry
+spec:
+  forwardAuth:
+    address: http://chuggy-pool-plane.chuggy.svc.cluster.local:3002/registry/authorize
+    trustForwardHeader: false
+    authRequestHeaders: [Authorization]
+---
+# Without the middleware annotation this Ingress would publish the registry's
+# images to anyone. It routes the base, which a client asks first, and the
+# repositories a runner or a chat host is handed, each with its trailing `/`,
+# because Traefik matches a Prefix path as a string; the pool plane allows
+# only those, and the identity reads only those.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: registry-public
+  namespace: chuggy-registry
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: chuggy-registry-pool-plane-authorizes-pulls@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: chuggy-registry-staging.vteng.io
+      http:
+        paths:
+          - path: /v2/
+            pathType: Exact
+            backend:
+              service:
+                name: registry-public
+                port: { number: 5000 }
+          - path: /v2/chuggy/chat/
+            pathType: Prefix
+            backend:
+              service:
+                name: registry-public
+                port: { number: 5000 }
+          - path: /v2/chuggy/worker/
+            pathType: Prefix
+            backend:
+              service:
+                name: registry-public
+                port: { number: 5000 }
+          - path: /v2/chuggy/worker-generic/
+            pathType: Prefix
+            backend:
+              service:
+                name: registry-public
+                port: { number: 5000 }
+          - path: /v2/chuggy/worker-runtime/
+            pathType: Prefix
+            backend:
+              service:
+                name: registry-public
+                port: { number: 5000 }
+---
+# Traefik reads the Secrets of `chuggy-registry`, whose Ingress it routes, and
+# no others: ../platform/traefik.yaml lists this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: traefik-reads-secrets
+  namespace: chuggy-registry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: traefik-reads-secrets
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: kube-system

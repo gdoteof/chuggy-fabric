@@ -1,0 +1,34 @@
+# The front's Distribution: a pull-through cache over the Container Registry,
+# read as the front's workload identity (acr-credential.sh), and serving no
+# write. registry-public.yaml's header argues the design.
+version: 0.1
+log:
+  level: info
+storage:
+  delete:
+    enabled: false
+  maintenance:
+    readonly:
+      enabled: true
+    uploadpurging:
+      enabled: false
+  # The cache: what the front has pulled, by digest, held for `ttl` below. An
+  # emptyDir, so it is the pod's and goes with it.
+  filesystem:
+    rootdirectory: /var/lib/registry
+proxy:
+  remoteurl: https://${REGISTRY_LOGIN_SERVER}
+  # Run again this often, well inside the life of the refresh token it
+  # answers with. Each run reads the federated token file afresh, which the
+  # kubelet renews.
+  exec:
+    command: /opt/registry-public/acr-credential.sh
+    lifetime: 45m
+  ttl: 24h
+http:
+  addr: :5000
+health:
+  storagedriver:
+    enabled: true
+    interval: 10s
+    threshold: 3

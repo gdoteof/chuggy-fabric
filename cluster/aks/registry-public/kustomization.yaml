@@ -1,0 +1,23 @@
+# What the `registry-public` layer applies on AKS: the read-only front members'
+# runners and chat hosts pull chuggy's worker and chat images through
+# (README.md, "The read-only registry front"). Every manifest here, its
+# configuration and the credential helper it runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - registry-public.yaml
+# Each named for its content, so a change to either rolls the pod.
+configMapGenerator:
+  # Substituted: its remoteurl is the registry's login server.
+  - name: registry-public-config
+    namespace: chuggy-registry
+    files:
+      - config.yml=proxy.yml
+  # Not substituted: the script's own text is not a manifest's.
+  - name: registry-public-credential
+    namespace: chuggy-registry
+    files:
+      - acr-credential.sh
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

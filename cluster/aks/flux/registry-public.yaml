@@ -1,0 +1,26 @@
+# What cluster/aks/registry-public/ declares: the read-only front members'
+# runners and chat hosts pull chuggy's worker and chat images through, gtr's
+# cluster/apps/registry-public.yaml over the Container Registry.
+#
+# NO `dependsOn`. It reads no Secret: it signs in to the registry by workload
+# identity. Its Middleware is a kind `platform`'s Traefik serves, and the
+# layer applies once that is there, as `headlamp`'s Ingress does.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: registry-public
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/registry-public
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

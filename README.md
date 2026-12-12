@@ -1451,6 +1451,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     triggers and their admission
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
+    cluster/aks/registry-public/    the read-only registry front members'
+                                    runners pull through
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1836,7 +1838,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two replicas
   that may not share a node, with a disruption budget keeping one, and its
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
-  `chuggy.tunnel.hostnames` is. It routes no hostname yet.
+  `chuggy.tunnel.hostnames` is. It routes the registry front's staging
+  host alone.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
   Key Vault, as the mapping lists, but the GitHub App tokens, which the
@@ -1901,7 +1904,7 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   gdoteof/chuggy-fabric#614 measured on gtr; Alertmanager's are not measured.
 
 None of them is public yet: their hostnames are gtr's, and the tunnel here
-routes none.
+routes none of them.
 
 Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
 chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
@@ -1984,6 +1987,47 @@ four in `cluster/aks/build-system/` in one change. Track Record is built by
 hand, as on gtr: write its commit for `@track-record-commit@` in
 `runs/build-track-record-run.yaml` and create it in `chuggy-build`; the
 publish follows it.
+
+### The read-only registry front
+
+Members' runners and chat hosts pull chuggy's worker and chat images from
+outside the cluster, and the Container Registry is private to it.
+`registry-public` is the front they pull through, on gtr's contract
+(["Images, the registry, and the order things come up in"](#images-the-registry-and-the-order-things-come-up-in)):
+`/v2` pulls only, of the repositories a runner or chat host is handed, every
+request put to the pool plane's `/registry/authorize` first, whose refusal
+and 401 challenge the client is answered with. Its Middleware and the
+NetworkPolicy admitting Traefik alone are gtr's.
+
+It is a Distribution in proxy mode over the Container Registry, reading as
+the identity federated with `chuggy-registry/registry-public`
+(`REGISTRY_FRONT_CLIENT_ID`), by the credential `acr-credential.sh` exchanges
+the pod's token for. Distribution refuses a push to a proxy, and its
+configuration is read-only besides. It caches what it pulls on an emptyDir
+for a day. A worker image is pullable through it as soon as a publish has
+written it to its release repository: the front fetches a digest on its
+first pull, and no publish writes anything for it. A compromise of the front
+reaches the repositories below, read-only, and what it has cached of them:
+it holds no Secret and no Kubernetes credential.
+
+| Namespace and account | Identity | Reads |
+|---|---|---|
+| `chuggy-registry/registry-public` | `REGISTRY_FRONT_CLIENT_ID` | `chuggy/chat`, `chuggy/worker`, `chuggy/worker-generic`, `chuggy/worker-runtime` |
+
+The operator grants that identity Container Registry Repository Reader on
+those four repositories and nothing else. They are every repository the
+scheduler's and the pool plane's settings in `cluster/chuggy/` name, which
+are what an assignment, its runtime or a chat host's image can be. The
+Ingress routes `/v2/` and those four alone. No publish here writes
+`chuggy/worker-generic`; the images the scheduler offers from it have to be
+copied into the registry before a runner handed one can pull it.
+
+Its host is `chuggy-registry-staging.vteng.io` until the cutover moves
+`chuggy-registry.vteng.io` here, and `cluster/aks/tunnel/config.yaml` routes
+it; it is public once its DNS routes to this tunnel. The pool plane it asks
+is chuggy's, which is not here yet, so every request fails until it is.
+`tests/aks-registry-public.py` holds the front to all of this, and runs the
+credential helper.
 
 ### The credit milestone
 

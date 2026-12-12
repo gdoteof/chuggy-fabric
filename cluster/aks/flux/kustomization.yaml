@@ -22,5 +22,6 @@ resources:
   - platform.yaml
   - postgres-backup.yaml
   - postgres-setup.yaml
+  - registry-public.yaml
   - secrets.yaml
   - tunnel.yaml
