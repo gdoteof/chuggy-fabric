@@ -9,6 +9,7 @@ same apply, and nobody reads it on the way.
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `chuggy-cutover` | Zone Read, DNS Write and Dynamic URL Redirects Write on chug.gy and vteng.io alone, in the second account; expires 2027-01-31 | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
 backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
@@ -65,6 +66,24 @@ secret's value and expiry with it; the dashboard is needed again only if it
 is lost or expires, or if the cluster's egress address and every operator's
 change at once. It is not in this Terraform: a token cannot be made by itself, and a
 plan that changed it could lock it out.
+
+## The second account
+
+chug.gy and vteng.io, and both tunnels, are not in the Chuggy account but in
+a second one, which the token administrator above cannot reach. That account
+has its own administrator, made once in the dashboard and held in the Key
+Vault as `cloudflare-token-admin-personal`, bounded as the first is: Account
+API Tokens Write on that account alone, from the operators' addresses and the
+cluster's egress address, expiring 2027-12-11. Terraform reads it from the
+Key Vault itself (the `personal` provider, `cutover.tf`), so a run needs only
+`CLOUDFLARE_API_TOKEN` for the first. It sees the one account it
+administers, so that account is named in no file here, its ID nor its name.
+It cannot read zones, so the zones a token here may change are given by ID
+(`cutover_zones`).
+
+`admit-operators.sh` changes the first administrator's filter only. The
+second's is changed by the same API call with the second's own token, while
+this machine's address is still admitted.
 
 ## When an operator's address changes
 
