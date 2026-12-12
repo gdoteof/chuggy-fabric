@@ -2421,7 +2421,9 @@ database and its vault value, and the artifacts by `cutover/claims.sh`
    the same value (`cluster/chuggy/chuggy-finalizer.yaml` argues it). The
    server is reachable from `postgres-setup` alone, so the insert runs there,
    as `chuggy_owner`, with the password read from the Secret and not
-   printed:
+   printed. The vault may already hold gtr's epoch, copied there for the
+   cutover (`cutover/README.md`, "Data: secrets"). Make and write a fresh one
+   all the same: an epoch is never shared by two live databases.
 
        epoch="epoch-$(uuidgen)"
        printf %s "$epoch" | vault chuggy-recovery-epoch-epoch
