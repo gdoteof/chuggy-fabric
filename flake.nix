@@ -579,6 +579,13 @@
         # PostgreSQL that answers as Azure's does.
         postgres-setup = import ./tests/postgres-setup.nix { inherit pkgs; };
 
+        # The cutover from gtr to AKS (cutover/README.md): its move of the six
+        # databases, run between a server as gtr's is and one as Azure's is;
+        # and its other scripts -- secrets, Hydra's clients, images, volumes,
+        # DNS and the triggers -- against stand-ins for what they drive.
+        cutover-postgres = import ./tests/cutover-postgres.nix { inherit pkgs; };
+        cutover-tools = import ./tests/cutover-tools.nix { inherit pkgs; };
+
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
         # find.

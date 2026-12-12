@@ -314,11 +314,11 @@ spec:
       onError: continue
       taskRef: { name: report-actions }
       params:
-        - { name: actions, value: https://chuggy.vteng.io/api/v1/tenants/vteng/projects/chuggy/actions }
+        - { name: actions, value: https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions }
         - { name: commit, value: $(params.commit) }
         - { name: detail, value: $(context.pipelineRun.name) }
         - name: link
-          value: https://grafana.vteng.io/d/chuggy-releases?var-run=$(context.pipelineRun.name)
+          value: https://grafana.chug.gy/d/chuggy-releases?var-run=$(context.pipelineRun.name)
         - name: statuses
           value: |
             publish $(tasks.publish.status)

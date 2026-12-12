@@ -10,6 +10,12 @@
 #
 # ITS DATA IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
 # services on AKS", gives: the claim is made empty.
+#
+# ITS ISSUER IS THIS CLUSTER'S HYDRA, `https://auth.chug.gy`, where gtr's file
+# names gtr's, `https://auth.vteng.io`. The site checks the issuer its
+# discovery document names, which here is auth.chug.gy, and its client,
+# `chuggy-chug-gy`, is in the Hydra the cutover restores here
+# (cutover/README.md).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -18,3 +24,15 @@ resources:
 components:
   - ../components/registry
   - ../components/azure-disk-zrs
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: chug-gy, namespace: chug-gy }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: web
+                env:
+                  - { name: CHUG_SITE_OIDC_ISSUER, value: "https://auth.chug.gy" }

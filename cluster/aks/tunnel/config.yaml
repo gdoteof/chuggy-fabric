@@ -9,9 +9,17 @@
 #   - hostname: <host>
 #     service: http://traefik.kube-system.svc.cluster.local:80
 #
-# The last rule answers every other hostname. Each host here is an Ingress's,
-# and every Ingress host on AKS is here: tests/aks-entry-point.py holds the
-# two to each other. README.md, "chuggy on AKS", lists the DNS records.
+# The last rule answers every other hostname. Each chug.gy host here is an
+# Ingress's, and every Ingress host on AKS is here: tests/aks-entry-point.py
+# holds the two to each other. README.md, "chuggy on AKS", lists the DNS
+# records.
+#
+# AND FIVE OF gtr'S NAMES, which machines reach and which AKS serves from the
+# cutover's switch until each client has moved (cutover/README.md, "Switch";
+# cutover/hosts.py, SERVED). Each is sent with its chug.gy name as the Host
+# header, so Traefik routes it by that name's Ingress and no Ingress names a
+# vteng.io host. Until the switch routes their DNS here, gtr's tunnel serves
+# them and these rules answer nothing.
 ingress:
   # the console (the `chuggy` layer), gtr's chuggy.vteng.io.
   - hostname: app.chug.gy
@@ -51,4 +59,20 @@ ingress:
     service: http://traefik.kube-system.svc.cluster.local:80
   - hostname: sirdocalot.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # gtr's names, at the switch.
+  - hostname: chuggy-pool.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: pool.chug.gy }
+  - hostname: chuggy-worker.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: worker.chug.gy }
+  - hostname: chuggy-registry.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: registry.chug.gy }
+  - hostname: track-record.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: track-record.chug.gy }
+  - hostname: sirdocalot.vteng.io
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: sirdocalot.chug.gy }
   - service: http_status:404

@@ -73,6 +73,9 @@ only by their own directory.
                                     module per cloud
     infra/cloudflare/               the Cloudflare tokens workloads use, each
                                     written into the Azure Key Vault
+    cutover/                        the runbook and scripts that move
+                                    production from gtr to AKS and onto
+                                    chug.gy, keeping every record
 
     tests/state-and-secrets.nix     boots the four chuggy-* modules and checks
                                     what they kept and what they synchronised
@@ -1971,7 +1974,8 @@ registry holds and gtr's host, so `cluster/aks/sirdocalot/` is AKS's own; its
 image is built by hand from `runs/build-sirdocalot-run.yaml`, and its tag is
 the commit, which a publish writes once and does not move. Its database and
 role, `sirdocalot_owner`, are made by `sirdocalot-database` in
-`postgres-setup`; its data on gtr is not moved by anything here.
+`postgres-setup`; its data on gtr moves at the cutover with the other five
+databases (`cutover/postgres.sh`).
 
 **The git service** is kasofsk/chuggy's `deploy/rig/git/bootstrap` without
 its Ingress and without `rig`. That Flux loop in gtr's `chuggy-git` applies
@@ -2005,20 +2009,16 @@ names. Each pod starts once its image is there.
 
 **DNS.** Each host is public once the chug.gy zone routes it to this
 cluster's tunnel, `chuggy-production`, and `cluster/aks/tunnel/config.yaml`
-already names all four. At the cutover, with the tunnel's UUID from
-`cloudflared tunnel list` (the UUID, as [Ingress](#ingress) says why):
+already names all four. At the cutover `cutover/cloudflare.py switch` makes
+each a proxied CNAME to `<uuid>.cfargotunnel.com`, by the tunnel's UUID (as
+[Ingress](#ingress) says why), the apex's flattened. The first two move from
+gtr's tunnel; the other two are new names, which replace
+`track-record.vteng.io` and `sirdocalot.vteng.io`. Those two old names are
+served here too, until their callers move (`cutover/hosts.py`, `SERVED`).
 
-    cloudflared tunnel route dns --overwrite-dns <uuid> chug.gy
-    cloudflared tunnel route dns --overwrite-dns <uuid> www.chug.gy
-    cloudflared tunnel route dns <uuid> track-record.chug.gy
-    cloudflared tunnel route dns <uuid> sirdocalot.chug.gy
-
-each a proxied CNAME to `<uuid>.cfargotunnel.com`, the apex's flattened. The
-first two move from gtr's tunnel; the other two are new names, which replace
-`track-record.vteng.io` and `sirdocalot.vteng.io`.
-
-**Secrets.** The operator loads each of these from gtr's Secret of the same
-name and key, as the bootstrap loads the rest, never printing one:
+**Secrets.** `cutover/secrets.sh` loads each of these, with the rest the
+moved data needs, from gtr's Secret of the same name and key, never printing
+one (`cutover/README.md`, "Data: secrets"). By hand it is:
 
     kubectl --context gtr -n <namespace> get secret <Secret> -o jsonpath='{.data.<key>}' |
       base64 -d |
@@ -2043,7 +2043,9 @@ vault. A Track Record token is a row of its database, so the two copied
 tokens hold once that database is copied.
 
 **Data.** Each claim is made empty, and its files are copied in once, at the
-cutover, with the server stopped on both clusters so nothing writes them. The
+cutover, with the server stopped on both clusters so nothing writes them.
+`cutover/claims.sh` does the steps below and compares every file by sha256
+(`cutover/README.md`, "Data: volumes"). The
 chug.gy and Track Record images have no shell, so a pod of its own mounts each
 claim, as 65532, the user each of the three servers runs as on AKS, so the
 files it writes there are that user's; `<context>` is each cluster's. On gtr
@@ -2157,9 +2159,15 @@ them in mount them here.
 
 **Cutover.** gtr runs all of this today. The two triggers and the two admits,
 `worker-admit` and `chug-gy-admit`, are suspended in git, so the layer can
-apply without a second cluster publishing every release twice. When chuggy
-moves, the operator stops gtr's triggers and sets `suspend: false` on these
-four in `cluster/aks/build-system/` in one change. Track Record is built by
+apply without a second cluster publishing every release twice.
+`tests/aks-build-system.py` holds the two clusters opposite: these four agree,
+gtr's eleven CronJobs in `cluster/build-system` agree, and exactly one side
+runs. When chuggy moves, one change sets `suspend: true` on gtr's eleven and
+`suspend: false` on these four (`cutover/README.md`, "Switch"). Before that,
+`cutover/trigger-once.sh` runs one line of a suspended trigger at a time for
+AKS's first release; it refuses the publish lines `contract`, `chuggy-linux`
+and `chuggy-darwin`, which would make a second GitHub release of what gtr
+makes. Track Record is built by
 hand, as on gtr: write its commit for `@track-record-commit@` in
 `runs/build-track-record-run.yaml` and create it in `chuggy-build`; the
 publish follows it. sirdocalot, which gtr does not build, is built the same
@@ -2334,15 +2342,11 @@ the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 `kratos.yaml` name to an override. Ory's UI's welcome page is a copy of gtr's
 with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
 
-**DNS.** Each of the nine is a CNAME to this cluster's tunnel, made by an
-operator with its UUID, not its name
-(["Ingress"](#ingress) says why):
-
-    for host in app mcp pool worker registry id auth grafana headlamp; do
-      cloudflared tunnel route dns <chuggy-production's tunnel UUID> "$host.chug.gy"
-    done
-
-`chug.gy` itself is the site's, which is gtr's and not moved here.
+**DNS.** Each of the nine is a proxied CNAME to this cluster's tunnel, by
+its UUID, not its name (["Ingress"](#ingress) says why). `cutover/cloudflare.py`
+writes them by Cloudflare's API and reads them back: `rehearse` routes the
+nine, and `switch` routes them, the site's `chug.gy` and `www.chug.gy`, and
+what becomes of each vteng.io name (`cutover/README.md`, "Switch").
 
 **Hydra's clients** are made on this cluster's Hydra, whose database is new,
 by an operator, each secret going into the vault without being printed
@@ -2380,8 +2384,11 @@ by an operator, each secret going into the vault without being printed
 
 Each is gtr's client of the same id, argued in
 ["Monitoring"](#monitoring) and the sections after it, with its hosts moved.
-The site keeps `https://auth.vteng.io` as its issuer until it moves here; the
-`chuggy-chug-gy` client is ready for it. Headlamp's issuer is
+They are for a Hydra whose database is new. The cutover restores gtr's
+database instead, whose clients `cutover/hydra-clients.py` moves to chug.gy,
+and copies gtr's client secrets into the vault (`cutover/README.md`, "Data").
+The site here names `https://auth.chug.gy` as its issuer
+(`cluster/aks/chug-gy/kustomization.yaml`); gtr's keeps `auth.vteng.io`. Headlamp's issuer is
 `https://auth.chug.gy`, so the AKS JWT authenticator in
 [Bootstrap](#bootstrap) names that issuer.
 
@@ -2397,7 +2404,10 @@ Secrets; after the Portal App's client secret and the recovery epoch are
 loaded, the operator adds their names there, as that file says a name is
 added after its value.
 
-**The first release**, in this order, because nothing here can enforce it:
+**The first release**, in this order, because nothing here can enforce it.
+At the cutover, steps 4 and 5 are not run: gtr's epoch comes with its
+database and its vault value, and the artifacts by `cutover/claims.sh`
+(`cutover/README.md`).
 
 1. Load every `chuggy-*` value the mapping lists, and see `chuggy-database`
    complete in `postgres-setup`.
@@ -2462,7 +2472,7 @@ added after its value.
        flux resume kustomization chuggy
 
 **The smoke test**, once DNS routes the nine here and the cutover settings
-below are made: sign in at `https://app.chug.gy`, which sends the browser to
+below are made (`cutover/README.md`, "Verify", is the whole of it): sign in at `https://app.chug.gy`, which sends the browser to
 `id.chug.gy` and GitHub and back; file a ticket; and see a member's runner
 pull its worker image through `registry.chug.gy` and take the job.
 
@@ -2474,7 +2484,8 @@ pull its worker image through `registry.chug.gy` and take the job.
 - Every GitHub App webhook URL on vteng.io moves to its chug.gy host.
 - The nine CNAMEs above.
 - The AKS JWT authenticator's issuer, `https://auth.chug.gy`.
-- The Hydra clients above, on this cluster's Hydra.
+- The Hydra clients: gtr's, restored with its database and moved to chug.gy
+  by `cutover/hydra-clients.py`.
 - Anything outside configured with one of gtr's hosts in the table above is
   pointed at its chug.gy host.
 
