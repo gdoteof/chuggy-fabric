@@ -41,13 +41,17 @@ THE CASES:
   changes; the token is never printed;
 - trigger-once.sh: the Job is the CronJob's own but for its one line, which
   is the only one triggers.sh is handed; the three publish lines that make a
-  GitHub release are refused; a dry run creates nothing.
+  GitHub release are refused; a dry run creates nothing;
+- the runbook: each CronJob its Freeze suspends is set `suspend: false` again
+  on the same cluster by the step that thaws it (Rollback on gtr, Switch on
+  AKS), since Flux does not, and Verify reads each AKS one back.
 """
 import base64
 import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -673,6 +677,27 @@ def trigger_cases(env, kubectl):
     check(out.returncode != 0, "a line the file lacks fails the Job")
 
 
+def runbook_cases():
+    # A CronJob suspended by `kubectl patch` stays suspended through a Flux
+    # resume, as its manifest does not name spec.suspend.
+    text = (CUTOVER / "README.md").read_text()
+    sections = dict(re.findall(r"^## (\w+)\n(.*?)(?=^## |\Z)", text, re.M | re.S))
+    patch = re.compile(r"kubectl --context (\w+) -n (\S+)\s+patch cronjob (\S+)\s+"
+                       r"-p '\{\"spec\":\{\"suspend\":(true|false)\}\}'")
+    suspended = {m[:3] for m in patch.findall(sections.get("Freeze", "")) if m[3] == "true"}
+    check({c for c, _, _ in suspended} == {"gtr", "aks"},
+          "the runbook's Freeze suspends CronJobs on both clusters")
+    thaws = {"gtr": "Rollback", "aks": "Switch"}
+    for ctx, ns, cronjob in sorted(suspended):
+        resumed = {m[:3] for m in patch.findall(sections.get(thaws[ctx], "")) if m[3] == "false"}
+        check((ctx, ns, cronjob) in resumed,
+              f"the runbook's {thaws[ctx]} unsuspends {ns}/{cronjob} on {ctx}")
+        if ctx == "aks":
+            verify = sections.get("Verify", "")
+            check(f"get cronjob {cronjob}" in verify and "SUSPEND False" in verify,
+                  f"the runbook's Verify reads {ns}/{cronjob} back unsuspended on aks")
+
+
 def main():
     if WORK.exists():
         shutil.rmtree(WORK)
@@ -686,9 +711,10 @@ def main():
     copy_images_cases(env, images)
     claims_cases(env)
     trigger_cases(env, kubectl)
+    runbook_cases()
     if FAILURES:
         sys.exit(f"cutover-tools: {len(FAILURES)} failed")
-    print("cutover-tools: secrets, clients, images, claims, DNS and triggers, held")
+    print("cutover-tools: secrets, clients, images, claims, DNS, triggers and the runbook, held")
 
 
 main()

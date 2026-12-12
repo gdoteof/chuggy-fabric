@@ -146,8 +146,9 @@ in this order:
        cutover/claims.sh empty aks chug-gy     chug-gy-data                 --apply
        cutover/claims.sh empty aks track-record track-record-data           --apply
 
-   Then delete `$DIR`. The seven AKS layers stay suspended until the
-   cutover. A release's migration or an Ory migrate on the empty databases
+   Then delete `$DIR`. The seven AKS layers and the two CronJobs stay
+   suspended until the cutover, whose step 2 of [Switch](#switch) starts
+   them. A release's migration or an Ory migrate on the empty databases
    would make the next restore refuse them.
 
 The rehearsal's `$DIR.times` gives each step's duration, and
@@ -204,9 +205,11 @@ maintenance page.
     kubectl --context gtr get pods -n chuggy                 # postgres-0 alone
     kubectl --context gtr get pipelineruns -A                # nothing running mid-publish
 
-Scaling `chuggy` with `--all` leaves `postgres-0`, a StatefulSet's. The two
-`patch` lines are reverted by Flux when the layers resume, which is what
-thawing wants.
+Scaling `chuggy` with `--all` leaves `postgres-0`, a StatefulSet's. Flux
+restores the replicas when the layers resume, but not the two `patch` lines:
+neither manifest names `spec.suspend`, and server-side apply leaves a field
+its manifest does not name. So every thaw sets `suspend: false` again itself:
+[Rollback](#rollback) on gtr, step 2 of [Switch](#switch) on AKS.
 
 **Stop AKS's clients** of the databases and claims the steps below replace,
 for the same reason. This is also how the rehearsal ends:
@@ -493,6 +496,12 @@ was left running so it applies the commit:
     done
     kubectl --context aks -n chuggy get jobs -w            # the migrate Job completes
     flux --context aks get kustomizations                  # every layer Ready
+    kubectl --context aks -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
+    kubectl --context aks -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
+
+The freeze suspended both CronJobs, and resuming the layers does not start
+them again ([Freeze](#freeze)). The importer waits for the migration, so it
+reads the schema the release expects.
 
 **3. DNS, by API:**
 
@@ -598,6 +607,14 @@ Every check runs at the chug.gy names, in a fresh browser profile:
    and the Job completes. A table `postgres_backup` cannot read fails it,
    naming the table.
 
+8. **Both CronJobs the freeze suspended run again:**
+
+       kubectl --context aks -n chuggy get cronjob chuggy-configuration-importer
+       kubectl --context aks -n ory    get cronjob hydra-janitor
+
+   Each shows `SUSPEND False`, and the importer a `LAST SCHEDULE` within the
+   last few minutes.
+
 Also check that `https://chuggy.vteng.io/x?y=1` answers 308 to
 `https://app.chug.gy/x?y=1`, and that `chuggy-registry.vteng.io/v2/` answers
 as `registry.chug.gy/v2/` does.
@@ -613,12 +630,15 @@ AKS half of [Freeze](#freeze)), then thaw gtr:
 
     flux --context gtr resume kustomization rig -n chuggy-git
     for layer in apps chuggy-migrate chuggy chug-gy track-record; do
-      flux --context gtr resume kustomization "$layer"   # replicas and the CronJobs' suspend return
+      flux --context gtr resume kustomization "$layer"   # replicas return
     done
+    kubectl --context gtr -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
+    kubectl --context gtr -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
     kubectl --context gtr -n sirdocalot  scale deploy --all --replicas=1
     kubectl --context gtr -n chuggy-git  scale deploy --all --replicas=1
 
-sirdocalot and the git service belong to no gtr layer. Scale them to what they
+Flux does not unsuspend the two CronJobs ([Freeze](#freeze)), hence the
+`patch` lines. sirdocalot and the git service belong to no gtr layer. Scale them to what they
 ran before the freeze, read beforehand with `kubectl get deploy`. Nothing
 written on AKS was seen by anyone.
 
