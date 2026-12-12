@@ -5,8 +5,9 @@ Cloudflare's API (cutover/README.md, "Switch").
     cloudflare.py rehearse|switch|rollback --aks-tunnel <uuid> --gtr-tunnel <uuid> [--apply]
 
 The token is read from CLOUDFLARE_API_TOKEN and never printed; it needs
-Zone:DNS:Edit and Zone:Dynamic Redirect:Edit (Single Redirect rules) on
-chug.gy and vteng.io. Each name is a proxied CNAME to `<uuid>.cfargotunnel.com`,
+Zone Read and DNS Write on chug.gy and vteng.io, and Dynamic URL Redirects
+Write (Single Redirect rules) on vteng.io: the Key Vault's
+`cloudflare-token-cutover` (infra/cloudflare). Each name is a proxied CNAME to `<uuid>.cfargotunnel.com`,
 by the tunnel's UUID, which is what `cloudflared tunnel route dns` writes and
 which this writes by API instead, so it can be read back, rolled back and
 tested.

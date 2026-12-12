@@ -96,8 +96,8 @@ Each of these holds before the cutover is scheduled:
    contexts for both clusters, and an Azure sign-in that can push the
    repositories `copy-images.sh` copies (the operator's own, not a
    workload's). It also means `crane`, `CLOUDFLARE_API_TOKEN` set to the Key Vault's
-   `cloudflare-token-cutover` (Zone Read, DNS Write and Dynamic URL Redirects
-   Write on chug.gy and vteng.io; infra/cloudflare), and
+   `cloudflare-token-cutover` (Zone Read and DNS Write on chug.gy and
+   vteng.io, Dynamic URL Redirects Write on vteng.io; infra/cloudflare), and
    admin on both GitHub Apps' settings.
 6. **A rehearsal has passed every check in ["Verify"](#verify)** on the
    chug.gy names, then been emptied again

@@ -27,3 +27,9 @@ variable "cutover_zones" {
     error_message = "cutover_zones names chug.gy and vteng.io, each by its 32-hex zone ID."
   }
 }
+
+variable "personal_token_admin" {
+  description = "The second account's token administrator, the Key Vault secret cloudflare-token-admin-personal. Given as TF_VAR_personal_token_admin, never in a file."
+  type        = string
+  sensitive   = true
+}
