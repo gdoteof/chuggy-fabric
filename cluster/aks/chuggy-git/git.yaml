@@ -91,7 +91,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: git-http
-          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:@CHUGGY_GIT_COMMIT@
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:f78bda048344f4856a37126142bd1af28ad562c2
           imagePullPolicy: IfNotPresent
           command: [nginx, -e, /dev/stderr, -g, "daemon off;"]
           ports:
@@ -130,7 +130,7 @@ spec:
         # on. The socket of a container that exited is still on the volume,
         # and fcgiwrap will not bind over it.
         - name: fcgiwrap
-          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:@CHUGGY_GIT_COMMIT@
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:f78bda048344f4856a37126142bd1af28ad562c2
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
