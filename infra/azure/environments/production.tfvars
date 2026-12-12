@@ -19,6 +19,13 @@ builder_amd64_vm_size = "Standard_D4as_v7"
 builder_amd64_zones   = ["1", "2", "3"]
 builder_max_count     = 3
 
+# Hosted workers, on AMD in every zone, scaled to none between runs. A
+# worker's limit is four cores and 4GiB, so a node runs one at full speed and
+# several that wait on tests.
+worker_amd64_vm_size = "Standard_D4as_v7"
+worker_amd64_zones   = ["1", "2", "3"]
+worker_max_count     = 3
+
 # gtr runs Postgres 18.3, so the move is a dump and restore. Burstable, two
 # cores and 4GiB: over two weeks gtr's Postgres peaked at 0.9GiB and 0.4
 # cores, and 0.4 of a core is what a B2s sustains without spending the

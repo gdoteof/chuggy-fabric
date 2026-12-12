@@ -123,6 +123,11 @@ Azure role assignment the account layer makes; anyone else needs one too.
     and `builder_max_count` nodes. They carry the label and taint gtr's build
     runs select and tolerate (`chuggy.dev/node-role=builder`), so nothing else
     lands on them. Both span zones 1 to 3.
+  - A pool for hosted workers, `workeramd64`, on AMD across zones 1 to 3,
+    which scales between none and `worker_max_count` nodes. It is x86 for
+    worker images, which are amd64 alone before 0.62, and carries no taint:
+    the scheduler selects it by architecture (`kubernetes.io/arch=amd64`),
+    and the core pool is Arm.
   - Sign-in through Entra with Azure RBAC, and workload identity.
   - An API that admits operators' addresses alone, and, by AKS, the
     cluster's own outbound address.
@@ -207,6 +212,7 @@ List prices in Central US, before credits:
 | AKS control plane, Standard tier | $2.40 |
 | Core nodes, 2 to 6 | about $3.00 each: $2.35 for a `D2ps_v7` and $0.65 for its 128 GiB Premium OS disk |
 | Build pools | nothing when idle; about $0.22 an hour a node while building, its OS disk included |
+| Hosted workers' pool | nothing when idle; about $0.22 an hour a node while a worker runs, its OS disk included |
 | Key Vault, storage | cents |
 | Milestone and backup records and alerts | cents: the endpoint and rules are free, the records a few KB a day, and each alert rule about $0.02 |
 
@@ -221,7 +227,7 @@ List prices in Central US, before credits:
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | Container Registry Repository Writer on `staging/` alone (`registry-pushes.json`) |
 | `release-publish` | `chuggy-publish/release-publisher` | Container Registry Repository Reader on `staging/`, and Writer on the release repositories `registry-pushes.json` lists |
-| `registry-front` | `chuggy-registry/registry-public` | none yet; Repository Reader on the repositories members' runners pull, once the front names them |
+| `registry-front` | `chuggy-registry/registry-public` | Container Registry Repository Reader on `chuggy/chat`, `chuggy/worker`, `chuggy/worker-generic` and `chuggy/worker-runtime` alone (`registry.tf`), the repositories the root README names for the front |
 | `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; `chuggy-production records writer` on the spend check's data collection rule, `Microsoft.Insights/Telemetry/Write` alone, which sends records by it and reads nothing |
 | `postgres-backup` | `postgres-backup/postgres-backup` | `chuggy-production records writer` on the backup's data collection rule, and no other: it sends the record of a run's copy, and reads nothing |
 
