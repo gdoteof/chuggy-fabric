@@ -95,7 +95,11 @@ cleanup() {
 }
 [ -z "$apply" ] || trap cleanup EXIT
 
-listing='cd /claim && find . -path ./lost+found -prune -o -print | sed "s/^/path /" | sort && find . -path ./lost+found -prune -o -type f -exec sha256sum {} + | sort -k 2'
+# Hashed in batches xargs keeps small: busybox's `find -exec {} +` makes one
+# command line past the limit for a claim of many files (chuggy-artifacts,
+# 707259 at the rehearsal) and skips those it could not run, and pipefail
+# makes any such failure the listing's.
+listing='set -o pipefail && cd /claim && find . -path ./lost+found -prune -o -print | sed "s/^/path /" | sort && find . -path ./lost+found -prune -o -type f -print0 | xargs -0 -r -n 256 sha256sum | sort -k 2 && sleep 5'
 contents="find /claim -mindepth 1 -maxdepth 1 ! -name lost+found"
 
 [ -n "$apply" ] || echo "# dry run: --apply runs it"
@@ -123,7 +127,11 @@ if [ -n "$apply" ]; then
   held=$(eval "$(k "$to") exec $POD -- $contents")
   [ -z "$held" ] || refuse "$to: $ns/$claim is not empty: $(echo "$held" | head -n 5 | tr '\n' ' ')(claims.sh empty)"
 fi
-step "$(k "$from") exec $POD -- tar -C /claim -cf - --exclude=./lost+found . | $(k "$to") exec -i $POD -- tar -C /claim -xf -"
+# The sender is held open after tar: an exec whose command exits as its last
+# bytes are sent can lose them (at the rehearsal, track-record-data arrived
+# 0.7 MB short, as `tar: short read`, by both of kubectl's transports), and
+# held open it arrived whole each time.
+step "$(k "$from") exec $POD -- sh -c 'tar -C /claim -cf - --exclude=./lost+found . && sleep 5' | $(k "$to") exec -i $POD -- tar -C /claim -xf -"
 work=$(mktemp -d)
 step "$(k "$from") exec $POD -- sh -c '$listing' >$work/from"
 step "$(k "$to") exec $POD -- sh -c '$listing' >$work/to"
