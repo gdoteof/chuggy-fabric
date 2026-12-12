@@ -550,13 +550,23 @@ def images_cases(env):
         {"image": f"chuggyprod.azurecr.io/chuggy/api@sha256:{a1}"},
         {"env": [{"name": "CHUG_SCHEDULER_OFFERED_IMAGES", "value": json.dumps(
             [{"image": f"registry.chuggy.internal/chuggy/worker@sha256:{w1}"},
-             {"image": f"registry.chuggy.internal/chuggy/worker@sha256:{w3}"}])}]}]}}]}))
+             {"image": f"registry.chuggy.internal/chuggy/worker@sha256:{w3}"}])}]}]}},
+        # A workload by tag alone, beside a publish pod's expected one in the
+        # same file: each is reported with its own object and field.
+        {"kind": "Pod", "metadata": {"namespace": "chuggy-publish", "name": "publish-chuggy-release-x-publish-pod"},
+         "spec": {"containers": [{"env": [{"name": "API_IMAGE", "value": "registry.chuggy.internal/chuggy/api"}]}]}},
+        {"kind": "Deployment", "metadata": {"namespace": "chuggy", "name": "chuggy-api"},
+         "spec": {"template": {"spec": {"containers": [{"image": "registry.chuggy.internal/chuggy/api"}]}}}}]}))
     done = subprocess.run([sys.executable, CUTOVER / "images.py", d / "workloads.json", d / "aks-workloads.json",
                            d / "release", d / "chuggy.sql"], capture_output=True, text=True)
     want = sorted([f"chuggy/worker@sha256:{w1}", f"chuggy/worker@sha256:{w2}", f"chuggy/worker@sha256:{w3}",
                    f"chuggy/worker-generic@sha256:{g1}", f"chuggy/worker-runtime@sha256:{r1}"])
     check(done.returncode == 0 and done.stdout.split() == want, f"images.py lists each image once: {done.stdout}")
     check("chuggy/chat:latest" in done.stderr, "a reference by tag alone is reported")
+    check("scheduler.yaml:2\n" in done.stderr, f"a tag-alone reference in a text file names its line: {done.stderr}")
+    check("Pod chuggy-publish/publish-chuggy-release-x-publish-pod .spec.containers.0.env.0.value" in done.stderr
+          and "Deployment chuggy/chuggy-api .spec.template.spec.containers.0.image" in done.stderr,
+          f"each tag-alone reference in a workloads list names its own object and field: {done.stderr}")
     done = subprocess.run([sys.executable, CUTOVER / "images.py", ROOT / "cluster/chuggy"], capture_output=True, text=True)
     check(any(l.startswith("chuggy/worker-generic@sha256:") for l in done.stdout.split()),
           "over cluster/chuggy, worker-generic is listed")
