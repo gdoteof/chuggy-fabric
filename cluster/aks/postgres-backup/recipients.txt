@@ -2,3 +2,6 @@
 # private key is held offline and never in the cluster (README.md, "Postgres
 # backup"). Until a key is listed below, encrypt.sh refuses to seal a copy and
 # the daily backup fails.
+
+# Geoff's, made offline on 2026-12-12.
+age1zcyqj6xjmpzyh2y46t8rpuna0vyju9874u6f0p79wffax3p7lewqdh3hg7
