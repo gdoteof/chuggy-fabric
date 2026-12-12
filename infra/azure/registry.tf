@@ -57,8 +57,26 @@ resource "azurerm_role_assignment" "kubelet_acr_pull" {
 # role grants, as Azure defines the role, is allowed only on the named
 # repositories. A role that gained an action outside the condition's reach, a
 # control-plane one, stops the plan.
+#
+# The read-only front members' runners and chat hosts pull through
+# (cluster/aks/registry-public/) reads, as `registry-front`, the repositories
+# README.md's table for it names ("The read-only registry front"), and
+# writes none.
 locals {
   registry_pushes = jsondecode(file("${path.module}/registry-pushes.json"))
+
+  registry_access = merge(local.registry_pushes, {
+    registry-front = {
+      account = "chuggy-registry/registry-public"
+      source  = "registry.tf"
+      read = [
+        "chuggy/chat",
+        "chuggy/worker",
+        "chuggy/worker-generic",
+        "chuggy/worker-runtime",
+      ]
+    }
+  })
 
   registry_roles = {
     read  = "Container Registry Repository Reader"
@@ -66,11 +84,12 @@ locals {
   }
 
   registry_grants = merge([
-    for identity, lists in local.registry_pushes : {
+    for identity, lists in local.registry_access : {
       for access in ["read", "write"] : "${identity}-${access}" => {
         identity     = identity
         access       = access
         repositories = lists[access]
+        source       = lookup(lists, "source", "registry-pushes.json")
       } if length(lookup(lists, access, [])) > 0
     }
   ]...)
@@ -90,7 +109,7 @@ resource "azurerm_role_assignment" "registry_repositories" {
   role_definition_name = local.registry_roles[each.value.access]
   principal_id         = azurerm_user_assigned_identity.workload[each.value.identity].principal_id
   principal_type       = "ServicePrincipal"
-  description          = "${each.value.access} on ${join(", ", each.value.repositories)} (registry-pushes.json)"
+  description          = "${each.value.access} on ${join(", ", each.value.repositories)} (${each.value.source})"
 
   condition_version = "2.0"
   condition = join("\n", [
@@ -111,13 +130,13 @@ resource "azurerm_role_assignment" "registry_repositories" {
   ])
 
   lifecycle {
-    # The file names, beside each identity, the account it is federated
+    # The grants name, beside each identity, the account it is federated
     # with: a grant whose identity is not that account's, the build's and the
     # publisher's swapped, stops the plan rather than letting a build write a
     # release.
     precondition {
-      condition     = local.registry_pushes[each.value.identity].account == "${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}"
-      error_message = "registry-pushes.json names ${local.registry_pushes[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."
+      condition     = local.registry_access[each.value.identity].account == "${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}"
+      error_message = "The grants name ${local.registry_access[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."
     }
 
     precondition {

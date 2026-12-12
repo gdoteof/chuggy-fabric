@@ -41,8 +41,7 @@ locals {
     }
     # The read-only registry front members' runners and chat hosts pull
     # through, as on gtr: the registry itself is private to the cluster.
-    # Granted Repository Reader on the repositories runners pull, once the
-    # front names them.
+    # Repository Reader on the repositories runners pull (registry.tf).
     registry-front = {
       namespace       = "chuggy-registry"
       service_account = "registry-public"
