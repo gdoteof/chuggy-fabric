@@ -1,0 +1,9 @@
+{
+  "account": "chuggy-registry/registry-public",
+  "read": [
+    "chuggy/chat",
+    "chuggy/worker",
+    "chuggy/worker-generic",
+    "chuggy/worker-runtime"
+  ]
+}

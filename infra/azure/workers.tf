@@ -1,9 +1,10 @@
 # Hosted workers: chuggy's scheduler runs a project's work here when the
 # project chose this cluster over its members' own runners. A worker runs
-# code an agent wrote, so nothing else shares its node: the pool is tainted,
-# and only worker and session pods carry the toleration, which AKS's chuggy
-# layer adds to them in `chuggy-work` along with a selector for this pool's
-# label. The pool is x86 because worker images before 0.62 are amd64 alone.
+# code an agent wrote, so no workload but the per-node DaemonSets shares its
+# node: the pool is tainted, and of the cluster's workloads only worker and
+# session pods carry the toleration, which an admission policy in AKS's
+# chuggy layer adds to them in `chuggy-work` along with a selector for this
+# pool's label. The pool is x86 because worker images before 0.62 are amd64 alone.
 # It scales to none between runs.
 resource "azurerm_kubernetes_cluster_node_pool" "worker_amd64" {
   name = "workeramd64"
