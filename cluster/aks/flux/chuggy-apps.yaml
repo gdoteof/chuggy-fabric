@@ -1,6 +1,6 @@
 # What cluster/aks/chuggy-apps/ declares: the namespaces chuggy runs in, what
-# beside the release gtr's `apps` layer applies for it, and the source the
-# release is read from.
+# beside the release gtr's `apps` layer applies for it, the source the
+# release is read from, and the hosted workers' admission policies.
 #
 # NO `dependsOn`. The claim waits for its class, which `platform` makes, by
 # staying Pending, and its first pod waits on it.

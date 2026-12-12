@@ -15,7 +15,9 @@
 #     (../registry-public/): the pool plane's image hosts and the API's pool
 #     registry host name it.
 #   - Hosted workers run on the worker pool: the scheduler places them by
-#     CHUG_SCHEDULER_WORKER_NODE_SELECTOR. Its image settings are gtr's.
+#     CHUG_SCHEDULER_WORKER_NODE_SELECTOR. Its image settings are gtr's;
+#     ../chuggy-apps/workers.yaml adds the pool's toleration to its pods and
+#     names their images under the Container Registry.
 #   - Two copies, one in each of two zones, of the pool plane, the console
 #     and the scheduler, each with a disruption budget (../chuggy-apps/
 #     disruption.yaml). The api, the ticket service, the finalizer and the
