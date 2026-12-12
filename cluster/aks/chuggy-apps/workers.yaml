@@ -1,0 +1,163 @@
+# Hosted workers on the worker pool, `workeramd64` (infra/azure/workers.tf):
+# x86 nodes labelled `chuggy.dev/node-role=worker` and tainted
+# `chuggy.dev/node-role=worker:NoSchedule`, because a worker runs code an agent
+# wrote and nothing else is to be placed beside one.
+#
+# WHO MAKES A WORKER. chuggy's scheduler creates every worker and session pod
+# in `chuggy-work` with its own token (CHUG_SCHEDULER_CLUSTER_TOKEN_FILE, its
+# projected service account token), so the request's user is
+# `system:serviceaccount:chuggy:chuggy-scheduler`. The pod's own service account,
+# `chuggy-worker`, is not the creator. The scheduler sets the pool's node
+# selector (../flux/chuggy.yaml) and has no setting for a toleration, so the
+# toleration is added here.
+#
+# WHAT ITS PODS PULL. The scheduler's image settings name
+# `registry.chuggy.internal/...` inside text values that worker admissions
+# rewrite, and AKS's nodes do not resolve that host. So the host is rewritten
+# in each pod rather than in those values. The repository and digest stay as
+# they are, so the Container Registry has to hold every image a worker can be
+# handed (README.md, "chuggy on AKS").
+#
+# WHAT IS NOT REFUSED. A toleration with no key and `Exists` tolerates every
+# taint. AKS's own DaemonSets carry one, and the validating policy refuses
+# only a toleration that names `chuggy.dev/node-role`. Nothing AKS runs names
+# it, so the policy exempts nothing. A toleration of the same key for another
+# value, such as the builders' `builder`, is not refused either.
+---
+# Changes only the pods the scheduler creates in `chuggy-work`. It keeps every
+# toleration a pod already carries and appends the pool's, unless an equal one
+# is already there. It rewrites each image under `registry.chuggy.internal/`
+# in containers, init containers and ephemeral containers. The API server
+# refuses ephemeral containers on create, so that term only keeps the rule
+# whole.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: chuggy-hosted-workers
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: chuggy-work }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: created-by-the-scheduler
+      expression: request.userInfo.username == "system:serviceaccount:chuggy:chuggy-scheduler"
+  variables:
+    - name: from
+      expression: '"registry.chuggy.internal/"'
+    - name: to
+      expression: '"${REGISTRY_LOGIN_SERVER}/"'
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.tolerations)
+          ? [JSONPatch{op: "add", path: "/spec/tolerations", value: [
+              Object.spec.tolerations{key: "chuggy.dev/node-role", operator: "Equal", value: "worker", effect: "NoSchedule"}]}]
+          : object.spec.tolerations.exists(t,
+              has(t.key) && t.key == "chuggy.dev/node-role"
+              && has(t.operator) && t.operator == "Equal"
+              && has(t.value) && t.value == "worker"
+              && has(t.effect) && t.effect == "NoSchedule")
+          ? []
+          : [JSONPatch{op: "add", path: "/spec/tolerations/-", value:
+              Object.spec.tolerations{key: "chuggy.dev/node-role", operator: "Equal", value: "worker", effect: "NoSchedule"}}]
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.containers.transformList(i, c, c.image.startsWith(variables.from),
+            JSONPatch{op: "replace", path: "/spec/containers/" + string(i) + "/image",
+              value: variables.to + c.image.substring(size(variables.from))})
+          + (has(object.spec.initContainers) ? object.spec.initContainers : []).transformList(i, c,
+            c.image.startsWith(variables.from),
+            JSONPatch{op: "replace", path: "/spec/initContainers/" + string(i) + "/image",
+              value: variables.to + c.image.substring(size(variables.from))})
+          + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : []).transformList(i, c,
+            c.image.startsWith(variables.from),
+            JSONPatch{op: "replace", path: "/spec/ephemeralContainers/" + string(i) + "/image",
+              value: variables.to + c.image.substring(size(variables.from))})
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: chuggy-hosted-workers
+spec:
+  policyName: chuggy-hosted-workers
+---
+# Only the scheduler's pods tolerate the pool's taint. A pod tolerates it when
+# a toleration names `chuggy.dev/node-role` with `Exists`, or with `worker` and
+# no other operator, for NoSchedule or for every effect.
+#   - A pod created with it is refused unless it is in `chuggy-work` and the
+#     scheduler created it.
+#   - A pod update that adds it is refused. One that keeps it is admitted, so
+#     whoever labels or finalizes a worker is not refused.
+#   - A Deployment, StatefulSet, DaemonSet, Job or CronJob whose pod template
+#     carries it is refused in every namespace. Its controller would create
+#     the pods as itself, and the first rule refuses those pods anyway.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: chuggy-hosted-workers-toleration
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+  variables:
+    - name: pod
+      expression: >-
+        request.resource.resource == "pods" ? object.spec
+        : request.resource.resource == "cronjobs" ? object.spec.jobTemplate.spec.template.spec
+        : object.spec.template.spec
+    - name: tolerates
+      expression: >-
+        has(variables.pod.tolerations) && variables.pod.tolerations.exists(t,
+          has(t.key) && t.key == "chuggy.dev/node-role"
+          && ((has(t.operator) && t.operator == "Exists") || (has(t.value) && t.value == "worker"))
+          && (!has(t.effect) || t.effect == "" || t.effect == "NoSchedule"))
+    - name: toleratedBefore
+      expression: >-
+        request.operation == "UPDATE" && request.resource.resource == "pods"
+        && has(oldObject.spec.tolerations) && oldObject.spec.tolerations.exists(t,
+          has(t.key) && t.key == "chuggy.dev/node-role"
+          && ((has(t.operator) && t.operator == "Exists") || (has(t.value) && t.value == "worker"))
+          && (!has(t.effect) || t.effect == "" || t.effect == "NoSchedule"))
+  validations:
+    - expression: >-
+        !variables.tolerates || request.resource.resource == "pods"
+      messageExpression: >-
+        "a " + request.kind.kind + "'s pods are created by its controller, and only pods the scheduler creates in chuggy-work tolerate chuggy.dev/node-role=worker"
+    - expression: >-
+        !variables.tolerates || request.resource.resource != "pods"
+        || variables.toleratedBefore
+        || (request.operation == "CREATE" && request.namespace == "chuggy-work"
+          && request.userInfo.username == "system:serviceaccount:chuggy:chuggy-scheduler")
+      message: >-
+        only a pod the scheduler (chuggy/chuggy-scheduler) creates in chuggy-work
+        tolerates chuggy.dev/node-role=worker; the worker pool's nodes are for
+        hosted workers alone
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: chuggy-hosted-workers-toleration
+spec:
+  policyName: chuggy-hosted-workers-toleration
+  validationActions: [Deny]

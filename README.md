@@ -2058,7 +2058,8 @@ chuggy's control plane runs here in three layers, in this order:
 `chuggy-apps` is what gtr's `apps` layer applies for chuggy beside the
 release: the `chuggy` namespace, `chuggy-work` and the control plane's
 NetworkPolicies (gtr's files), the `chuggy-artifacts` claim, the disruption
-budgets, and the OCIRepository `chuggy-release`. The other two are gtr's
+budgets, and the OCIRepository `chuggy-release`. It also holds the hosted
+workers' admission policies, which are AKS's own. The other two are gtr's
 layers read from that source, with what AKS changes written over the release
 in `cluster/aks/flux/chuggy-migrate.yaml` and `cluster/aks/flux/chuggy.yaml`,
 each of whose headers lists its changes. Nothing of a release is written in
@@ -2102,9 +2103,47 @@ as Loki writes its chunks, would let them spread over zones and run more than
 one copy each; that is a change to kasofsk/chuggy's artifact store, not to
 this repository.
 
-**Hosted workers** run on the worker pool:
+**Hosted workers** run on the worker pool, `workeramd64`
+(`infra/azure/workers.tf`). A worker runs code an agent wrote, so the pool's
+nodes are tainted `chuggy.dev/node-role=worker:NoSchedule`. Only worker and
+session pods tolerate the taint. On such a node, a worker shares the node
+only with other workers and session pods, and with node DaemonSets, which
+tolerate every taint with a toleration that names no key.
 `CHUG_SCHEDULER_WORKER_NODE_SELECTOR` is `{"chuggy.dev/node-role":"worker"}`.
-The scheduler's image settings are gtr's.
+The scheduler has no toleration setting, so `cluster/aks/chuggy-apps/workers.yaml`
+does the rest at admission:
+
+- A MutatingAdmissionPolicy acts on pods the scheduler's account,
+  `system:serviceaccount:chuggy:chuggy-scheduler`, creates in `chuggy-work`,
+  and on no other pods. It appends the pool's toleration to whatever
+  tolerations the pod carries, unless an equal one is already there. It also
+  rewrites `registry.chuggy.internal/` to `${REGISTRY_LOGIN_SERVER}/` in every
+  container's, init container's and ephemeral container's image. The
+  repository and digest are left as they are.
+- A ValidatingAdmissionPolicy refuses a toleration of
+  `chuggy.dev/node-role=worker` (by `worker` or by `Exists` on the key)
+  anywhere else. It refuses a pod outside `chuggy-work` that carries it, and
+  a pod in `chuggy-work` that carries it unless the scheduler created it. It
+  refuses a pod update that adds it. It refuses a Deployment, StatefulSet,
+  DaemonSet, Job or CronJob whose pod template carries it, in any namespace,
+  because their controllers create pods as themselves. It exempts nothing.
+  Nothing AKS runs names the key, and AKS's DaemonSets tolerate every taint
+  with an empty-key toleration, which the policy does not refuse.
+
+**A node comes up for a pending worker** because the pool scales from none. A
+worker pod that fits no node stays Pending. The cluster autoscaler reads its
+selector and the toleration the policy added, sees that a `workeramd64` node
+would take it, and adds one. The autoscaler takes the node away again once no
+worker is left on it.
+
+**The images a worker can be handed must be in the Container Registry**,
+under the same repository and digest as on gtr. The scheduler's image settings
+(`CHUG_SCHEDULER_OFFERED_IMAGES` and the others) are gtr's and name
+`registry.chuggy.internal/`, which AKS's nodes do not resolve. Worker
+admissions rewrite those values, so renaming them in the files would go
+stale. The pods are rewritten instead. The cutover copies the images in use
+into the registry, and AKS's publish writes the later ones there. A digest
+missing from the registry leaves its worker unable to pull.
 
 **Hostnames.** Everything public here is on chug.gy, through this cluster's
 tunnel (`cluster/aks/tunnel/config.yaml`), and `aks-entry-point` holds the
