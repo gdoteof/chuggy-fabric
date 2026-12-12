@@ -48,11 +48,17 @@ Each of these holds before the cutover is scheduled:
    `chug-gy` and `track-record` run the digests gtr's files name, and AKS's
    core nodes are arm64, so each must be built for both platforms
    (["gtr's services on AKS"](../README.md#gtrs-services-on-aks)). A build on
-   gtr is amd64 alone: if gtr has admitted one since, build that commit here,
-   copy it into gtr's registry and pin it. Each prints `amd64,arm64`:
+   gtr is amd64 alone, and gtr's `chug-gy-admit` runs until the switch
+   commit: if it has admitted one since, build that commit here, copy it into
+   gtr's registry and pin it. With `crane` signed in to the registry ("Data:
+   images" gives the line), each of the three prints `amd64,arm64`, here and
+   again in [Verify](#verify):
 
        grep -ohE '[a-z-]+/[a-z-]+@sha256:[0-9a-f]{64}' cluster/chug-gy/chug-gy.yaml cluster/track-record/track-record.yaml |
-         while read -r ref; do crane manifest "$ACR/$ref" | jq -r '[.manifests[]?.platform.architecture] | join(",")'; done
+         while read -r ref; do
+           printf '%s ' "$ref"
+           crane manifest "$ACR/$ref" | jq -r 'if .manifests then [.manifests[].platform.architecture] | join(",") else "NOT AN INDEX" end' || echo "NOT READ"
+         done
 2. **AKS has built and published its first release** and every image a
    publish line names. AKS's triggers are suspended
    (["The build system"](../README.md#the-build-system)), so the operator
@@ -658,7 +664,9 @@ Every check runs at the chug.gy names, in a fresh browser profile:
    and the Job completes. A table `postgres_backup` cannot read fails it,
    naming the table.
 
-8. **Both CronJobs the freeze suspended run again:**
+8. **The site's and Track Record's images are built for both platforms**,
+   in the tree at the switch commit: the check in [Before](#before), item 1.
+9. **Both CronJobs the freeze suspended run again:**
 
        kubectl --context aks -n chuggy get cronjob chuggy-configuration-importer
        kubectl --context aks -n ory    get cronjob hydra-janitor

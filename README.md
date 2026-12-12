@@ -1968,9 +1968,10 @@ ServiceMonitor and dashboard from `cluster/apps/`, which `monitoring` leaves
 to it. The core nodes are arm64, so gtr's files name digests built here for
 both platforms, and copied into gtr's registry so that gtr runs the same
 ones. A build on gtr is amd64 alone: until the switch resumes this cluster's
-`chug-gy-admit`, a new commit of the site built on gtr names a digest whose
-pod does not start here, and Track Record's is built by hand ([The build
-system](#the-build-system)). sirdocalot's own `deploy/` names an image no
+`chug-gy-admit`, a new build of the site on gtr is admitted by gtr's, which
+moves both of the site's images back to amd64
+(`cluster/aks/chug-gy/kustomization.yaml` says why it does not otherwise).
+Track Record's is built by hand ([The build system](#the-build-system)). sirdocalot's own `deploy/` names an image no
 registry holds and gtr's host, so `cluster/aks/sirdocalot/` is AKS's own; its
 image is built by hand from `runs/build-sirdocalot-run.yaml`, and its tag is
 the commit, which a publish writes once and does not move. Its database and

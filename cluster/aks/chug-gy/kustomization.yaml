@@ -6,11 +6,16 @@
 # ITS IMAGES ARE THE DIGESTS gtr's FILE NAMES, built here for both platforms
 # (the docs at kasofsk/chuggy-docs e5c691a, the site at kasofsk/chug.gy
 # 1ba8816) and copied into gtr's registry, so both clusters run the same
-# images. Until the switch, gtr's `chug-gy-admit` admits gtr's builds, which
-# are amd64 alone: a new commit of either built on gtr names a digest whose
-# pod does not start here (cutover/README.md, "Before"). Once the switch
-# resumes this cluster's `chug-gy-admit` (../build-system/), every digest it
-# writes is built for both.
+# images. Until the switch, gtr's `chug-gy-admit` runs, and would move both
+# back to gtr's newest builds, amd64 alone, but for one thing: the branch it
+# would use, `admit/chug-gy-91e90766bff0`, is there with its pull request
+# merged, so it leaves it alone. That branch, and
+# `admit/chug-gy-8b3f86863885`, are kept until the switch. A new build of the
+# site on gtr makes a new branch, and its pull request moves both images back
+# to amd64, which does not start here; a new build of the docs alone is not
+# admitted at all. cutover/README.md, "Before", checks for either. Once the
+# switch resumes this cluster's `chug-gy-admit` (../build-system/), every
+# digest it writes is built for both.
 #
 # ITS DATA IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
 # services on AKS", gives: the claim is made empty.
