@@ -49,7 +49,8 @@ and each is held:
   reads. A grant built any other way (an expression, a second entry, a role
   swapped, a condition loosened) is refused rather than parsed.
 - Nothing else in `infra/azure` names the front's identity but its client-id
-  output, and no override or `.tf.json` file sits beside `registry.tf` to
+  output, nothing reaches the workload identities but by name or through the
+  two loops that make them and their grants, and no override or `.tf.json` file sits beside `registry.tf` to
   change it unseen.
 
 WHAT THIS CANNOT SEE: that the grant Terraform applied is the one in
@@ -253,6 +254,23 @@ if overriding:
 front_identity = 'azurerm_user_assigned_identity.workload["registry-front"]'
 if everywhere.count(front_identity) != 1:
     refuse(f"infra/azure names {front_identity} {everywhere.count(front_identity)} times; once is outputs.tf's client id, and a grant to it goes through registry.tf's for_each alone")
+# A grant that loops over every workload identity reaches the front without
+# naming it. So the identities are reached by name everywhere, but in the two
+# places that loop over them by design: the federated credentials, and the
+# grants above, held whole.
+LOOPED = {
+    "azurerm_user_assigned_identity.workload[each.key].id",
+    "azurerm_user_assigned_identity.workload[each.value.identity].principal_id",
+}
+for reference in re.findall(r"azurerm_user_assigned_identity\.workload\b[^\s,)}]*", everywhere):
+    if not re.fullmatch(r'azurerm_user_assigned_identity\.workload\["[a-z0-9-]+"\]\.[a-z_]+', reference) and reference not in LOOPED:
+        refuse(f"infra/azure reaches the workload identities as {reference}, not one by name; a grant made that way reaches the front unseen")
+for reference in LOOPED:
+    if everywhere.count(reference) != 1:
+        refuse(f"infra/azure has {reference} {everywhere.count(reference)} times, not once")
+looping = len(re.findall(r"^\s*for_each\s*=\s*local\.workload_identities\s*$", everywhere, re.M))
+if looping != 2 or "local.workload_identities :" in everywhere or "values(local.workload_identities" in everywhere or "keys(local.workload_identities" in everywhere:
+    refuse("infra/azure loops over local.workload_identities somewhere but the identities and their federated credentials")
 for name, text, where in [
     ("registry_front", everywhere, "infra/azure"),
     ("registry_access", everywhere, "infra/azure"),
