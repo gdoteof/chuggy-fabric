@@ -123,9 +123,13 @@ EOF
 }
 
 for administrator in $administrators; do
+  # Made before the pipe, where set -e stops on a failure: an empty
+  # --overrides would run the image's own python3 on the token.
+  spec=$(overrides "${administrator#*:}")
+  [ -n "$spec" ] || { echo "no pod spec for ${administrator%%:*}: refusing to send it" >&2; exit 1; }
   token "${administrator%%:*}" |
     kubectl --kubeconfig "$kubeconfig" --namespace default \
       run "cloudflare-admit-operators-$(date +%s)-$RANDOM" \
       --image="$image" --restart=Never --rm --stdin --quiet \
-      --overrides="$(overrides "${administrator#*:}")"
+      --overrides="$spec"
 done
