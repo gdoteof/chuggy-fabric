@@ -41,11 +41,16 @@ and each is held:
 - `infra/azure/registry-front.json`, the grant Terraform reads for the
   front's identity, is its account and a read of exactly the repositories the
   README's row names, and nothing else: no write, no other key.
-- `infra/azure/registry.tf` uses that file as the front's only grant, and
-  maps `read` to Container Registry Repository Reader and `write` to Writer,
-  as the text `terraform fmt` writes. A grant built any other way, an
-  expression, a second entry overriding the first, a role swapped, is
-  refused rather than parsed.
+- `infra/azure/registry.tf` uses that file as the front's only entry, maps
+  `read` to Container Registry Repository Reader and `write` to Writer, and
+  makes every grant through one local and one role assignment, held whole as
+  `terraform fmt` writes them: their condition, their principal, and the
+  precondition that stops a plan granting the front more than that file's
+  reads. A grant built any other way (an expression, a second entry, a role
+  swapped, a condition loosened) is refused rather than parsed.
+- Nothing else in `infra/azure` names the front's identity but its client-id
+  output, and no override or `.tf.json` file sits beside `registry.tf` to
+  change it unseen.
 
 WHAT THIS CANNOT SEE: that the grant Terraform applied is the one in
 these files, and that the role's condition holds it to them; that the pool plane
@@ -147,6 +152,80 @@ if set(granted) != REPOSITORIES:
 if "registry-front" in json.loads((root / "infra/azure/registry-pushes.json").read_text()):
     refuse("infra/azure/registry-pushes.json has an entry for the front, beside registry-front.json")
 
+# Every grant, the front's among them, is made by this local and this
+# resource, held whole: which identity gets which role on which repositories,
+# by whole name or by prefix, under which condition, and the preconditions
+# that stop a plan granting the front more than registry-front.json's reads.
+# A change to either is a change to this test.
+GRANTS = (
+    '  registry_grants = merge([\n'
+    '    for identity, lists in local.registry_access : {\n'
+    '      for access in ["read", "write"] : "${identity}-${access}" => {\n'
+    '        identity     = identity\n'
+    '        access       = access\n'
+    '        repositories = lists[access]\n'
+    '        source       = lookup(lists, "source", "registry-pushes.json")\n'
+    '      } if length(lookup(lists, access, [])) > 0\n'
+    '    }\n'
+    '  ]...)\n'
+)
+ASSIGNMENT = (
+    'resource "azurerm_role_assignment" "registry_repositories" {\n'
+    '  for_each = local.registry_grants\n'
+    '\n'
+    '  scope                = azurerm_container_registry.main.id\n'
+    '  role_definition_name = local.registry_roles[each.value.access]\n'
+    '  principal_id         = azurerm_user_assigned_identity.workload[each.value.identity].principal_id\n'
+    '  principal_type       = "ServicePrincipal"\n'
+    '  description          = "${each.value.access} on ${join(", ", each.value.repositories)} (${each.value.source})"\n'
+    '\n'
+    '  condition_version = "2.0"\n'
+    '  condition = join("\\n", [\n'
+    '    "(",\n'
+    '    " (",\n'
+    '    join("\\n  AND\\n", [for action in sort(data.azurerm_role_definition.registry[each.value.access].permissions[0].data_actions) : "  !(ActionMatches{\'${action}\'})"]),\n'
+    '    " )",\n'
+    '    " OR",\n'
+    '    " (",\n'
+    '    join("\\n  OR\\n", [\n'
+    '      for repository in each.value.repositories :\n'
+    '      endswith(repository, "/")\n'
+    '      ? "  @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringStartsWithIgnoreCase \'${repository}\'"\n'
+    '      : "  @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringEqualsIgnoreCase \'${repository}\'"\n'
+    '    ]),\n'
+    '    " )",\n'
+    '    ")",\n'
+    '  ])\n'
+    '\n'
+    '  lifecycle {\n'
+    '    # The grants name, beside each identity, the account it is federated\n'
+    "    # with: a grant whose identity is not that account's, the build's and the\n"
+    "    # publisher's swapped, stops the plan rather than letting a build write a\n"
+    '    # release.\n'
+    '    precondition {\n'
+    '      condition     = local.registry_access[each.value.identity].account == "${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}"\n'
+    '      error_message = "The grants name ${local.registry_access[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."\n'
+    '    }\n'
+    '\n'
+    "    # The front serves the internet. Its grant is registry-front.json's\n"
+    '    # reads and nothing more: no write, and no repository matched by prefix.\n'
+    '    precondition {\n'
+    '      condition = each.value.identity != "registry-front" || (\n'
+    '        each.value.access == "read"\n'
+    '        && toset(each.value.repositories) == toset(local.registry_front.read)\n'
+    '        && alltrue([for repository in each.value.repositories : !endswith(repository, "/")])\n'
+    '      )\n'
+    '      error_message = "The front\'s grant is ${each.value.access} on ${join(", ", each.value.repositories)}; it may only read registry-front.json\'s repositories, each by its whole name."\n'
+    '    }\n'
+    '\n'
+    '    precondition {\n'
+    '      condition     = length(data.azurerm_role_definition.registry[each.value.access].permissions[0].actions) == 0\n'
+    '      error_message = "${local.registry_roles[each.value.access]} grants control-plane actions, which a repository condition does not reach."\n'
+    '    }\n'
+    '  }\n'
+    '}\n'
+)
+
 terraform = (root / "infra/azure/registry.tf").read_text()
 everywhere = "\n".join(path.read_text() for path in sorted((root / "infra/azure").glob("*.tf")))
 EXACT = [
@@ -158,11 +237,22 @@ EXACT = [
     '    read  = "Container Registry Repository Reader"\n'
     '    write = "Container Registry Repository Writer"\n'
     "  }\n",
-    "  role_definition_name = local.registry_roles[each.value.access]\n",
+    GRANTS,
+    ASSIGNMENT,
 ]
 for text in EXACT:
     if terraform.count(text) != 1:
         refuse(f"infra/azure/registry.tf does not hold, once, {text.strip().splitlines()[0]!r} as this test expects it")
+azure = root / "infra/azure"
+overriding = sorted(
+    path.name for path in azure.iterdir()
+    if path.name.endswith(".tf.json") or path.name == "override.tf" or path.name.endswith("_override.tf")
+)
+if overriding:
+    refuse(f"infra/azure has {overriding}, which Terraform reads beside or over registry.tf and this test does not")
+front_identity = 'azurerm_user_assigned_identity.workload["registry-front"]'
+if everywhere.count(front_identity) != 1:
+    refuse(f"infra/azure names {front_identity} {everywhere.count(front_identity)} times; once is outputs.tf's client id, and a grant to it goes through registry.tf's for_each alone")
 for name, text, where in [
     ("registry_front", everywhere, "infra/azure"),
     ("registry_access", everywhere, "infra/azure"),

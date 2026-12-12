@@ -135,11 +135,15 @@ resource "azurerm_role_assignment" "registry_repositories" {
       error_message = "The grants name ${local.registry_access[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."
     }
 
-    # The front serves the internet; registry-front.json may grant it reads
-    # alone.
+    # The front serves the internet. Its grant is registry-front.json's
+    # reads and nothing more: no write, and no repository matched by prefix.
     precondition {
-      condition     = each.value.identity != "registry-front" || each.value.access == "read"
-      error_message = "registry-front.json grants the front ${each.value.access}; it may only read."
+      condition = each.value.identity != "registry-front" || (
+        each.value.access == "read"
+        && toset(each.value.repositories) == toset(local.registry_front.read)
+        && alltrue([for repository in each.value.repositories : !endswith(repository, "/")])
+      )
+      error_message = "The front's grant is ${each.value.access} on ${join(", ", each.value.repositories)}; it may only read registry-front.json's repositories, each by its whole name."
     }
 
     precondition {
