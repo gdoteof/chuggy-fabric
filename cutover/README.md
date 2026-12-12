@@ -106,9 +106,10 @@ Each of these holds before the cutover is scheduled:
 
 The rehearsal is the cutover itself, with three differences:
 
-- `cloudflare.py rehearse` replaces `switch`. It routes the chug.gy names to
-  AKS but leaves the site (`chug.gy`, `www`) and every vteng.io name where
-  they are.
+- `cloudflare.py rehearse` replaces `switch`. It routes every chug.gy name,
+  the site's (`chug.gy`, `www`) included, to AKS, but leaves every vteng.io
+  name where it is and writes no redirect. gtr is frozen, so the site is down
+  there anyway.
 - No switch commit is made: gtr's triggers keep running.
 - At the end gtr is thawed and AKS emptied.
 
@@ -128,7 +129,13 @@ Steps: [Freeze](#freeze), every step under [Data](#data), step 2 of
 
     cutover/cloudflare.py rehearse --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
 
-Then every check in [Verify](#verify) on the chug.gy names. Afterwards, return
+Then step 4 of [Switch](#switch), GitHub's settings. Without
+`https://id.chug.gy/...` registered on the Chuggy Portal App, GitHub refuses
+the sign-in Verify starts. Each value is added beside gtr's, never in place
+of it, so it stays through the return and the cutover finds it done.
+
+Then every check in [Verify](#verify) on the chug.gy names, but the closing
+redirect check after them, which is the switch's alone. Afterwards, return
 in this order:
 
 1. Stop AKS: the AKS half of [Freeze](#freeze), "Stop AKS's clients".
@@ -168,7 +175,7 @@ dump. This table lists what writes:
 | Ory: `hydra`, `kratos`, `keto`, `ory-ui`; `hydra-janitor` (04:30) | the `hydra`, `kratos` and `keto` databases | scaling to 0; suspending the CronJob |
 | Track Record (`track-record`) | `track-record-data` | scaling to 0 |
 | the site (`chug-gy`) | `chug-gy-data` | scaling to 0 |
-| sirdocalot (`sirdocalot`) | the `sirdocalot` database | scaling to 0 |
+| sirdocalot (`sirdocalot`) | the `sirdocalot` database | suspending its own Flux Kustomization, then scaling to 0 |
 | the git service (`chuggy-git`) | `git-repos` | scaling to 0 |
 
 Members see the following from the moment of the freeze:
@@ -186,8 +193,12 @@ maintenance page.
 
     stamp freeze
     # Flux would undo every scale below; suspend the layers that own them. Not
-    # build-system: the switch commit reaches gtr through it.
-    for layer in apps chuggy-migrate chuggy chug-gy track-record; do
+    # build-system: the switch commit reaches gtr through it. `sirdocalot` is
+    # not one of cluster/flux's layers but the loop `apps` declares
+    # (cluster/apps/sirdocalot-source.yaml), which applies gdoteof/sirdocalot's
+    # deploy/ with its `replicas: 1` every 5 minutes; suspending `apps` leaves
+    # it running.
+    for layer in apps chuggy-migrate chuggy chug-gy track-record sirdocalot; do
       flux --context gtr suspend kustomization "$layer"
     done
     # New placements first, then wait for running attempts to end (bounded:
@@ -406,37 +417,51 @@ What members see after the switch:
 Only the images production runs or has recorded are copied, and every one at
 gtr's digest. That covers what the running workloads name, every image the
 scheduler offers (`chuggy/worker-generic` included, which no AKS publish
-writes), and every digest a stored assignment pins:
+writes), and every digest a stored assignment pins.
+
+The scheduler that runs after the switch is AKS's release's, not gtr's, and
+that release may be the newer ([Before](#before), item 2): its offered list
+can name a worker digest admitted after gtr's last release. So AKS's side is
+read too: its workloads, and the release its `chuggy-release` source holds
+now, which is what resuming `chuggy` applies even when the Deployments the
+rehearsal left are older. Sign in to the Container Registry first, without
+printing the token; `flux pull` and `crane` both read the login `crane`
+writes:
 
     stamp images
+    az acr login --name "${ACR%%.*}" --expose-token --query accessToken -o tsv |
+      crane auth login "$ACR" -u 00000000-0000-0000-0000-000000000000 --password-stdin
     kubectl --context gtr get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/gtr-workloads.json"
+    kubectl --context aks get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/aks-workloads.json"
+    flux --context aks get sources oci chuggy-release      # REVISION <tag>@sha256:<digest>
+    flux pull artifact "oci://$ACR/chuggy/release:<tag>" --output "$DIR/aks-release"
     pg_restore --file=- "$DIR/chuggy.dump" >"$DIR/chuggy.sql"     # a pg_restore of gtr's major or newer
-    cutover/images.py "$DIR/gtr-workloads.json" "$DIR/chuggy.sql" >"$DIR/images.txt"
+    cutover/images.py "$DIR/gtr-workloads.json" "$DIR/aks-workloads.json" "$DIR/aks-release" "$DIR/chuggy.sql" >"$DIR/images.txt"
 
-The workloads JSON names gtr's in-cluster `registry.chuggy.internal`. A
-reference by tag alone is reported on stderr, since it names no digest; one
-there is a question to answer before going on.
+Each source names chuggy's images under gtr's in-cluster
+`registry.chuggy.internal`, which is what images.py lists. AKS's own
+`chuggy/api` and `chuggy/web` are named under `$ACR`, where its publish put
+them, and are not listed. A reference by tag alone is reported on stderr,
+since it names no digest; one there is a question to answer before going on.
 
-Copy from gtr's two registries, by port-forward, into the Container Registry.
-Sign in without printing the token:
+Copy from gtr's two registries, by port-forward, into the Container Registry:
 
     kubectl --context gtr -n chuggy-registry port-forward svc/registry 5000:5000 &
     kubectl --context gtr -n chuggy-registry port-forward svc/release-registry 5001:5000 &
-    az acr login --name "${ACR%%.*}" --expose-token --query accessToken -o tsv |
-      crane auth login "$ACR" -u 00000000-0000-0000-0000-000000000000 --password-stdin
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 <"$DIR/images.txt"
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 --apply <"$DIR/images.txt"
 
-Run it a day before as well, from the workloads alone. It leaves what is
-already there, so the freeze copies only what changed since.
+Run it a day before as well, from both sides' workloads and AKS's release
+alone. It leaves what is already there, so the freeze copies only what
+changed since.
 
 **Whole means** it ends `# N already present, N copied, 0 missing`, and every
 copy was read back at its digest. A missing one fails the run after the rest.
 
 These are left behind on gtr:
 
-- every tag and digest neither the workloads nor the database name: older
-  builds and `staging/` images;
+- every tag and digest neither side's workloads, AKS's release nor the
+  database name: older builds and `staging/` images;
 - gtr's release artifacts under `release/`, since AKS applies its own release,
   already in its registry;
 - `chuggy-vm-registry`'s macOS VM images, which are the Mac's virtual
@@ -629,18 +654,18 @@ it again. Each step below returns within minutes.
 AKS half of [Freeze](#freeze)), then thaw gtr:
 
     flux --context gtr resume kustomization rig -n chuggy-git
-    for layer in apps chuggy-migrate chuggy chug-gy track-record; do
+    for layer in apps chuggy-migrate chuggy chug-gy track-record sirdocalot; do
       flux --context gtr resume kustomization "$layer"   # replicas return
     done
     kubectl --context gtr -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
     kubectl --context gtr -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
-    kubectl --context gtr -n sirdocalot  scale deploy --all --replicas=1
     kubectl --context gtr -n chuggy-git  scale deploy --all --replicas=1
 
 Flux does not unsuspend the two CronJobs ([Freeze](#freeze)), hence the
-`patch` lines. sirdocalot and the git service belong to no gtr layer. Scale them to what they
-ran before the freeze, read beforehand with `kubectl get deploy`. Nothing
-written on AKS was seen by anyone.
+`patch` lines. The git service belongs to no gtr Flux loop (`rig` applies
+only a ConfigMap beside it). Scale it to what it ran before the freeze, read
+beforehand with `kubectl get deploy`. Nothing written on AKS was seen by
+anyone.
 
 **After the switch commit, before DNS:** revert the commit (gtr's triggers
 run, AKS's stop), then do the above. Nothing has reached AKS but its own
@@ -686,7 +711,7 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
   - the layers suspended at the freeze stay suspended, and their Deployments
     at 0;
   - gtr's build-system CronJobs stay suspended in git;
-  - `sirdocalot` and `chuggy-git` stay at 0;
+  - `chuggy-git` stays at 0, as no Flux loop owns it;
   - its tunnel's routes for the moved names can go from
     `chuggy.tunnel.hostnames` in `hosts/gtr/default.nix` (a host change, by
     its own approval).

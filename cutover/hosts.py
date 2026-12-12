@@ -20,7 +20,8 @@ MOVED = {
     "sirdocalot.vteng.io": "sirdocalot.chug.gy",
 }
 
-# The site's names, gtr's until the switch, with no vteng.io name before them.
+# The site's names, gtr's until the switch (and AKS's during the rehearsal,
+# while gtr is frozen), with no vteng.io name before them.
 SITE = ["chug.gy", "www.chug.gy"]
 
 # Every chug.gy name AKS serves.

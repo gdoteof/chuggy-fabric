@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List every image production names on gtr, by repository and digest, for
+"""List every image production names, by repository and digest, for
 copy-images.sh to copy into the Container Registry (cutover/README.md, "Data:
 images").
 
@@ -13,7 +13,9 @@ once, as `<repository>@sha256:<digest>`, sorted. What the runbook gives it:
   every image the release Flux applies there names, and the scheduler's
   settings, which name every image it offers, `chuggy/worker-generic`
   included;
-- the release's own files, if it is pulled;
+- AKS's workloads the same way, and the release AKS's `chuggy-release`
+  source holds, pulled: the scheduler that runs after the switch is that
+  release's, and it may offer a worker digest gtr's release does not;
 - chuggy's database as text (`pg_restore --file=-` of postgres.sh's dump),
   where each stored assignment pins the image it ran.
 

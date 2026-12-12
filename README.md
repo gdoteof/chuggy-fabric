@@ -2345,8 +2345,8 @@ with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
 **DNS.** Each of the nine is a proxied CNAME to this cluster's tunnel, by
 its UUID, not its name (["Ingress"](#ingress) says why). `cutover/cloudflare.py`
 writes them by Cloudflare's API and reads them back: `rehearse` routes the
-nine, and `switch` routes them, the site's `chug.gy` and `www.chug.gy`, and
-what becomes of each vteng.io name (`cutover/README.md`, "Switch").
+nine and the site's `chug.gy` and `www.chug.gy`, and `switch` routes the same
+and what becomes of each vteng.io name (`cutover/README.md`, "Switch").
 
 **Hydra's clients** are made on this cluster's Hydra, whose database is new,
 by an operator, each secret going into the vault without being printed

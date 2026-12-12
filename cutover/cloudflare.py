@@ -11,8 +11,9 @@ by the tunnel's UUID, which is what `cloudflared tunnel route dns` writes and
 which this writes by API instead, so it can be read back, rolled back and
 tested.
 
-REHEARSE points the chug.gy names hosts.py gives AKS but the site's (`chug.gy`
-and `www`), which gtr serves until the switch, at AKS's tunnel.
+REHEARSE points every chug.gy name, the site's (`chug.gy` and `www`)
+included, at AKS's tunnel, so the rehearsal verifies the site AKS will serve.
+It leaves every vteng.io name where it is and writes no redirect.
 
 SWITCH points every chug.gy name, the site's included, at AKS's tunnel; each
 vteng.io name hosts.SERVED at AKS's tunnel too, which serves it under its
@@ -84,7 +85,7 @@ def desired(mode, aks, gtr):
     """{name: tunnel target or None to delete}, and whether the redirects are wanted."""
     chug = [n for n in hosts.CHUG_GY if n not in hosts.SITE]
     if mode == "rehearse":
-        return {n: aks for n in chug}, None
+        return {n: aks for n in hosts.CHUG_GY}, None
     if mode == "switch":
         return {**{n: aks for n in hosts.CHUG_GY}, **{n: aks for n in hosts.SERVED}}, True
     return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE}, **{n: gtr for n in hosts.SERVED}}, False

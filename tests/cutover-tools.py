@@ -24,9 +24,11 @@ THE CASES:
   by a `test`; a dry run patches nothing; a vteng.io host hosts.py does not
   map is refused before any client is patched; a client changed since it was
   read refuses its patch;
-- images.py: each image once, by digest, from workloads, a release and the
-  database; the placeholder skipped; a tag alone reported; and over
-  cluster/chuggy, `chuggy/worker-generic` among them;
+- images.py: each image once, by digest, from both clusters' workloads, a
+  release and the database, a worker only AKS's scheduler offers included
+  and AKS's own Container Registry images left out; the placeholder skipped;
+  a tag alone reported; and over cluster/chuggy, `chuggy/worker-generic`
+  among them;
 - copy-images.sh: a present image is left, a missing one copied from the
   source that has it and read back, one no source has reported and failed
   after the rest; a dry run copies nothing;
@@ -35,7 +37,8 @@ THE CASES:
   and fails a copy that differs from its source; `empty` leaves only
   `lost+found`; a dry run runs nothing;
 - cloudflare.py: rehearse, switch and rollback each make their names as
-  hosts.py says, read back; the switch's redirects are 308s keeping path and
+  hosts.py says, read back, the rehearsal every chug.gy name, the site's
+  included, and no vteng.io one; the switch's redirects are 308s keeping path and
   query, and a rule that is not the cutover's is kept through both; each is a
   no-op run twice; a name holding an A record is refused before anything
   changes; the token is never printed;
@@ -44,7 +47,11 @@ THE CASES:
   GitHub release are refused; a dry run creates nothing;
 - the runbook: each CronJob its Freeze suspends is set `suspend: false` again
   on the same cluster by the step that thaws it (Rollback on gtr, Switch on
-  AKS), since Flux does not, and Verify reads each AKS one back.
+  AKS), since Flux does not, and Verify reads each AKS one back; every Flux
+  Kustomization gtr's render declares, a layer's own loops included, is
+  suspended by the Freeze and resumed by the Rollback, but `build-system`,
+  which carries the switch commit, and `headlamp`, which stores nothing; and
+  images.py is given AKS's workloads and release beside gtr's.
 """
 import base64
 import http.server
@@ -472,8 +479,9 @@ def cloudflare_cases():
     done = cf("rehearse", "--apply")
     check(done.returncode == 0, f"rehearse: {done.stderr}")
     for name in hosts.CHUG_GY:
-        check(cname(name) == (G if name in hosts.SITE else A), f"rehearse: {name} -> {cname(name)}")
-    check(cname("chuggy.vteng.io") == G, "rehearse leaves vteng.io on gtr")
+        check(cname(name) == A, f"rehearse: {name} -> {cname(name)}")
+    for name in hosts.MOVED:
+        check(cname(name) == G, f"rehearse leaves {name} on gtr")
     check(Cloudflare.rules["zone-vteng"] == [other_rule], "rehearse writes no rule")
     done = cf("rehearse", "--apply")
     check(done.returncode == 0 and not Cloudflare.writes, "a second rehearse writes nothing")
@@ -524,7 +532,7 @@ def cloudflare_cases():
 def images_cases(env):
     d = WORK / "images"
     (d / "release").mkdir(parents=True)
-    w1, w2, g1, r1, z = "1" * 64, "2" * 64, "3" * 64, "4" * 64, "0" * 64
+    w1, w2, w3, g1, r1, a1, z = "1" * 64, "2" * 64, "5" * 64, "3" * 64, "4" * 64, "6" * 64, "0" * 64
     (d / "workloads.json").write_text(json.dumps({"items": [{"spec": {"containers": [
         {"image": f"registry.chuggy.internal/chuggy/api@sha256:{z}"},
         {"env": [{"name": "CHUG_SCHEDULER_OFFERED_IMAGES", "value": json.dumps(
@@ -536,9 +544,16 @@ def images_cases(env):
     (d / "chuggy.sql").write_text(
         f"COPY public.assignment (id, image) FROM stdin;\n1\tregistry.chuggy.internal/chuggy/worker@sha256:{w2}\n"
         f"2\tregistry.chuggy.internal/chuggy/worker@sha256:{w1}\n\\.\n")
-    done = subprocess.run([sys.executable, CUTOVER / "images.py", d / "workloads.json", d / "release", d / "chuggy.sql"],
-                          capture_output=True, text=True)
-    want = sorted([f"chuggy/worker@sha256:{w1}", f"chuggy/worker@sha256:{w2}",
+    # AKS's newer release offers a worker gtr's does not, and names its own
+    # api where its publish put it, in the Container Registry.
+    (d / "aks-workloads.json").write_text(json.dumps({"items": [{"spec": {"containers": [
+        {"image": f"chuggyprod.azurecr.io/chuggy/api@sha256:{a1}"},
+        {"env": [{"name": "CHUG_SCHEDULER_OFFERED_IMAGES", "value": json.dumps(
+            [{"image": f"registry.chuggy.internal/chuggy/worker@sha256:{w1}"},
+             {"image": f"registry.chuggy.internal/chuggy/worker@sha256:{w3}"}])}]}]}}]}))
+    done = subprocess.run([sys.executable, CUTOVER / "images.py", d / "workloads.json", d / "aks-workloads.json",
+                           d / "release", d / "chuggy.sql"], capture_output=True, text=True)
+    want = sorted([f"chuggy/worker@sha256:{w1}", f"chuggy/worker@sha256:{w2}", f"chuggy/worker@sha256:{w3}",
                    f"chuggy/worker-generic@sha256:{g1}", f"chuggy/worker-runtime@sha256:{r1}"])
     check(done.returncode == 0 and done.stdout.split() == want, f"images.py lists each image once: {done.stdout}")
     check("chuggy/chat:latest" in done.stderr, "a reference by tag alone is reported")
@@ -677,7 +692,28 @@ def trigger_cases(env, kubectl):
     check(out.returncode != 0, "a line the file lacks fails the Job")
 
 
-def runbook_cases():
+def flux_kustomizations(kubectl, path):
+    import yaml
+    rendered = subprocess.run([kubectl, "kustomize", str(ROOT / path)], capture_output=True, text=True)
+    check(rendered.returncode == 0, f"kubectl kustomize {path}: {rendered.stderr}")
+    return [d for d in yaml.safe_load_all(rendered.stdout) if d and d.get("kind") == "Kustomization"
+            and d.get("apiVersion", "").startswith("kustomize.toolkit.fluxcd.io/")]
+
+
+def gtr_loops(kubectl):
+    """Every Flux Kustomization gtr's render declares: cluster/flux's layers,
+    and the ones a layer read from this tree declares in turn."""
+    names, paths = set(), ["cluster/flux"]
+    while paths:
+        for k in flux_kustomizations(kubectl, paths.pop()):
+            names.add(k["metadata"]["name"])
+            ref = k["spec"]["sourceRef"]
+            if ref.get("kind") == "GitRepository" and ref.get("name") == "fabric":
+                paths.append(k["spec"]["path"].removeprefix("./"))
+    return names
+
+
+def runbook_cases(kubectl):
     # A CronJob suspended by `kubectl patch` stays suspended through a Flux
     # resume, as its manifest does not name spec.suspend.
     text = (CUTOVER / "README.md").read_text()
@@ -697,6 +733,32 @@ def runbook_cases():
             check(f"get cronjob {cronjob}" in verify and "SUSPEND False" in verify,
                   f"the runbook's Verify reads {ns}/{cronjob} back unsuspended on aks")
 
+    # Flux puts back every replica the freeze scales away within its
+    # interval, so each loop gtr runs is stopped for the freeze and started
+    # again by the thaw. build-system carries the switch commit to gtr and
+    # headlamp stores nothing.
+    loops = re.compile(r"(?:for layer in ([^;\n]+); do\s+)?flux --context (\w+) (suspend|resume) kustomization"
+                       r"(?: (\S+))?")
+
+    def flux(section, ctx, verb):
+        named = set()
+        for each, c, v, one in loops.findall(sections.get(section, "")):
+            if c == ctx and v == verb:
+                named |= set(each.split()) if each else {one}
+        return named
+    declared = gtr_loops(kubectl) - {"build-system", "headlamp"}
+    check("sirdocalot" in declared, f"gtr's render declares the sirdocalot loop: {sorted(declared)}")
+    frozen, thawed = flux("Freeze", "gtr", "suspend"), flux("Rollback", "gtr", "resume")
+    check(declared <= frozen, f"the runbook's Freeze suspends every gtr loop: missing {sorted(declared - frozen)}")
+    check(frozen == thawed, f"the runbook's Rollback resumes what its Freeze suspends on gtr: "
+          f"{sorted(frozen ^ thawed)}")
+
+    data = sections.get("Data", "")
+    lists = re.search(r"^\s*cutover/images\.py (.*)$", data, re.M)
+    check(lists and "aks-workloads" in lists.group(1) and "aks-release" in lists.group(1)
+          and "gtr-workloads" in lists.group(1),
+          "the runbook's images.py reads AKS's workloads and release beside gtr's")
+
 
 def main():
     if WORK.exists():
@@ -708,10 +770,10 @@ def main():
     hydra_cases()
     cloudflare_cases()
     images = images_cases(env)
-    copy_images_cases(env, images)
+    copy_images_cases(env, images[:4])
     claims_cases(env)
     trigger_cases(env, kubectl)
-    runbook_cases()
+    runbook_cases(kubectl)
     if FAILURES:
         sys.exit(f"cutover-tools: {len(FAILURES)} failed")
     print("cutover-tools: secrets, clients, images, claims, DNS, triggers and the runbook, held")
