@@ -447,7 +447,10 @@ spec:
 # THE RUN REPORTS ITS BUILDS LAST, as gtr's `chuggy-release` does and under
 # the same actions, `build-api` and `build-console`; release-pipeline.yaml in
 # cluster/build-system/ argues `onError` and `timeout`. A build that was
-# already there is skipped, and report.sh reports only what ended.
+# already there is skipped, and report.sh reports only what ended. It reports
+# to this cluster's console, app.chug.gy, and links its Grafana, as
+# publish.yaml's does: from the cutover the vteng.io names answer with a
+# redirect (cutover/README.md, "Switch"), which the report does not follow.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -542,11 +545,11 @@ spec:
       onError: continue
       taskRef: { name: report-actions }
       params:
-        - { name: actions, value: https://chuggy.vteng.io/api/v1/tenants/vteng/projects/chuggy/actions }
+        - { name: actions, value: https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions }
         - { name: commit, value: $(params.commit) }
         - { name: detail, value: $(context.pipelineRun.name) }
         - name: link
-          value: https://grafana.vteng.io/d/chuggy-releases?var-run=$(context.pipelineRun.name)
+          value: https://grafana.chug.gy/d/chuggy-releases?var-run=$(context.pipelineRun.name)
         - name: statuses
           value: |
             build-api $(tasks.build-api.status)

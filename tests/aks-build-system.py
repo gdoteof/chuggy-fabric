@@ -34,8 +34,12 @@ EGRESS IS PLATFORM.YAML'S, ADAPTED. No NetworkPolicy of the layer's
 namespaces admits 169.254.0.0/16, where the node's metadata service hands any
 pod the node's identities, or 168.63.129.16, Azure's host endpoint.
 
-THE TRIGGERS AND THE ADMITS ARE SUSPENDED until cutover, which unsuspends them
-in git (README.md, "The build system").
+THE TRIGGERS AND THE ADMITS RUN ON ONE CLUSTER AT A TIME. AKS's two triggers
+and two admits are suspended together, and every CronJob gtr's
+cluster/build-system renders runs, or the reverse: the cutover's switch stops
+gtr's and starts AKS's in one change (README.md, "The build system";
+cutover/README.md, "Switch"), and no commit has both publishing every release
+or neither publishing any.
 
 EACH IDENTITY'S REPOSITORIES ARE ITS OWN. README.md's table names what each
 pushes, a trailing `/` a prefix; no repository is on both lists, every image a
@@ -307,12 +311,36 @@ for namespace in (BUILD, PUBLISH, TRIGGERS, ADMIT):
                     if network.subnet_of(cidr) and not any(network.subnet_of(e) for e in excepted):
                         refuse(f"NetworkPolicy {namespace}/{name} admits {network} through {cidr}")
 
-# --- Suspended until cutover ------------------------------------------------
+# --- One cluster's triggers -------------------------------------------------
 
-for namespace, name in SUSPENDED:
+aks_suspended = set()
+for namespace, name in sorted(SUSPENDED):
     job = of("CronJob", namespace).get(name)
-    if job is None or job["spec"].get("suspend") is not True:
-        refuse(f"CronJob {namespace}/{name} is not suspended until cutover")
+    if job is None:
+        refuse(f"CronJob {namespace}/{name} is not rendered")
+    else:
+        aks_suspended.add(job["spec"].get("suspend") is True)
+gtr_rendered = subprocess.run(
+    ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(ROOT / "cluster" / "build-system")],
+    capture_output=True,
+    text=True,
+)
+if gtr_rendered.returncode != 0:
+    refuse(f"cluster/build-system does not render: {gtr_rendered.stderr.strip()}")
+gtr_cronjobs = {
+    f"{d['metadata'].get('namespace')}/{d['metadata']['name']}": d["spec"].get("suspend") is True
+    for d in yaml.safe_load_all(gtr_rendered.stdout)
+    if d and d.get("kind") == "CronJob"
+}
+if not gtr_cronjobs:
+    refuse("cluster/build-system renders no CronJob")
+if len(aks_suspended) != 1:
+    refuse("AKS's triggers and admits are not all suspended or all running")
+elif len(set(gtr_cronjobs.values())) != 1:
+    refuse(f"gtr's build-system CronJobs are not all suspended or all running: {gtr_cronjobs}")
+elif aks_suspended == set(gtr_cronjobs.values()):
+    which = "suspended" if aks_suspended == {True} else "running"
+    refuse(f"AKS's triggers and admits and gtr's are all {which}: one cluster's must run, and one only")
 
 # --- Each identity's repositories -------------------------------------------
 

@@ -1,0 +1,750 @@
+# Cutover: production from gtr to AKS, onto chug.gy
+
+This runbook moves chuggy's production from gtr to the AKS cluster and from
+gtr's vteng.io names to chug.gy. It keeps every record. Production is down for
+the move, one to two hours (["Downtime"](#downtime)). Nothing in this
+directory runs by itself. Each script takes its targets as arguments, prints
+what it would do, and acts only with `--apply`. Each is tested
+(`tests/cutover-postgres.py` and `tests/cutover-tools.py`, the flake's
+`cutover-postgres` and `cutover-tools`).
+
+| Script | Does |
+|---|---|
+| `postgres.sh` | dumps gtr's six databases, empties AKS's, restores, compares every count |
+| `azure-postgres.sh`, `counts.sql` | the part of it that runs beside the Azure server |
+| `secrets.sh` | copies into the Key Vault each gtr value that guards moved data |
+| `hydra-clients.py` | moves the restored Hydra clients' URLs to chug.gy |
+| `images.py`, `copy-images.sh` | list production's image digests, copy them into the Container Registry |
+| `claims.sh` | copies a volume from gtr to AKS and compares every file by sha256 |
+| `cloudflare.py` | points the names at a tunnel and redirects gtr's, by Cloudflare's API |
+| `trigger-once.sh` | runs one line of AKS's suspended triggers, for the first release |
+| `hosts.py` | the names: gtr's, AKS's, and what each vteng.io name becomes |
+
+Throughout, `gtr` and `aks` are kubectl contexts for the two clusters,
+`chuggy-production-kv` is the vault, and `$ACR` is the `azure-settings`
+ConfigMap's `REGISTRY_LOGIN_SERVER`. `$DIR` is a new directory on an
+encrypted disk of the operator's machine. It will hold every row of
+production, so delete it once ["After"](#after) says to. Run from the
+repository root, as the operator, with no token on the command line and none
+in shell history.
+
+Record the time at every step heading below. The rehearsal's times are this
+runbook's downtime figures:
+
+    stamp() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$DIR.times"; }
+
+## Before
+
+Each of these holds before the cutover is scheduled:
+
+1. **AKS's layers are Ready.** These are tickets 1195 (the hosted workers'
+   pool), 1196 (chuggy's services and Ory on chug.gy) and 1197 (the site,
+   Track Record, sirdocalot and the git service). Check with
+   `flux --context aks get kustomizations`. The exceptions are the layers this
+   runbook suspends: `chuggy-migrate`, `chuggy`, `ory`, `sirdocalot`,
+   `chug-gy`, `track-record` and `chuggy-git`, from the rehearsal until the
+   cutover.
+2. **AKS has built and published its first release** and every image a
+   publish line names. AKS's triggers are suspended
+   (["The build system"](../README.md#the-build-system)), so the operator
+   runs one line at a time with `trigger-once.sh`. It makes a Job from the
+   CronJob's own template, as its service account and under its admission,
+   and hands `triggers.sh` that one line:
+
+       for line in release worker worker-runtime chat chug-gy chuggy-docs; do
+         cutover/trigger-once.sh aks build "$line"            # read what it would create
+         cutover/trigger-once.sh aks build "$line" --apply
+       done
+       # once each build's PipelineRun in chuggy-build has succeeded:
+       for line in release worker worker-runtime chat chug-gy chuggy-docs; do
+         cutover/trigger-once.sh aks publish "$line" --apply
+       done
+
+   Track Record, sirdocalot and the git service are built by hand from their
+   run files, as ["The build system"](../README.md#the-build-system) says, and
+   published by `trigger-once.sh aks publish track-record|sirdocalot|chuggy-git`.
+
+   **The publish lines `contract`, `chuggy-linux` and `chuggy-darwin` are
+   refused.** Each makes a GitHub release, and gtr's triggers make the same
+   ones while they run, so running them here would make each release twice.
+   They first run on AKS when the switch resumes its triggers. AKS has
+   no need of them before then: the contract and the runner packages are
+   GitHub's, not the cluster's.
+
+   **AKS's release must be at gtr's chuggy commit or later.** A restored
+   database migrates forward but never back. Compare the two
+   `fabric.chuggy.dev/source-commit` annotations in a clone of kasofsk/chuggy:
+
+       commit() { kubectl --context "$1" -n chuggy get deploy chuggy-api \
+         -o jsonpath='{.metadata.annotations.fabric\.chuggy\.dev/source-commit}'; }
+       git -C <a clone of kasofsk/chuggy> merge-base --is-ancestor "$(commit gtr)" "$(commit aks)"
+
+   AKS's annotation is there once its release has been applied, in the
+   rehearsal. If gtr takes a later release after that, publish a new one on
+   AKS the same way and compare again.
+3. **The 1176 daily off-Azure copy has run.** `kubectl --context aks -n
+   postgres-backup get jobs` shows a completed `postgres-backup` run, and
+   `recipients.txt` names a key ([Postgres backup](../README.md#postgres-backup)).
+4. **The vault holds what AKS reads.** That is every value
+   ["Secrets from the Key Vault"](../README.md#secrets-from-the-key-vault)
+   maps, including `chuggy-github-app-portal-client-client-secret` and
+   `chuggy-recovery-epoch-epoch`, whose names are then added to
+   `infra/azure/identities.tf`'s list as that file says. `secrets.sh` later
+   writes gtr's value over some of them. `cutover/secrets.sh gtr
+   chuggy-production-kv`, without `--apply`, lists which values differ today.
+5. **The operator can act on both sides.** That means kubectl and flux
+   contexts for both clusters, and an Azure sign-in that can push the
+   repositories `copy-images.sh` copies (the operator's own, not a
+   workload's). It also means `crane`, `CLOUDFLARE_API_TOKEN` with
+   Zone:DNS:Edit and Single Redirect edit on chug.gy and vteng.io, and
+   admin on both GitHub Apps' settings.
+6. **A rehearsal has passed every check in ["Verify"](#verify)** on the
+   chug.gy names, then been emptied again
+   (["Rehearsal"](#rehearsal)).
+
+## Rehearsal
+
+The rehearsal is the cutover itself, with three differences:
+
+- `cloudflare.py rehearse` replaces `switch`. It routes every chug.gy name,
+  the site's (`chug.gy`, `www`) included, to AKS, but leaves every vteng.io
+  name where it is and writes no redirect. gtr is frozen, so the site is down
+  there anyway.
+- No switch commit is made: gtr's triggers keep running.
+- At the end gtr is thawed and AKS emptied.
+
+**It freezes gtr for as long as the cutover will.** That is the only way to
+take a dump that agrees with itself (`postgres.sh dump` refuses one that
+changed while it ran), and it measures the real downtime. Announce it as you
+would the cutover.
+
+**While AKS runs on the copy, it acts on GitHub for real.** A ticket AKS
+dispatches pushes real branches, and its finalizer can merge to a real
+`main`. When gtr is thawed it does not know of these. So freeze when the
+console's queue is empty, and file the rehearsal's ticket in a scratch project
+whose repository nothing else uses.
+
+Steps: [Freeze](#freeze), every step under [Data](#data), step 2 of
+[Switch](#switch) (resume AKS; not step 1, the commit), then:
+
+    cutover/cloudflare.py rehearse --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+
+Then step 4 of [Switch](#switch), GitHub's settings. Without
+`https://id.chug.gy/...` registered on the Chuggy Portal App, GitHub refuses
+the sign-in Verify starts. Each value is added beside gtr's, never in place
+of it, so it stays through the return and the cutover finds it done.
+
+Then every check in [Verify](#verify) on the chug.gy names, but the closing
+redirect check after them, which is the switch's alone. Afterwards, return
+in this order:
+
+1. Stop AKS: the AKS half of [Freeze](#freeze), "Stop AKS's clients".
+2. Remove the rehearsal's names:
+
+       cutover/cloudflare.py rollback --aks-tunnel <uuid> --gtr-tunnel <uuid> --apply
+
+3. Thaw gtr ([Rollback](#rollback), "Before the switch").
+4. **Empty AKS again**, so the cutover's restore lands on nothing, and refuses
+   otherwise:
+
+       cutover/postgres.sh empty aks --apply
+       cutover/claims.sh empty aks chuggy      chuggy-artifacts  --uid 1000 --apply
+       cutover/claims.sh empty aks chuggy-git  git-repos                    --apply
+       cutover/claims.sh empty aks chug-gy     chug-gy-data                 --apply
+       cutover/claims.sh empty aks track-record track-record-data           --apply
+
+   Then delete `$DIR`. The seven AKS layers and the two CronJobs stay
+   suspended until the cutover, whose step 2 of [Switch](#switch) starts
+   them. A release's migration or an Ory migrate on the empty databases
+   would make the next restore refuse them.
+
+The rehearsal's `$DIR.times` gives each step's duration, and
+["Downtime"](#downtime) is updated from it.
+
+## Freeze
+
+Writes stop on gtr, everywhere at once, and gtr's Postgres stays up for the
+dump. This table lists what writes:
+
+| Writer | Writes | Stopped by |
+|---|---|---|
+| chuggy's services (`chuggy` namespace, 11 Deployments) | the `chuggy` database, `chuggy-artifacts`, the git service | scaling to 0 |
+| `chuggy-configuration-importer` (every 2 min) | the `chuggy` database | suspending the CronJob |
+| the scheduler's work: attempt and session pods in `chuggy-work` | the git service, ticket branches, the API | the scheduler first, then waiting for its pods to end |
+| members' runners and chat hosts | the pool plane and API | nothing to do: they lose the pool plane and retry |
+| Ory: `hydra`, `kratos`, `keto`, `ory-ui`; `hydra-janitor` (04:30) | the `hydra`, `kratos` and `keto` databases | scaling to 0; suspending the CronJob |
+| Track Record (`track-record`) | `track-record-data` | scaling to 0 |
+| the site (`chug-gy`) | `chug-gy-data` | scaling to 0 |
+| sirdocalot (`sirdocalot`) | the `sirdocalot` database | suspending its own Flux Kustomization, then scaling to 0 |
+| the git service (`chuggy-git`) | `git-repos` | scaling to 0 |
+
+Members see the following from the moment of the freeze:
+
+- Every vteng.io name and `chug.gy` answers with gtr's edge error page, a 404
+  or 503 from Traefik for a Service with no ready pod.
+- Sign-in fails.
+- Runners report the pool unreachable and keep retrying.
+- MCP clients fail their calls.
+- CI's report to Track Record fails, and that one report is not stored. A run
+  that reports in the window leaves no row. No row that exists is lost.
+
+Announce the window beforehand outside chuggy. Nothing in the tree serves a
+maintenance page.
+
+    stamp freeze
+    # Flux would undo every scale below; suspend the layers that own them. Not
+    # build-system: the switch commit reaches gtr through it. `sirdocalot` is
+    # not one of cluster/flux's layers but the loop `apps` declares
+    # (cluster/apps/sirdocalot-source.yaml), which applies gdoteof/sirdocalot's
+    # deploy/ with its `replicas: 1` every 5 minutes; suspending `apps` leaves
+    # it running.
+    for layer in apps chuggy-migrate chuggy chug-gy track-record sirdocalot; do
+      flux --context gtr suspend kustomization "$layer"
+    done
+    # New placements first, then wait for running attempts to end (bounded:
+    # work an attempt had not reported is redone, its ticket and every row are kept).
+    kubectl --context gtr -n chuggy scale deploy chuggy-scheduler --replicas=0
+    kubectl --context gtr -n chuggy-work get pods -w        # until none, or the bound
+    kubectl --context gtr -n chuggy-work delete pods --all
+    kubectl --context gtr -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":true}}'
+    kubectl --context gtr -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":true}}'
+    kubectl --context gtr -n chuggy get jobs                # no importer Job still running
+    for ns in chuggy ory chug-gy track-record sirdocalot chuggy-git; do
+      kubectl --context gtr -n "$ns" scale deploy --all --replicas=0
+    done
+    flux --context gtr suspend kustomization rig -n chuggy-git   # the git namespace's own loop
+    kubectl --context gtr get pods -n chuggy                 # postgres-0 alone
+    kubectl --context gtr get pipelineruns -A                # nothing running mid-publish
+
+Scaling `chuggy` with `--all` leaves `postgres-0`, a StatefulSet's. Flux
+restores the replicas when the layers resume, but not the two `patch` lines:
+neither manifest names `spec.suspend`, and server-side apply leaves a field
+its manifest does not name. So every thaw sets `suspend: false` again itself:
+[Rollback](#rollback) on gtr, step 2 of [Switch](#switch) on AKS.
+
+**Stop AKS's clients** of the databases and claims the steps below replace,
+for the same reason. This is also how the rehearsal ends:
+
+    for layer in chuggy-migrate chuggy ory sirdocalot chug-gy track-record chuggy-git; do
+      flux --context aks suspend kustomization "$layer"
+    done
+    kubectl --context aks -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":true}}'
+    kubectl --context aks -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":true}}'
+    for ns in chuggy ory sirdocalot chug-gy track-record chuggy-git; do
+      kubectl --context aks -n "$ns" scale deploy --all --replicas=0
+    done
+    kubectl --context aks -n chuggy-work delete pods --all
+
+A `patch` on a CronJob that is not there yet (before the first release) fails
+harmlessly.
+
+## Data
+
+Every part ends in a check that it arrived whole.
+
+### Data: Postgres
+
+gtr's server holds these six databases, and all six move:
+
+| Database | Why it moves | Restored as |
+|---|---|---|
+| `chuggy` | every ticket, attempt, user, workspace, pool and runner | `chuggy_owner`, keeping gtr's owners (`chuggy_owner`, `chuggy_boundary_owner`) and every grant the migrations made |
+| `hydra` | OAuth2 clients, consents, signing keys | `hydra_owner`, owners and grants kept (`hydra_app`) |
+| `kratos` | identities and their GitHub credentials | `kratos_owner`, likewise |
+| `keto` | relation tuples | `keto_owner`, likewise |
+| `sirdocalot` | sirdocalot's records | `sirdocalot_owner`, owners and grants not kept: gtr's role `sirdocalot` has no counterpart, and the owner owns everything, as on gtr |
+| `chuggy_suite_fixtures` | kept, not served: it is records, and dropping it is not this runbook's choice | `chuggy_owner`, made by the restore as `chuggy` is made, CONNECT for `chuggy_owner` and `postgres_backup` |
+
+gtr's `postgres` database is empty and is left. The dump names anything else
+it finds as left behind. Roles come from `postgres-setup` (AKS's, with the
+vault's passwords), not from the dump. `public` itself, its owner and grants,
+are `postgres-setup`'s and are not restored.
+
+    stamp dump
+    cutover/postgres.sh dump gtr "$DIR"              # read it
+    cutover/postgres.sh dump gtr "$DIR" --apply
+
+For each database it does the following:
+
+1. takes `counts.sql` (every table's rows, every sequence's `last_value` and
+   `is_called`);
+2. runs `pg_dump -Fc`;
+3. takes the counts again, and refuses a difference ("writes are not
+   stopped");
+4. has gtr's own `pg_restore` read the archive.
+
+Last it writes `SHA256SUMS`.
+
+    stamp empty
+    cutover/postgres.sh empty aks --apply
+
+This drops the six as their owners, then deletes `postgres-setup`'s three
+Jobs. The layer makes them again, and they make five of the databases again,
+empty, with their roles and grants. Wait for the three Jobs to complete.
+
+    stamp restore
+    cutover/postgres.sh restore aks "$DIR" --apply
+
+This checks `SHA256SUMS` here and again inside the pod, and refuses to start
+unless the three Jobs succeeded. Then `azure-postgres.sh` does the rest:
+
+1. It refuses a database that holds anything but its extensions, and a
+   kept-owner dump naming a role the server lacks, before touching any.
+2. It restores each database in one transaction that stops at the first
+   error.
+3. It checks the owners: everything in `chuggy` is `chuggy_owner`'s or
+   `chuggy_boundary_owner`'s, and everything elsewhere is its owner's.
+4. It checks the grants: each Ory `<db>_app` may SELECT, INSERT, UPDATE and
+   DELETE every table.
+5. It reads the counts back as `postgres_backup` and compares them with
+   gtr's, line for line.
+
+**Whole means** it ends with `every database restored whole`, and
+`$DIR/<db>.aks-counts` equals `$DIR/<db>.counts` for all six.
+
+Then let the release migrate the restored `chuggy` forward. A completed
+migrate Job from the rehearsal would otherwise stand, unchanged, and never
+run on this database:
+
+    kubectl --context aks -n chuggy delete job -l app=chuggy-migrate
+
+`chuggy-migrate` is resumed in [Switch](#switch). Ory's `migrate` init
+containers run when Ory resumes below.
+
+### Data: secrets
+
+These are the values that guard stored data. Each must be the value the data
+was written under, so each is copied from gtr into the vault, over whatever
+the vault holds:
+
+| Vault name | gtr's Secret, key | Why |
+|---|---|---|
+| `hydra-secrets-system` | `ory/hydra`, `secrets-system` | encrypts the signing keys and client data in `hydra` |
+| `hydra-secrets-cookie`, `hydra-secrets-pagination` | `ory/hydra` | Hydra's, beside the restored database |
+| `kratos-secrets-default` | `ory/kratos` | signs what Kratos stores |
+| `kratos-secrets-cookie` | `ory/kratos` | Kratos's, beside the restored database |
+| `kratos-secrets-cipher` | `ory/kratos` | encrypts each identity's stored GitHub tokens |
+| `chuggy-recovery-epoch-epoch` | `chuggy/chuggy-recovery-epoch`, `epoch` | the restored `recovery_epoch` row carries it |
+| `chuggy-api-idempotency-keying` | `chuggy/chuggy-api`, `idempotency-keying` | stored idempotency keys are HMACs under it |
+| `grafana-oauth-client-secret` | `monitoring/grafana-oauth` | the restored Hydra client holds its hash |
+| `headlamp-oidc-oidc-client-secret` | `headlamp/headlamp-oidc`, `OIDC_CLIENT_SECRET` | likewise |
+| `chug-gy-oidc-client-secret` | `chug-gy/chug-gy-oidc` | likewise |
+| `chug-gy-oidc-session-key` | `chug-gy/chug-gy-oidc` | the site's sessions |
+| `chug-gy-admin-token` | `chug-gy/chug-gy-admin` | the copied site data and its callers |
+| `track-record-chuggy-runners-token`, `track-record-chuggy-token` | `chuggy/…`, `chuggy-work/…` | rows of the copied Track Record database |
+| `sirdocalot-agent-key` | `sirdocalot/sirdocalot` | the agents calling sirdocalot hold it |
+| `git-credentials-readers`, `git-credentials-writers` | `chuggy-git/git-credentials` | the copied repositories' users |
+| `chuggy-git-worker-password`, `chuggy-finalizer-credentials-rig-git` | `chuggy-work/chuggy-git-worker`, `chuggy/chuggy-finalizer-credentials` | writers `writers` names |
+| `claude-code-oauth-token`, `anthropic-api-api-key` | `chuggy-work/…` | hosted workers' credentials, which AKS makes none of |
+
+`secrets.sh` holds this list. Each value is piped from kubectl to `az` and
+never printed, nor put in a variable, argument or file:
+
+    stamp secrets
+    cutover/secrets.sh gtr chuggy-production-kv            # same / differs / absent, for each
+    cutover/secrets.sh gtr chuggy-production-kv --apply    # writes each that differs, reads it back
+
+**Whole means** a second run without `--apply` reports every entry `same`. The
+vault keeps each value it replaced as an older version, which
+[Rollback](#rollback) does not need, since gtr never read the vault.
+
+Then have External Secrets write them now, rather than within its interval.
+Restart the two consumers still running, which read theirs at start:
+
+    for ns in ory chuggy chuggy-work monitoring headlamp chug-gy sirdocalot chuggy-git track-record; do
+      for es in $(kubectl --context aks -n "$ns" get externalsecret -o name); do
+        kubectl --context aks -n "$ns" annotate "$es" force-sync="$(date +%s)" --overwrite
+      done
+    done
+    kubectl --context aks -n monitoring rollout restart deploy -l app.kubernetes.io/name=grafana
+    kubectl --context aks -n headlamp   rollout restart deploy headlamp
+
+These gtr values are deliberately not moved, and AKS has no counterpart:
+
+- **The Postgres passwords** (`chuggy-postgres-credentials`, Ory's DSNs) stay
+  AKS's own, the vault's. They guard a login, not stored data.
+- **`postgres-superuser`** belongs to gtr's server alone.
+- **`ory-ui`'s cookie secrets** guard only cookies, and every session ends at
+  the issuer's move anyway.
+- **The GitHub App keys and both client secrets** are already in the vault
+  for the same Apps.
+- **The report tokens and gtr's cloudflared token** belong to gtr's tunnel and
+  reporters. AKS has its own.
+- **`grafana-admin`**: AKS's Grafana is AKS's.
+- **`arm64-builder-client` and `fabric-source-auth`** are gtr's build-system
+  credentials. AKS builds natively and reads its sources its own way.
+- **The minted tokens `chuggy-admit-token`, `chuggy-contract-publish-token`
+  and `chuggy-runner-release-token-*`**: AKS's minter mints its own.
+- **gtr's R2 credentials**: AKS's backup has its own token.
+
+### Data: Ory's domain
+
+The issuer moves from `https://auth.vteng.io` to `https://auth.chug.gy`, and
+Kratos from `id.vteng.io` to `id.chug.gy` (`cluster/aks/ory/aks.yaml`). The
+restored clients still name gtr's hosts. Resume Ory, then move them:
+
+    stamp ory
+    flux --context aks resume kustomization ory
+    kubectl --context aks -n ory rollout status deploy/hydra deploy/kratos deploy/keto
+    kubectl --context aks -n ory port-forward svc/hydra-admin 4445:4445 &
+    cutover/hydra-clients.py --admin http://127.0.0.1:4445            # every change it would make
+    cutover/hydra-clients.py --admin http://127.0.0.1:4445 --apply
+
+For every client, it rewrites each URL whose host `hosts.py` maps, keeping
+scheme, port, path and query. That covers `redirect_uris`,
+`post_logout_redirect_uris`, `audience`, `allowed_cors_origins` and the
+`*_uri` fields: `chuggy-ui`, `chuggy-claude`, Grafana's, Headlamp's, and every
+MCP client a member registered. A vteng.io host it cannot map is refused
+before anything changes. Each patch tests every field against what was read,
+and leaves the secret alone.
+
+**Whole means** it reads every client back and finds none of gtr's hosts.
+
+What members see after the switch:
+
+- **Everyone signs in again.** Kratos's session cookie moves to `chug.gy`, and
+  every token Hydra issued names the old issuer.
+- **Identities carry over.** Sign-in is GitHub's alone, through the same
+  `chuggy-portal` App. The identity is found by its stored `github:` subject,
+  whose credential `kratos-secrets-cipher` (copied above) still decrypts.
+- **MCP clients are authorized again.** In Claude, a member removes the
+  connector at `https://mcp.vteng.io/mcp` and adds
+  `https://mcp.chug.gy/mcp`. Its client record was moved, but the tokens it
+  holds name the old issuer and resource.
+
+### Data: images
+
+Only the images production runs or has recorded are copied, and every one at
+gtr's digest. That covers what the running workloads name, every image the
+scheduler offers (`chuggy/worker-generic` included, which no AKS publish
+writes), and every digest a stored assignment pins.
+
+The scheduler that runs after the switch is AKS's release's, not gtr's, and
+that release may be the newer ([Before](#before), item 2): its offered list
+can name a worker digest admitted after gtr's last release. So AKS's side is
+read too: its workloads, and the release its `chuggy-release` source holds
+now, which is what resuming `chuggy` applies even when the Deployments the
+rehearsal left are older. Sign in to the Container Registry first, without
+printing the token; `flux pull` and `crane` both read the login `crane`
+writes:
+
+    stamp images
+    az acr login --name "${ACR%%.*}" --expose-token --query accessToken -o tsv |
+      crane auth login "$ACR" -u 00000000-0000-0000-0000-000000000000 --password-stdin
+    kubectl --context gtr get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/gtr-workloads.json"
+    kubectl --context aks get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/aks-workloads.json"
+    flux --context aks get sources oci chuggy-release      # REVISION <tag>@sha256:<digest>
+    flux pull artifact "oci://$ACR/chuggy/release:<tag>" --output "$DIR/aks-release"
+    pg_restore --file=- "$DIR/chuggy.dump" >"$DIR/chuggy.sql"     # a pg_restore of gtr's major or newer
+    cutover/images.py "$DIR/gtr-workloads.json" "$DIR/aks-workloads.json" "$DIR/aks-release" "$DIR/chuggy.sql" >"$DIR/images.txt"
+
+Each source names chuggy's images under gtr's in-cluster
+`registry.chuggy.internal`, which is what images.py lists. AKS's own
+`chuggy/api` and `chuggy/web` are named under `$ACR`, where its publish put
+them, and are not listed. A reference by tag alone is reported on stderr,
+since it names no digest; one there is a question to answer before going on.
+
+Copy from gtr's two registries, by port-forward, into the Container Registry:
+
+    kubectl --context gtr -n chuggy-registry port-forward svc/registry 5000:5000 &
+    kubectl --context gtr -n chuggy-registry port-forward svc/release-registry 5001:5000 &
+    cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 <"$DIR/images.txt"
+    cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 --apply <"$DIR/images.txt"
+
+Run it a day before as well, from both sides' workloads and AKS's release
+alone. It leaves what is already there, so the freeze copies only what
+changed since.
+
+**Whole means** it ends `# N already present, N copied, 0 missing`, and every
+copy was read back at its digest. A missing one fails the run after the rest.
+
+These are left behind on gtr:
+
+- every tag and digest neither side's workloads, AKS's release nor the
+  database name: older builds and `staging/` images;
+- gtr's release artifacts under `release/`, since AKS applies its own release,
+  already in its registry;
+- `chuggy-vm-registry`'s macOS VM images, which are the Mac's virtual
+  kubelet's and not AKS's.
+
+### Data: volumes
+
+| Claim | Namespace | Copied | Why |
+|---|---|---|---|
+| `chuggy-artifacts` (7.3 GB) | `chuggy` | yes, as 1000, the four servers' user | every stored artifact the database points at |
+| `git-repos` | `chuggy-git` | yes, as 65532 | `rig.git` and every repository the finalizer pushes to |
+| `chug-gy-data` | `chug-gy` | yes, as 65532 | the site's `requests.jsonl` and `events.db` |
+| `track-record-data` | `track-record` | yes, as 65532 | `track-record.db`, holding every report and both tokens |
+| `chuggy-dumps` | `chuggy` | **no** | gtr's migrate Job's dumps, taken before each migration. AKS's migration takes none (the server's backups and the daily copy stand in), and `$DIR` is this cutover's own. It stays on gtr until ["After"](#after). |
+
+    stamp claims
+    cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --uid 1000 --apply
+    cutover/claims.sh copy gtr aks chuggy-git   git-repos                    --apply
+    cutover/claims.sh copy gtr aks chug-gy      chug-gy-data                 --apply
+    cutover/claims.sh copy gtr aks track-record track-record-data            --apply
+
+Each run does the following:
+
+1. It refuses a claim another pod mounts, and a target holding anything but
+   `lost+found`.
+2. It mounts gtr's side read-only.
+3. It streams one tar, so the files written are the `--uid`'s.
+4. It lists every path and every file's sha256 on both sides.
+
+**Whole means** each ends `files by sha256, the same on both`.
+
+## Switch
+
+From here AKS serves production. Do it in this order.
+
+**1. One commit stops gtr's triggers and starts AKS's.** It changes:
+
+- `suspend: true` on gtr's 11 CronJobs in `cluster/build-system/*.yaml`;
+- `suspend: false` on AKS's two in `cluster/aks/build-system/triggers.yaml`;
+- `suspend: false` on the two admit patches in
+  `cluster/aks/build-system/kustomization.yaml`;
+- the headers there, and the README's "Cutover" note, to say so.
+
+`tests/aks-build-system.py` refuses a tree where both clusters' triggers or
+admits run, or neither does. A half-made change cannot merge. The contract
+and runner releases are then made once, on AKS. gtr's `build-system` layer
+was left running so it applies the commit:
+
+    flux --context gtr get kustomization build-system      # at the commit
+    kubectl --context gtr get cronjob -A | grep -c 'True'  # 11 suspended
+
+**2. Resume AKS:**
+
+    stamp resume
+    for layer in chuggy-git sirdocalot track-record chug-gy chuggy-migrate chuggy; do
+      flux --context aks resume kustomization "$layer"
+    done
+    kubectl --context aks -n chuggy get jobs -w            # the migrate Job completes
+    flux --context aks get kustomizations                  # every layer Ready
+    kubectl --context aks -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
+    kubectl --context aks -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
+
+The freeze suspended both CronJobs, and resuming the layers does not start
+them again ([Freeze](#freeze)). The importer waits for the migration, so it
+reads the schema the release expects.
+
+**3. DNS, by API:**
+
+    stamp dns
+    cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>
+    cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+
+Every chug.gy name, `chug.gy` and `www.chug.gy` included, becomes a proxied
+CNAME to `<chuggy-production UUID>.cfargotunnel.com` (the UUID, not the name:
+["Ingress"](../README.md#ingress)). It refuses an A/AAAA record or a foreign
+CNAME on any of them, and reads each back.
+
+**Each vteng.io name** is handled as `hosts.py` decides:
+
+| gtr's name | At the switch | Why |
+|---|---|---|
+| `chuggy.vteng.io` | 308 to `app.chug.gy` | browsers; sessions end anyway |
+| `mcp.vteng.io` | 308 to `mcp.chug.gy` | MCP clients are authorized again at the new name anyway |
+| `id.vteng.io` | 308 to `id.chug.gy` | browsers mid-sign-in |
+| `auth.vteng.io` | 308 to `auth.chug.gy` | discovery and old links; every token is reissued anyway |
+| `grafana.vteng.io` | 308 to `grafana.chug.gy` | browsers |
+| `headlamp.vteng.io` | 308 to `headlamp.chug.gy` | browsers |
+| `chuggy-pool.vteng.io` | served by AKS as `pool.chug.gy` | runners keep the URL they registered with, and POST |
+| `chuggy-worker.vteng.io` | served by AKS as `worker.chug.gy` | harnesses POST to it |
+| `chuggy-registry.vteng.io` | served by AKS as `registry.chug.gy` | a `/v2` client does not reliably follow a redirect, and an image reference names the host |
+| `track-record.vteng.io` | served by AKS as `track-record.chug.gy` | `ci.sh` in kasofsk/chuggy and chuggy-common POSTs to it |
+| `sirdocalot.vteng.io` | served by AKS as `sirdocalot.chug.gy` | agents POST to it |
+| `whoami.vteng.io`, `gtr-ip.vteng.io` | unchanged, gtr's | gtr's own |
+
+A redirect is a Single Redirect rule in vteng.io's
+`http_request_dynamic_redirect` phase: 308, to `concat("https://<new>",
+http.request.uri.path)`, query string kept. 308 keeps a POST's method and
+body, but many clients still do not follow it: Docker's and containerd's `/v2`
+token dance, and a runner's or `curl`'s POST without `-L`. That is why the
+five machine names are served instead. The six redirected names' records stay
+on gtr's tunnel, so the rule has a proxied name to answer on. A served name is
+routed to AKS's tunnel, which sends it on with its chug.gy name as the Host
+header (`cluster/aks/tunnel/config.yaml`), so no Ingress names a vteng.io
+host. The served names stay until every client has moved ([After](#after)).
+
+**4. GitHub's settings**, at
+`https://github.com/organizations/kasofsk/settings/apps/chuggy-portal` and
+the Chuggy Worker App's page:
+
+- **Kratos's GitHub callback**, on the Chuggy Portal App: add
+  `https://id.chug.gy/self-service/methods/oidc/callback/github`. Keep
+  `https://id.vteng.io/self-service/methods/oidc/callback/github` until
+  [After](#after), so rolling back needs no visit here.
+- **The Portal App's other callbacks**: for each callback URL listed on
+  `https://chuggy.vteng.io/<path>`, add `https://app.chug.gy/<path>`, the same
+  path. The API exchanges a person's code at its public origin,
+  `CHUG_API_PUBLIC_ORIGIN`, which AKS sets to `https://app.chug.gy`. Move any
+  Setup URL or Homepage URL on a vteng.io host the same way.
+- **The webhooks**: if either App's webhook URL names a vteng.io host, set it
+  to the same path on that host's chug.gy name (the table above). GitHub does
+  not follow a redirect on delivery. Nothing in this tree receives one today,
+  so an App whose webhook is inactive is left as it is.
+
+**5. Runners and chat hosts move.** Members' runners and chat hosts, the Mac
+included, are re-registered against `https://pool.chug.gy/`, and pull through
+`registry.chug.gy`. The API now hands out that registry host
+(`CHUG_API_POOL_REGISTRY_HOST`). Each member re-registers with their runner
+package's own register command, as it was first registered, giving the new
+pool URL. Their old registration keeps working through
+`chuggy-pool.vteng.io` until then, served by AKS, so nobody is cut off by
+being late. The rehearsal checks one runner this way.
+
+## Verify
+
+Every check runs at the chug.gy names, in a fresh browser profile:
+
+1. **Sign in at `https://app.chug.gy`.** You go to `id.chug.gy`, then GitHub,
+   then back, signed in as your existing identity, with your existing
+   workspaces. A new identity means the `github:` credential was not found,
+   so stop.
+2. **An old ticket opens with its history.** Open one from before the freeze,
+   with its attempts, comments and artifacts. An artifact's link tests
+   `chuggy-artifacts`.
+3. **File and dispatch a new ticket** (in the rehearsal, in the scratch
+   project). It is accepted and queued.
+4. **A hosted worker runs on `workeramd64`.**
+   `kubectl --context aks -n chuggy-work get pods -o wide` shows its pod on a
+   `workeramd64` node. The autoscaler adds one from none, and its image came
+   from `$ACR`. The attempt pushes its ticket branch through the git service.
+5. **A member's runner pulls through `registry.chug.gy` and takes a job.** A
+   runner re-registered at `pool.chug.gy` is offered the job and pulls its
+   worker image from `registry.chug.gy/...`.
+6. **The old data answers:**
+   - `https://chug.gy` serves the site, and its admin at `/admin` signs in
+     through `auth.chug.gy` and shows the requests from before the freeze;
+   - `https://track-record.chug.gy` lists past reports, and a report POSTed
+     with the copied token is accepted;
+   - `https://sirdocalot.chug.gy` answers with its old records.
+7. **The next daily copy includes every restored database.** Run it now
+   rather than waiting for 03:17:
+
+       job=postgres-backup-cutover-$(date -u +%Y%m%d%H%M)
+       kubectl --context aks -n postgres-backup create job --from=cronjob/postgres-backup "$job"
+       kubectl --context aks -n postgres-backup logs -f "job/$job" -c dump
+
+   It prints `dump: <database>, <bytes> bytes` for `chuggy`, `hydra`,
+   `kratos`, `keto`, `sirdocalot`, `chuggy_suite_fixtures` and `postgres`,
+   and the Job completes. A table `postgres_backup` cannot read fails it,
+   naming the table.
+
+8. **Both CronJobs the freeze suspended run again:**
+
+       kubectl --context aks -n chuggy get cronjob chuggy-configuration-importer
+       kubectl --context aks -n ory    get cronjob hydra-janitor
+
+   Each shows `SUSPEND False`, and the importer a `LAST SCHEDULE` within the
+   last few minutes.
+
+Also check that `https://chuggy.vteng.io/x?y=1` answers 308 to
+`https://app.chug.gy/x?y=1`, and that `chuggy-registry.vteng.io/v2/` answers
+as `registry.chug.gy/v2/` does.
+
+## Rollback
+
+gtr is never changed by the move, only stopped. Its database, volumes,
+registries and secrets are as the freeze left them, so going back is starting
+it again. Each step below returns within minutes.
+
+**Before the switch** (anything under Freeze or Data): stop AKS's clients (the
+AKS half of [Freeze](#freeze)), then thaw gtr:
+
+    flux --context gtr resume kustomization rig -n chuggy-git
+    for layer in apps chuggy-migrate chuggy chug-gy track-record sirdocalot; do
+      flux --context gtr resume kustomization "$layer"   # replicas return
+    done
+    kubectl --context gtr -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
+    kubectl --context gtr -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
+    kubectl --context gtr -n chuggy-git  scale deploy --all --replicas=1
+
+Flux does not unsuspend the two CronJobs ([Freeze](#freeze)), hence the
+`patch` lines. The git service belongs to no gtr Flux loop (`rig` applies
+only a ConfigMap beside it). Scale it to what it ran before the freeze, read
+beforehand with `kubectl get deploy`. Nothing written on AKS was seen by
+anyone.
+
+**After the switch commit, before DNS:** revert the commit (gtr's triggers
+run, AKS's stop), then do the above. Nothing has reached AKS but its own
+housekeeping, which gtr redoes.
+
+**After DNS, before members write:** first
+
+    cutover/cloudflare.py rollback --aks-tunnel <uuid> --gtr-tunnel <uuid> --apply
+
+then everything above. It points the site's names and the five served names
+back at gtr's tunnel, deletes the other chug.gy names and removes the six
+redirect rules. Cloudflare's proxied records change within a minute. GitHub's
+old callback was kept, so sign-in at `id.vteng.io` works at once.
+
+**The point after which rolling back loses AKS's writes** is the first write
+a member, runner or worker makes to AKS. That moment follows the `--apply` of
+`cloudflare.py switch`, and the rehearsal's verify also writes. From then on,
+rolling back as above discards every ticket, attempt, sign-in, artifact, push
+to `rig.git`, site request and report AKS took. To keep them, carry them back
+before thawing gtr. This is not scripted, and has not been rehearsed:
+
+1. Freeze AKS: the AKS half of [Freeze](#freeze).
+2. Dump each of the six on AKS, from a pod in `postgres-setup`. Use the pod
+   `postgres.sh restore` starts (its dry run prints the `kubectl run`). In it,
+   as `postgres_backup`, run `pg_dump -Fc` and `counts.sql` for each database.
+   Copy both out with `kubectl cp`.
+3. On gtr, as `postgres`, in `postgres-0`, for each of the six: `DROP
+   DATABASE`, `CREATE DATABASE … OWNER` as on gtr, `pg_restore
+   --single-transaction --exit-on-error`, and `counts.sql` compared with
+   AKS's. Use `--no-owner --role=sirdocalot` for `sirdocalot`, whose
+   AKS-side owner gtr lacks.
+4. For each claim: `claims.sh empty gtr <ns> <claim>`, then `claims.sh copy aks
+   gtr <ns> <claim> --uid <gtr's user> --from-uid <AKS's user>`.
+5. Then roll back as above. The vault's Ory values are gtr's, so gtr reads
+   what AKS wrote.
+
+## After
+
+Once AKS has run a week and a daily copy has restored in a rehearsal
+([Restoring](../README.md#restoring)):
+
+- **Stop on gtr:**
+  - the layers suspended at the freeze stay suspended, and their Deployments
+    at 0;
+  - gtr's build-system CronJobs stay suspended in git;
+  - `chuggy-git` stays at 0, as no Flux loop owns it;
+  - its tunnel's routes for the moved names can go from
+    `chuggy.tunnel.hostnames` in `hosts/gtr/default.nix` (a host change, by
+    its own approval).
+- **Keep on gtr, as the fallback, for at least 30 days** (the daily copies'
+  retention):
+  - `postgres-0` and its data;
+  - the claims, including `chuggy-dumps`;
+  - both registries;
+  - every Secret.
+- **Then:**
+  - remove `https://id.vteng.io/...` and the other vteng.io callbacks from the
+    Apps;
+  - delete the six redirect rules and the five served names once their
+    traffic is gone (Cloudflare's analytics per host). AKS's tunnel routes for
+    them go with `hosts.SERVED`, and `aks-entry-point` follows;
+  - delete `$DIR` and `$DIR.times` once the downtime figures are recorded.
+
+## Downtime
+
+These are the expected figures. The rehearsal replaces each with what
+`$DIR.times` measured. The window runs from `stamp freeze` to the last check
+in Verify.
+
+| Step | Expected | What it depends on |
+|---|---|---|
+| Freeze | 5–20 min | running attempts ending, bounded by the operator |
+| Postgres dump | 5–10 min | `chuggy`'s size; the counts run twice |
+| Empty, setup Jobs | 3–5 min | the three Jobs |
+| Restore | 5–15 min | `chuggy`'s size, one transaction each |
+| Secrets, External Secrets, Ory, clients | 10 min | |
+| Images | 1–10 min | only what changed since the day-before copy |
+| Volumes | 15–30 min | 7.3 GB of artifacts through the operator's machine, hashed on both sides |
+| Switch commit, resume, migrate | 10 min | Flux's interval; the migration |
+| DNS | 1–5 min | Cloudflare's propagation, proxied |
+| Verify | 15 min | a worker node from none |
+| **Total** | **70–130 min** | |

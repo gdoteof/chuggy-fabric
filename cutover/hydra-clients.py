@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Move the OAuth2 clients Hydra stores from gtr's vteng.io hosts to their
+chug.gy hosts, through Hydra's admin API (cutover/README.md, "Data: Ory's
+domain").
+
+    hydra-clients.py --admin <hydra admin URL> [--apply]
+
+Run against AKS's Hydra once gtr's database is restored into it, with the
+admin port forwarded:
+
+    kubectl --context <aks> -n ory port-forward svc/hydra-admin 4445:4445
+    cutover/hydra-clients.py --admin http://127.0.0.1:4445
+
+Every field of every client is read. A URL in a top-level string or list of
+strings -- redirect_uris, post_logout_redirect_uris, audience,
+allowed_cors_origins, the *_uri fields -- whose host is one of gtr's that
+hosts.py maps is rewritten to the chug.gy host, scheme, port, path and query
+kept. A vteng.io host hosts.py does not map, or one anywhere else in a client
+(its metadata, its JWKS), is refused before any client is changed, since it
+cannot be moved by a rule.
+
+Without --apply this prints each change and makes none. With it, each client
+is changed by one JSON Patch whose `test` operations hold every field to the
+value read, so a client changed since is refused rather than overwritten; a
+patch does not touch the client's secret. Every client is then read again and
+must name none of gtr's hosts.
+"""
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hosts import MOVED  # noqa: E402
+
+
+def request(method, url, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        payload = response.read()
+        return (json.loads(payload) if payload else None), response.headers
+
+
+def clients(admin):
+    """Every client, following Hydra's `Link: <...>; rel="next"` pages."""
+    url = f"{admin}/admin/clients?page_size=200"
+    found = []
+    while url:
+        page, headers = request("GET", url)
+        found.extend(page or [])
+        url = None
+        for part in (headers.get("Link") or "").split(","):
+            if 'rel="next"' in part:
+                target = part[part.index("<") + 1:part.index(">")]
+                url = urllib.parse.urljoin(admin + "/", target)
+        if url and not page:
+            break
+    return found
+
+
+def moved(value):
+    """The URL with gtr's host replaced, or None if it names none of gtr's."""
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if host not in MOVED:
+        return None
+    netloc = MOVED[host] + (f":{parts.port}" if parts.port else "")
+    if "@" in parts.netloc:
+        netloc = parts.netloc.rsplit("@", 1)[0] + "@" + netloc
+    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
+
+def names_vteng(value):
+    return "vteng.io" in json.dumps(value).lower()
+
+
+def plan(client):
+    """[(field, old, new)] for one client, and what cannot be moved."""
+    changes, stuck = [], []
+    for field, value in client.items():
+        if field == "client_secret":
+            continue
+        if isinstance(value, str):
+            new = moved(value)
+            if new:
+                changes.append((field, value, new))
+            elif names_vteng(value):
+                stuck.append(f"{field}: {value}")
+        elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+            new = [moved(v) or v for v in value]
+            if new != value:
+                changes.append((field, value, new))
+            stuck.extend(f"{field}: {v}" for v, n in zip(value, new) if v == n and names_vteng(v))
+        elif names_vteng(value):
+            stuck.append(f"{field}: {json.dumps(value)}")
+    return changes, stuck
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--admin", required=True, help="Hydra's admin URL")
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    admin = args.admin.rstrip("/")
+
+    every = clients(admin)
+    plans, refused = [], []
+    for client in every:
+        changes, stuck = plan(client)
+        refused.extend(f"{client['client_id']} {s}" for s in stuck)
+        if changes:
+            plans.append((client["client_id"], changes))
+    print(f"# {len(every)} clients, {len(plans)} name gtr's hosts")
+    for client_id, changes in plans:
+        for field, old, new in changes:
+            print(f"{client_id} {field}: {json.dumps(old)} -> {json.dumps(new)}")
+    if refused:
+        for line in refused:
+            print(f"refused, a vteng.io host hosts.py does not move: {line}", file=sys.stderr)
+        sys.exit(1)
+    if not args.apply:
+        print("# dry run: --apply patches each client")
+        return
+    for client_id, changes in plans:
+        patch = []
+        for field, old, new in changes:
+            patch += [{"op": "test", "path": f"/{field}", "value": old},
+                      {"op": "replace", "path": f"/{field}", "value": new}]
+        try:
+            request("PATCH", f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}", patch)
+        except urllib.error.HTTPError as error:
+            sys.exit(f"hydra-clients: {client_id} refused the patch ({error.code}): {error.read().decode()}")
+        print(f"+ patched {client_id}")
+    left = [c["client_id"] for c in clients(admin) if plan(c)[0]]
+    if left:
+        sys.exit(f"hydra-clients: still naming gtr's hosts: {' '.join(left)}")
+    print("# every client names chug.gy hosts")
+
+
+if __name__ == "__main__":
+    main()

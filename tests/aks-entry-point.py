@@ -764,6 +764,13 @@ if (headlamp_environment.get("OIDC_ISSUER_URL"), headlamp_environment.get("OIDC_
     "https://headlamp.chug.gy/oidc-callback",
 ):
     refuse("Headlamp does not sign in at auth.chug.gy and back to headlamp.chug.gy")
+site_environment = {
+    e["name"]: e.get("value")
+    for c in dig(one("Deployment", "chug-gy", "chug-gy"), "spec", "template", "spec", "containers") or []
+    for e in c.get("env") or []
+}
+if site_environment.get("CHUG_SITE_OIDC_ISSUER") != "https://auth.chug.gy":
+    refuse("the chug.gy site does not sign in at auth.chug.gy, this cluster's Hydra")
 grafana_ini = dig(stack, "grafana", "grafana.ini") or {}
 if (dig(grafana_ini, "server", "root_url"), dig(grafana_ini, "auth.generic_oauth", "auth_url")) != (
     "https://grafana.chug.gy",
@@ -798,12 +805,26 @@ routes = [
 rules = (routes[0].get("ingress") or []) if len(routes) == 1 else []
 if not rules or rules[-1] != {"service": "http_status:404"}:
     refuse("the tunnel's routes do not end in one answering every other host 404")
+# gtr's names the cutover keeps serving here (cutover/hosts.py, SERVED) are
+# routed too, each sent as the chug.gy name whose Ingress serves it; every
+# other route is an Ingress's own name, sent as itself.
+_spec = importlib.util.spec_from_file_location("cutover_hosts", ROOT / "cutover" / "hosts.py")
+cutover_hosts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cutover_hosts)
+SERVED_AS = {old: cutover_hosts.MOVED[old] for old in cutover_hosts.SERVED}
 routed = {rule.get("hostname"): rule.get("service") for rule in rules[:-1]}
-for host, service in routed.items():
-    if service != TRAEFIK:
-        refuse(f"the tunnel sends {host} to {service}, not Traefik")
-if set(routed) != ingress_hosts:
-    refuse(f"the tunnel routes {sorted(routed)}, the Ingresses serve {sorted(ingress_hosts)}")
+for rule in rules[:-1]:
+    host, origin = rule.get("hostname"), rule.get("originRequest")
+    if rule.get("service") != TRAEFIK:
+        refuse(f"the tunnel sends {host} to {rule.get('service')}, not Traefik")
+    if host in SERVED_AS:
+        if origin != {"httpHostHeader": SERVED_AS[host]} or SERVED_AS[host] not in ingress_hosts:
+            refuse(f"the tunnel does not send gtr's {host} as {SERVED_AS[host]}, an Ingress's host")
+    elif origin is not None:
+        refuse(f"the tunnel changes how it sends {host}: {origin}")
+if set(routed) - set(SERVED_AS) != ingress_hosts or not set(SERVED_AS) <= set(routed):
+    refuse(f"the tunnel routes {sorted(routed)}, the Ingresses serve {sorted(ingress_hosts)}"
+           f" and the cutover keeps {sorted(SERVED_AS)}")
 for host in ("chug.gy", "www.chug.gy", "track-record.chug.gy", "sirdocalot.chug.gy"):
     if host not in routed:
         refuse(f"the tunnel does not route {host}")
