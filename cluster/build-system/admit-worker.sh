@@ -27,8 +27,9 @@
 # the newest `chuggy-worker` so that it takes no capability task;
 # tests/session-placement.py refuses an order that hands it any. An entry
 # appended at the end keeps that, and the version is the next in the sequence
-# of `chuggy-worker` versions, `0.<n>`, which is assigned here when an image is
-# first offered and never afterwards.
+# of `chuggy-worker` versions, `0.<n>`, one more than the highest the list
+# holds. The list keeps only the newest of each name (the scheduler's header),
+# so the newest is always there to count from.
 #
 # THE FILE IS READ AS THE LINES IT IS, not as YAML: the scheduler's variables
 # are JSON documents inside block scalars, and a YAML round trip would rewrite
@@ -38,8 +39,13 @@
 # it was, and so is a result in which any of the three places was not changed
 # exactly once.
 #
-# REFUSED, NOT REPAIRED: a digest already offered under any name, which is a
-# worker admitted twice or a runtime digest given as the worker's; a worker
+# REFUSED, NOT REPAIRED: a digest the list offers under any name, which is a
+# worker admitted twice or a runtime digest given as the worker's. A digest
+# offered once and since pruned from the list is not seen: admitted again, it
+# is offered at the next version and its label in the database moves to that.
+# worker-admit-read.sh takes only the newest build's pair, so that needs a
+# rebuild reproducing older inputs exactly; a person admitting by hand checks
+# the file's history first. Also refused: a worker
 # whose digest is the newest `chuggy-worker` entry, which is exited 0 with
 # nothing written if the session policy, the runtime and the chat image where
 # one is given already name the digests given, so that a run of this that

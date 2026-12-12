@@ -388,8 +388,9 @@ spec:
             # what a task requiring a capability rather than a digest resolves
             # against, and what a reader is shown in place of a digest. This
             # site is the one source of those labels, and a version is assigned
-            # here when an image is first offered and never afterwards. Versions
-            # below are offer order, read from this file's history. Only the
+            # here when an image is first offered (admit-worker.sh says what a
+            # re-admitted, pruned digest does). Versions below are offer order,
+            # read from this file's history. Only the
             # newest of each worker stays: the list admits nothing a pinned task
             # needs, a label once published stays in the database (the scheduler
             # deletes none), and the scheduler refuses a list of more than 100
