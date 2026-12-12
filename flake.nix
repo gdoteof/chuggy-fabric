@@ -553,6 +553,11 @@
         # registry repositories its own.
         aks-build-system = import ./tests/aks-build-system.nix { inherit pkgs; };
 
+        # And the read-only registry front members' runners pull through:
+        # behind the pool plane, routing and reading only the repositories
+        # runners pull, writing nowhere; and its credential helper, run.
+        aks-registry-public = import ./tests/aks-registry-public.nix { inherit pkgs; };
+
         # And every admission policy its layers render, created in a
         # kube-apiserver of its minor version, which compiles their CEL as
         # AKS's does.
