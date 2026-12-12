@@ -21,8 +21,10 @@ once, as `<repository>@sha256:<digest>`, sorted. What the runbook gives it:
 
 The all-zero digest is the placeholder cluster/chuggy names and nothing runs;
 it is skipped. A reference by tag alone names no digest to copy at, and is
-reported, with where it was found, rather than listed.
+reported rather than listed, with where it was found: in a `kubectl get -o
+json` list, the object and the field; in any other file, the line.
 """
+import json
 import os
 import re
 import sys
@@ -42,6 +44,39 @@ def files(paths):
             yield path
 
 
+def leaves(value, field):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from leaves(inner, field + [str(key)])
+    elif isinstance(value, list):
+        for index, inner in enumerate(value):
+            yield from leaves(inner, field + [str(index)])
+    elif isinstance(value, str):
+        yield field, value
+
+
+def places(path, text):
+    """Each reference in one file, with where it is: the object and field of a
+    `kubectl get -o json` list, else the line. A file names one place for every
+    object, so a workload is never hidden behind another one in the same file."""
+    try:
+        listing = json.loads(text)
+    except ValueError:
+        listing = None
+    if isinstance(listing, dict) and isinstance(listing.get("items"), list):
+        for item in listing["items"]:
+            metadata = (item.get("metadata") if isinstance(item, dict) else None) or {}
+            kind = item.get("kind", "?") if isinstance(item, dict) else "?"
+            owner = f"{kind} {metadata.get('namespace', '')}/{metadata.get('name', '?')}"
+            for field, value in leaves(item, []):
+                for match in REFERENCE.finditer(value):
+                    yield match, f"{path}: {owner} .{'.'.join(field)}"
+        return
+    for number, line in enumerate(text.splitlines(), 1):
+        for match in REFERENCE.finditer(line):
+            yield match, f"{path}:{number}"
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__.split("\n\n")[1])
@@ -49,10 +84,10 @@ def main():
     for path in files(sys.argv[1:]):
         with open(path, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
-        for match in REFERENCE.finditer(text):
+        for match, place in places(path, text):
             repository, tag, digest = match.groups()
             if digest is None:
-                tagged.add((f"{repository}:{tag}" if tag else repository, path))
+                tagged.add((f"{repository}:{tag}" if tag else repository, place))
             elif digest != PLACEHOLDER:
                 found.setdefault(f"{repository}@sha256:{digest}", set()).add(path)
     for reference in sorted(found):
