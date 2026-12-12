@@ -38,8 +38,11 @@ and each is held:
   registry alone, refuses another host before sending anything, refuses an
   answer with no token, and puts no token on a command line.
 
-WHAT THIS CANNOT SEE: that the identity holds Repository Reader on those
-repositories and nothing else, which is Terraform's; that the pool plane
+- `infra/azure/registry.tf` grants the front's identity read on exactly the
+  repositories the README's row names.
+
+WHAT THIS CANNOT SEE: that the grant Terraform applied is the one in
+`registry.tf`, and that the role's condition holds it to them; that the pool plane
 answers as gtr's does; and what AKS accepts, which is a server-side dry run.
 """
 
@@ -123,6 +126,19 @@ if len(rows) != 1:
 listed = set(re.findall(r"`([a-z0-9][a-z0-9/._-]*)`", rows[0].split("|")[3]))
 if listed != REPOSITORIES:
     refuse(f"README.md grants the front {sorted(listed)}, and runners pull {sorted(REPOSITORIES)}")
+
+terraform = (root / "infra/azure/registry.tf").read_text()
+grant = re.search(r"\n    registry-front = \{\n(.*?)\n    \}\n", terraform, re.S)
+if not grant:
+    refuse("infra/azure/registry.tf has no registry-front grant")
+if not re.search(rf'^\s*account\s*=\s*"{NAMESPACE}/{ACCOUNT}"$', grant.group(1), re.M):
+    refuse(f"infra/azure/registry.tf's registry-front grant is not for {NAMESPACE}/{ACCOUNT}")
+if re.search(r"^\s*write\s*=", grant.group(1), re.M):
+    refuse("infra/azure/registry.tf lets the front write")
+reads = re.search(r"^\s*read\s*=\s*\[(.*?)\]", grant.group(1), re.M | re.S)
+granted = set(re.findall(r'"([^"]+)"', reads.group(1))) if reads else set()
+if granted != REPOSITORIES:
+    refuse(f"infra/azure/registry.tf lets the front read {sorted(granted)}, and runners pull {sorted(REPOSITORIES)}")
 
 # --- the routes -------------------------------------------------------------
 
