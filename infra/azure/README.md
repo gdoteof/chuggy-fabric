@@ -124,10 +124,11 @@ Azure role assignment the account layer makes; anyone else needs one too.
     runs select and tolerate (`chuggy.dev/node-role=builder`), so nothing else
     lands on them. Both span zones 1 to 3.
   - A pool for hosted workers, `workeramd64`, on AMD across zones 1 to 3,
-    which scales between none and `worker_max_count` nodes. It is x86 for
-    worker images, which are amd64 alone before 0.62, and carries no taint:
-    the scheduler selects it by architecture (`kubernetes.io/arch=amd64`),
-    and the core pool is Arm.
+    which scales between none and `worker_max_count` nodes. A worker runs
+    code an agent wrote, so the pool is labelled and tainted
+    `chuggy.dev/node-role=worker`, and only the worker and session pods
+    AKS's chuggy layer admits in `chuggy-work` tolerate it and select it. It
+    is x86 for worker images, which are amd64 alone before 0.62.
   - Sign-in through Entra with Azure RBAC, and workload identity.
   - An API that admits operators' addresses alone, and, by AKS, the
     cluster's own outbound address.
@@ -212,7 +213,7 @@ List prices in Central US, before credits:
 | AKS control plane, Standard tier | $2.40 |
 | Core nodes, 2 to 6 | about $3.00 each: $2.35 for a `D2ps_v7` and $0.65 for its 128 GiB Premium OS disk |
 | Build pools | nothing when idle; about $0.22 an hour a node while building, its OS disk included |
-| Hosted workers' pool | nothing when idle; about $0.22 an hour a node while a worker runs, its OS disk included |
+| Hosted workers' pool | nothing when idle; about $0.39 an hour a node while any worker runs, a `D8as_v7` and its OS disk, and each scale-up keeps a node about ten minutes past its last worker |
 | Key Vault, storage | cents |
 | Milestone and backup records and alerts | cents: the endpoint and rules are free, the records a few KB a day, and each alert rule about $0.02 |
 
@@ -245,7 +246,3 @@ ConfigMap, and its `SETTINGS` is the list of which it reads: the README's
 the layers that will read them. The rest are for operators: `loki_container`,
 `postgres_admin_login`, `postgres_admin_password_secret`,
 `oidc_issuer_url`.
-
-## Not yet here
-
-A pool for hosted workers, which run on x86.
