@@ -1,0 +1,66 @@
+# The Job that makes sirdocalot's database and its role on the Azure Postgres
+# server (./sirdocalot.sql), as the administrator, by ./ory.yaml's rules: its
+# image, its TLS and what its namespace allows are that Job's. The role's
+# password is the vault secret `sirdocalot-password`, which the `secrets`
+# layer writes into the Secret `sirdocalot` here, and in `sirdocalot` into the
+# DSN the server reads.
+#
+# It grants CONNECT to `postgres_backup`, which `ory-database` makes, so it
+# fails and is run again until that Job has run once.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sirdocalot-database
+  namespace: postgres-setup
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: sirdocalot-database }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `postgres` user.
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          # psql 18, which reads every server from 9.2 on; the script needs 16
+          # or later. By the digest of its multi-platform index, which carries
+          # linux/arm64.
+          image: postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e
+          command: [psql, --no-psqlrc, --file=/etc/sirdocalot-database/setup.sql]
+          env:
+            - name: PGHOST
+              value: "${POSTGRES_HOST}"
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              value: chuggyadmin
+            - name: PGSSLMODE
+              value: require
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-admin, key: password }
+            - name: SIRDOCALOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sirdocalot, key: password }
+          volumeMounts:
+            - name: script
+              mountPath: /etc/sirdocalot-database
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap: { name: sirdocalot-database }

@@ -14,7 +14,9 @@ the vault does not carry. A Secret written under another name, into another
 namespace or without the key is a pod that never starts.
 
 THE MAPPING IS THE ONE gtr's WORKLOADS READ. Every Secret it writes is read in
-that namespace by something gtr's Flux or an AKS layer applies, and carries
+that namespace by something gtr's Flux or an AKS layer applies, the
+scheduler's credential mounts among them, read in the namespace it places
+pods in, and carries
 every key gtr's read there: on AKS those directories are overlaid, not
 rewritten. A GitHub App's key
 lands in `chuggy` alone, and the admit App's in no Secret: no ExternalSecret
@@ -143,6 +145,28 @@ def reads(value, namespace, found):
             reads(item, namespace, found)
 
 
+# The scheduler mounts each Secret this names into the pods it places, in the
+# namespace the other names: a read as a volume's `secretName` is, written in
+# a string.
+MOUNTS = "CHUG_SCHEDULER_WORKER_CREDENTIAL_MOUNTS"
+PLACED_IN = "CHUG_SCHEDULER_CLUSTER_NAMESPACE"
+
+
+def placed(document, found):
+    """Every Secret a container's MOUNTS names, by the namespace its PLACED_IN
+    names, with the key it mounts."""
+    pod = (((document.get("spec") or {}).get("template") or {}).get("spec")) or {}
+    for container in pod.get("containers") or []:
+        env = {e.get("name"): e.get("value") for e in container.get("env") or []}
+        if MOUNTS not in env:
+            continue
+        if not env.get(PLACED_IN):
+            refuse(f"{document['metadata'].get('name')} mounts credentials into pods and names no {PLACED_IN}")
+            continue
+        for mount in json.loads(env[MOUNTS]).values():
+            found[(env[PLACED_IN], mount.get("secretName"))].add(mount.get("key") or WHOLE)
+
+
 def read_by(documents):
     found = defaultdict(set)
     for document in documents:
@@ -158,6 +182,7 @@ def read_by(documents):
         if document.get("kind") == "HelmRelease":
             namespace = (document.get("spec") or {}).get("targetNamespace") or namespace
         reads(document, namespace, found)
+        placed(document, found)
     return found
 
 

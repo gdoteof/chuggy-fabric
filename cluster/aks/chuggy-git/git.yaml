@@ -1,0 +1,175 @@
+# chuggy's own git service, which gtr runs from kasofsk/chuggy's
+# deploy/rig/git/bootstrap: git-http-backend behind nginx (./git-http.yaml),
+# serving the repositories on its claim to two clients. Work and session pods
+# in `chuggy-work` clone `chuggy.git` as `worker`, the one row of the
+# scheduler's repositories map; the finalizer in `chuggy` pushes `rig.git` as
+# `operator`, a source its CHUG_FINALIZER_CREDENTIAL_SOURCES names
+# (cluster/chuggy/). Both name it by the Service's in-cluster address, which
+# is why the namespace, the Service and its port are gtr's.
+#
+# NOT THE `rig` LOOP. gtr's namespace also holds a Flux GitRepository and
+# Kustomization, `rig`, following `rig.git` and applying its ./deploy as
+# `rig-reconciler`. What that applies is one ConfigMap, `rig-state`, which
+# nothing reads. The finalizer's push to `rig.git` needs the repository, not
+# the loop, so the loop is not carried, and neither is the reader credential
+# it fetched with, `git-sync`.
+#
+# NO INGRESS. gtr's routes a LAN name to it for the operator's push; here the
+# operator pushes through `kubectl port-forward`, and nothing outside the
+# cluster reaches it.
+#
+# THE IMAGE IS amd64 ALONE, gtr's, by digest: ynohat/git-http-backend has no
+# arm64 build, and the core pool is Arm. The pod is held to amd64, and the one
+# amd64 pool without a taint is `workeramd64`, the hosted workers' pool
+# infra/azure gives the cluster. So one of its nodes stays up for this pod,
+# its minimum of none notwithstanding: README.md, "gtr's services on AKS",
+# says what that costs. Until the pool exists the pod is Pending.
+#
+# ITS CLAIM IS ON `managed-csi-zrs`, so the pod follows a node into any zone
+# the pool has one in. The repositories are the system of record, and are
+# copied in by hand at the cutover: README.md says how.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-git
+  labels:
+    # nginx runs as root, as `user root;` in its configuration says, which
+    # `restricted` refuses.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-git
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: git-repos
+  namespace: chuggy-git
+spec:
+  storageClassName: managed-csi-zrs
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 2Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git
+  namespace: chuggy-git
+spec:
+  replicas: 1
+  # The repositories are the system of record and the claim is ReadWriteOnce,
+  # so the old pod releases the volume before the new one binds it.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: git
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: git
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: git-http
+          image: ynohat/git-http-backend@sha256:b6f1e3e3cc06b8ae05fc22174808dfc3b4abd567cf8bc8c8bac311d83361b041
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: config
+              mountPath: /etc/nginx/git-backend.conf
+              subPath: git-backend.conf
+              readOnly: true
+            - name: auth
+              mountPath: /etc/nginx/auth
+              readOnly: true
+            - name: repos
+              mountPath: /git
+      volumes:
+        - name: config
+          configMap:
+            name: git-http
+        - name: auth
+          secret:
+            secretName: git-credentials
+        - name: repos
+          persistentVolumeClaim:
+            claimName: git-repos
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git
+  namespace: chuggy-git
+spec:
+  selector:
+    app.kubernetes.io/name: git
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# The two clients, on the pod's port, which is what a policy matches once the
+# Service's address is translated away: work pods (`chuggy-workers` in
+# cluster/apps/chuggy-work.yaml) and session pods (`chuggy-sessions`), and the
+# finalizer (`chuggy-finalizer-egress` in
+# cluster/apps/chuggy-control-plane-network-policy.yaml), each the pods those
+# policies let out to this one. Nothing out: nginx hands a request to
+# git-http-backend over a socket, and neither calls anything.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: git-admits-workers-and-the-finalizer
+  namespace: chuggy-git
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: git
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy-work
+          podSelector:
+            matchLabels: { chuggy.dev/worker: "true" }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy-work
+          podSelector:
+            matchLabels: { chuggy.dev/session: "true" }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy
+          podSelector:
+            matchLabels: { app: chuggy-finalizer }
+      ports:
+        - { protocol: TCP, port: 8080 }

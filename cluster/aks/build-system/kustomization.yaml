@@ -12,7 +12,8 @@
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. runs/ holds the run files
 # and the trigger lists, which `trigger-runs` carries and the triggers create
-# from; runs/build-track-record-run.yaml is a person's to create.
+# from; runs/build-track-record-run.yaml and runs/build-sirdocalot-run.yaml
+# are a person's to create.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -207,6 +208,7 @@ configMapGenerator:
       - runs/build-chug-gy-run.yaml
       - runs/build-chuggy-docs-run.yaml
       - runs/build-track-record-run.yaml
+      - runs/build-sirdocalot-run.yaml
       - runs/stage-worker-contract-run.yaml
       - runs/stage-runner-release-chuggy-linux-run.yaml
       - runs/stage-runner-release-chuggy-darwin-run.yaml
@@ -217,6 +219,7 @@ configMapGenerator:
       - runs/publish-chug-gy-run.yaml
       - runs/publish-chuggy-docs-run.yaml
       - runs/publish-track-record-run.yaml
+      - runs/publish-sirdocalot-run.yaml
       - runs/publish-worker-contract-run.yaml
       - runs/publish-runner-release-chuggy-linux-run.yaml
       - runs/publish-runner-release-chuggy-darwin-run.yaml

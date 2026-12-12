@@ -599,6 +599,7 @@ spec:
           "publish-chuggy-release url commit manifests-url manifests-commit",
           "publish-runner-release commit package=chuggy-darwin staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release",
           "publish-runner-release commit package=chuggy-linux staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release",
+          "publish-image image=${REGISTRY_LOGIN_SERVER}/sirdocalot/server staging=${REGISTRY_LOGIN_SERVER}/staging/sirdocalot/server commit platforms=amd64 arm64",
           "publish-image image=${REGISTRY_LOGIN_SERVER}/track-record/server staging=${REGISTRY_LOGIN_SERVER}/staging/track-record/server commit platforms=amd64 arm64",
           "publish-worker-contract commit repository=kasofsk/chuggy staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract",
           "publish-image image=${REGISTRY_LOGIN_SERVER}/chuggy/worker staging=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker commit platforms=amd64 arm64",

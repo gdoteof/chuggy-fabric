@@ -1,0 +1,26 @@
+# What cluster/aks/sirdocalot/ declares: sirdocalot, at
+# `sirdocalot.chug.gy`. Nothing depends on it.
+#
+# NO `dependsOn`. Its pod waits on its Secret, which the `secrets` layer
+# writes once this layer has made the namespace, on its image, and on the
+# database the `postgres-setup` layer's Job makes; each waits by being
+# retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: sirdocalot
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/sirdocalot
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

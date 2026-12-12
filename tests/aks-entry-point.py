@@ -36,8 +36,9 @@ Azure's, and is not read). The retained claims lose their volume's name, and the
 static volumes are not rendered.
 
 THE SERVICES GTR RUNS RUN HERE AS THE TICKET FOR THEM SAYS. `ory`,
-`monitoring` and `headlamp` claim on `managed-csi-zrs` alone, a
-StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
+`monitoring`, `headlamp`, `chug-gy`, `track-record` and `chuggy-git` claim on
+`managed-csi-zrs` alone, a StandardSSD_ZRS disk bound in the zone of its first
+pod. chuggy-git's pod, whose image is amd64 alone, is held to amd64. Hydra, Kratos, Keto,
 the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
 replicas required one per zone, each Ory Deployment with a disruption budget.
 Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
@@ -51,7 +52,10 @@ LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID. Alloy
 tolerates the build pools' taint. Headlamp's binding names
 users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
-TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
+TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM, AND THE TUNNEL
+ROUTES WHAT AN INGRESS SERVES. Every host the tunnel names goes to Traefik and
+is a host some layer's Ingress names, chug.gy's four among them, and every
+other host is answered 404. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
 which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
@@ -424,7 +428,7 @@ if (
     zrs.get("volumeBindingMode"),
 ) != ("disk.csi.azure.com", "StandardSSD_ZRS", "WaitForFirstConsumer"):
     refuse("managed-csi-zrs is not a StandardSSD_ZRS Azure Disk bound where its first pod is")
-for layer in ("ory", "monitoring", "headlamp"):
+for layer in ("ory", "monitoring", "headlamp", "chug-gy", "track-record", "chuggy-git"):
     for document in documents.get(layer, []):
         for storage_class in claim_classes(document):
             if storage_class != "managed-csi-zrs":
@@ -545,6 +549,40 @@ if not any(
 for subject in dig(one("ClusterRoleBinding", None, "chuggy-company-view"), "subjects") or []:
     if not subject.get("name", "").startswith("aks:jwt:chuggy:"):
         refuse(f"chuggy-company-view binds {subject.get('name')}, whom AKS never names")
+
+# The tunnel forwards every host it names to Traefik, which routes it by an
+# Ingress: a host no layer's Ingress names is answered 404 by Traefik, and a
+# host the tunnel does not name by the tunnel.
+TRAEFIK = "http://traefik.kube-system.svc.cluster.local:80"
+routes = [
+    yaml.safe_load(d["data"]["config.yaml"])
+    for d in documents.get("tunnel", [])
+    if d.get("kind") == "ConfigMap" and "config.yaml" in (d.get("data") or {})
+]
+rules = (routes[0].get("ingress") or []) if len(routes) == 1 else []
+if not rules or rules[-1] != {"service": "http_status:404"}:
+    refuse("the tunnel's routes do not end in one answering every other host 404")
+routed = {rule.get("hostname"): rule.get("service") for rule in rules[:-1]}
+hosts = {
+    rule.get("host"): d["metadata"].get("namespace")
+    for d in everything
+    if d.get("kind") == "Ingress"
+    for rule in (d.get("spec") or {}).get("rules") or []
+}
+for host, service in routed.items():
+    if service != TRAEFIK:
+        refuse(f"the tunnel sends {host} to {service}, not Traefik")
+    if host not in hosts:
+        refuse(f"the tunnel routes {host}, which no layer's Ingress names")
+for host in ("chug.gy", "www.chug.gy", "track-record.chug.gy", "sirdocalot.chug.gy"):
+    if host not in routed:
+        refuse(f"the tunnel does not route {host}")
+
+# The git service's image is amd64 alone, so its pod is held to amd64, which
+# the core pool is not.
+git = dig(one("Deployment", "chuggy-git", "git"), "spec", "template", "spec") or {}
+if dig(git, "nodeSelector", "kubernetes.io/arch") != "amd64":
+    refuse("chuggy-git's pod, an amd64 image, is not held to amd64 nodes")
 
 # --- the components over directories gtr applies ----------------------------
 

@@ -1,0 +1,17 @@
+# Traefik reads the Secrets of `track-record`, whose Ingress it routes, and no
+# others: ../platform/traefik.yaml lists this namespace, and grants a namespace
+# only by a binding there.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: traefik-reads-secrets
+  namespace: track-record
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: traefik-reads-secrets
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: kube-system

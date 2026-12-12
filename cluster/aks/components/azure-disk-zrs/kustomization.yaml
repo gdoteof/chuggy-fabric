@@ -1,0 +1,19 @@
+# Every claim gtr makes on `local-path` made instead on `managed-csi-zrs`
+# (../../platform/storage.yaml): a disk copied across the region's zones, so
+# the pod that mounts it is not held to the zone it was made in, as it is on
+# ../azure-disk's `managed-csi`.
+#
+# The `test` keeps this to `local-path` claims, as ../azure-disk's does: a
+# claim on any other class fails the layer instead of moving.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+    patch: |
+      - op: test
+        path: /spec/storageClassName
+        value: local-path
+      - op: replace
+        path: /spec/storageClassName
+        value: managed-csi-zrs
