@@ -114,7 +114,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       initContainers:
         - name: docs
-          image: registry.chuggy.internal/chug-gy/docs@sha256:8b3f86863885234d84b20aeb15a437d03b75df8cb06a44f4416a32fdbe1cbf1e
+          image: registry.chuggy.internal/chug-gy/docs@sha256:345860dd11cfc31471bf3519945837fe13de41017e50b62abae4d6f4558527aa
           imagePullPolicy: IfNotPresent
           command: [cp, -R, /docs/., /site-docs/]
           resources:
@@ -130,7 +130,7 @@ spec:
               mountPath: /site-docs
       containers:
         - name: web
-          image: registry.chuggy.internal/chug-gy/web@sha256:91e90766bff09721cfc0d963fbf2f846f31886c9a290ac5cb3ef55370954e0f8
+          image: registry.chuggy.internal/chug-gy/web@sha256:92511c3c23e54d17035a8b9bc263db89cf7e543d461fd15c850915445877f0dd
           imagePullPolicy: IfNotPresent
           env:
             - { name: CHUG_SITE_LISTEN, value: ":8080" }

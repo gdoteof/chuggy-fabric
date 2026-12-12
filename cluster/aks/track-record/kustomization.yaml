@@ -9,10 +9,11 @@
 # has, and Flux applies it again: nothing waits on it, as gtr's waits on
 # nothing.
 #
-# ITS IMAGE IS THE DIGEST gtr's FILE NAMES, amd64 alone and not in the
-# Container Registry: the pod waits on its pull until a build here
-# (../build-system/runs/build-track-record-run.yaml) has published a digest
-# for both platforms and a commit has written it into that file.
+# ITS IMAGE IS THE DIGEST gtr's FILE NAMES, built here for both platforms
+# (../build-system/runs/build-track-record-run.yaml, at kasofsk/track-record
+# v0.2.1) and copied into gtr's registry, so both clusters run the same image.
+# A digest built on gtr alone is amd64 alone, and its pod does not start on
+# this cluster's arm64 core nodes.
 #
 # ITS DATABASE IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
 # services on AKS", gives. The tokens are rows of it, so the vault's copies of
