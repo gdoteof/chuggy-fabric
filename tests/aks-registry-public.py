@@ -33,21 +33,28 @@ and each is held:
   the one it names, both object for object; the namespace denies the rest,
   and no egress reaches the instance metadata service or Azure's host
   address.
-- The tunnel routes the staging host.
+- The tunnel routes the front's host.
 - The helper, run against a stand-in `wget`, answers a credential for the
   registry alone, refuses another host before sending anything, refuses an
   answer with no token, and puts no token on a command line.
 
-- `infra/azure/registry.tf` grants the front's identity read on exactly the
-  repositories the README's row names.
+- `infra/azure/registry-front.json`, the grant Terraform reads for the
+  front's identity, is its account and a read of exactly the repositories the
+  README's row names, and nothing else: no write, no other key.
+- `infra/azure/registry.tf` uses that file as the front's only grant, and
+  maps `read` to Container Registry Repository Reader and `write` to Writer,
+  as the text `terraform fmt` writes. A grant built any other way, an
+  expression, a second entry overriding the first, a role swapped, is
+  refused rather than parsed.
 
 WHAT THIS CANNOT SEE: that the grant Terraform applied is the one in
-`registry.tf`, and that the role's condition holds it to them; that the pool plane
+these files, and that the role's condition holds it to them; that the pool plane
 answers as gtr's does; and what AKS accepts, which is a server-side dry run.
 """
 
 import importlib.util
 import ipaddress
+import json
 import os
 import re
 import stat
@@ -127,18 +134,46 @@ listed = set(re.findall(r"`([a-z0-9][a-z0-9/._-]*)`", rows[0].split("|")[3]))
 if listed != REPOSITORIES:
     refuse(f"README.md grants the front {sorted(listed)}, and runners pull {sorted(REPOSITORIES)}")
 
+front = json.loads((root / "infra/azure/registry-front.json").read_text())
+if not isinstance(front, dict) or set(front) != {"account", "read"}:
+    refuse("infra/azure/registry-front.json holds more or less than the front's account and its reads")
+if front["account"] != f"{NAMESPACE}/{ACCOUNT}":
+    refuse(f"infra/azure/registry-front.json's grant is for {front['account']}, not {NAMESPACE}/{ACCOUNT}")
+granted = front["read"]
+if not isinstance(granted, list) or not all(isinstance(r, str) for r in granted) or len(set(granted)) != len(granted):
+    refuse("infra/azure/registry-front.json's reads are not a list of distinct repository names")
+if set(granted) != REPOSITORIES:
+    refuse(f"infra/azure/registry-front.json lets the front read {sorted(granted)}, and runners pull {sorted(REPOSITORIES)}")
+if "registry-front" in json.loads((root / "infra/azure/registry-pushes.json").read_text()):
+    refuse("infra/azure/registry-pushes.json has an entry for the front, beside registry-front.json")
+
 terraform = (root / "infra/azure/registry.tf").read_text()
-grant = re.search(r"\n    registry-front = \{\n(.*?)\n    \}\n", terraform, re.S)
-if not grant:
-    refuse("infra/azure/registry.tf has no registry-front grant")
-if not re.search(rf'^\s*account\s*=\s*"{NAMESPACE}/{ACCOUNT}"$', grant.group(1), re.M):
-    refuse(f"infra/azure/registry.tf's registry-front grant is not for {NAMESPACE}/{ACCOUNT}")
-if re.search(r"^\s*write\s*=", grant.group(1), re.M):
-    refuse("infra/azure/registry.tf lets the front write")
-reads = re.search(r"^\s*read\s*=\s*\[(.*?)\]", grant.group(1), re.M | re.S)
-granted = set(re.findall(r'"([^"]+)"', reads.group(1))) if reads else set()
-if granted != REPOSITORIES:
-    refuse(f"infra/azure/registry.tf lets the front read {sorted(granted)}, and runners pull {sorted(REPOSITORIES)}")
+everywhere = "\n".join(path.read_text() for path in sorted((root / "infra/azure").glob("*.tf")))
+EXACT = [
+    '  registry_front  = jsondecode(file("${path.module}/registry-front.json"))\n',
+    "  registry_access = merge(local.registry_pushes, {\n"
+    '    registry-front = merge(local.registry_front, { source = "registry.tf" })\n'
+    "  })\n",
+    "  registry_roles = {\n"
+    '    read  = "Container Registry Repository Reader"\n'
+    '    write = "Container Registry Repository Writer"\n'
+    "  }\n",
+    "  role_definition_name = local.registry_roles[each.value.access]\n",
+]
+for text in EXACT:
+    if terraform.count(text) != 1:
+        refuse(f"infra/azure/registry.tf does not hold, once, {text.strip().splitlines()[0]!r} as this test expects it")
+for name, text, where in [
+    ("registry_front", everywhere, "infra/azure"),
+    ("registry_access", everywhere, "infra/azure"),
+    ("registry_roles", everywhere, "infra/azure"),
+    # identities.tf names the identity `registry-front` too; a second grant
+    # entry, which would override the first in the merge, is in this file.
+    ("registry-front", terraform, "infra/azure/registry.tf"),
+]:
+    assigned = len(re.findall(rf'^\s*"?{re.escape(name)}"?\s*[=:]', text, re.M))
+    if assigned != 1:
+        refuse(f"{where} assigns {name} {assigned} times, not once")
 
 # --- the routes -------------------------------------------------------------
 

@@ -61,21 +61,17 @@ resource "azurerm_role_assignment" "kubelet_acr_pull" {
 # The read-only front members' runners and chat hosts pull through
 # (cluster/aks/registry-public/) reads, as `registry-front`, the repositories
 # README.md's table for it names ("The read-only registry front"), and
-# writes none.
+# writes none. Its grant is data, in registry-front.json, so that
+# tests/aks-registry-public.py reads what Terraform reads rather than parsing
+# this file. Its descriptions name this file as their source because they
+# did before the grant moved, and a role assignment's description cannot
+# change in place.
 locals {
   registry_pushes = jsondecode(file("${path.module}/registry-pushes.json"))
+  registry_front  = jsondecode(file("${path.module}/registry-front.json"))
 
   registry_access = merge(local.registry_pushes, {
-    registry-front = {
-      account = "chuggy-registry/registry-public"
-      source  = "registry.tf"
-      read = [
-        "chuggy/chat",
-        "chuggy/worker",
-        "chuggy/worker-generic",
-        "chuggy/worker-runtime",
-      ]
-    }
+    registry-front = merge(local.registry_front, { source = "registry.tf" })
   })
 
   registry_roles = {
@@ -137,6 +133,13 @@ resource "azurerm_role_assignment" "registry_repositories" {
     precondition {
       condition     = local.registry_access[each.value.identity].account == "${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}"
       error_message = "The grants name ${local.registry_access[each.value.identity].account} for ${each.value.identity}, which is federated with ${local.workload_identities[each.value.identity].namespace}/${local.workload_identities[each.value.identity].service_account}."
+    }
+
+    # The front serves the internet; registry-front.json may grant it reads
+    # alone.
+    precondition {
+      condition     = each.value.identity != "registry-front" || each.value.access == "read"
+      error_message = "registry-front.json grants the front ${each.value.access}; it may only read."
     }
 
     precondition {
