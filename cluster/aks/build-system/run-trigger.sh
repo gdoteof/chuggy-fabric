@@ -9,10 +9,10 @@
 # retried after RETRY_DELAY_SECONDS, the newest KEEP_RUNS kept.
 #
 # KIND IS WHAT DIFFERS. A two-platform image is two pods, one a platform, so
-# its build is a PipelineRun of `build-image` or `build-two-platform-image`;
-# a stage of a release is a TaskRun. KIND is `taskruns` or `pipelineruns`,
-# and TASK the Task or the Pipeline its runs name, read off `taskRef` or
-# `pipelineRef` accordingly. gtr's file is held to gtr's render, so this is a
+# its build is a PipelineRun of `build-two-platform-image`; a stage of a
+# release is a TaskRun. KIND is `taskruns` or `pipelineruns`, and TASK the
+# Task or the Pipeline its runs name, read off `taskRef` or `pipelineRef`
+# accordingly. gtr's file is held to gtr's render, so this is a
 # copy rather than an edit of it.
 set -eu
 

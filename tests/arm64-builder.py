@@ -45,8 +45,11 @@ and infra/azure/builders.tf:
   runs select and tolerate;
 - `build-two-platform-image` builds `build-amd64` and `build-arm64` with
   `build-half`, each of its own platform, and names no daemon elsewhere;
-- every build run places its pods on the amd64 builder pool, and a
-  two-platform run `build-arm64` alone on the arm64 one, with no API token;
+- every build Pipeline builds each image it builds as a half of each
+  platform, so no image is built that the Arm core pool cannot run;
+- every build run places its pods on the amd64 builder pool, and its
+  Pipeline's arm64 halves, and nothing else, on the arm64 one, with no API
+  token;
 - the half builds with the BuildKit image gtr's Task does. build-half.sh's
   refusal of a node of the other platform is release-build.py's.
 """
@@ -392,7 +395,18 @@ def aks(rendered, runs, builders, gtr_rendered):
         if daemon in text:
             report("aks-no-daemon", f"the AKS build system names `{daemon}`: a half is built in its own pod, by no daemon elsewhere")
 
-    two = 0
+    pipelines = {d["metadata"]["name"]: d for d in documents if d["kind"] == "Pipeline" and d["metadata"]["namespace"] == "chuggy-build"}
+    for name, built in pipelines.items():
+        halves = [task for task in built["spec"]["tasks"] if task["taskRef"]["name"] == AKS_TASK]
+        images = {}
+        for task in halves:
+            passed = {p["name"]: p["value"] for p in task["params"]}
+            images.setdefault(passed.get("image"), []).append(passed.get("platform"))
+        for image, platforms in images.items():
+            if sorted(platforms) != ["amd64", "arm64"]:
+                report("aks-halves", f"{name} builds {image} as the halves {sorted(platforms)}, not one of amd64 and one of arm64")
+
+    runs_held = 0
     for path in sorted(Path(runs).glob("*-run.yaml")):
         run = yaml.safe_load(path.read_text())
         if run["kind"] != "PipelineRun" or run["metadata"]["namespace"] != "chuggy-build":
@@ -401,22 +415,29 @@ def aks(rendered, runs, builders, gtr_rendered):
         if template.get("nodeSelector") != {**BUILDER, "kubernetes.io/arch": "amd64"} or template.get("tolerations") != [TOLERATION]:
             report("aks-placement", f"runs/{path.name} places its pods {template.get('nodeSelector')}, not on the amd64 builder pool")
         specs = run["spec"]["taskRunTemplate"].get("taskRunSpecs", []) + run["spec"].get("taskRunSpecs", [])
-        if run["spec"]["pipelineRef"]["name"] != AKS_PIPELINE:
-            if specs:
-                report("aks-placement", f"runs/{path.name} places a task elsewhere, and builds one platform")
+        built = pipelines.get(run["spec"]["pipelineRef"]["name"])
+        if built is None:
+            report("aks-placement", f"runs/{path.name} runs {run['spec']['pipelineRef']['name']}, which chuggy-build does not declare")
             continue
-        two += 1
-        arm64 = [spec for spec in specs if spec.get("pipelineTaskName") == "build-arm64"]
-        if len(specs) != 1 or len(arm64) != 1:
-            report("aks-placement", f"runs/{path.name} places {[s.get('pipelineTaskName') for s in specs]}, not build-arm64 alone")
+        arm64 = sorted(
+            task["name"] for task in built["spec"]["tasks"]
+            if task["taskRef"]["name"] == AKS_TASK and {p["name"]: p["value"] for p in task["params"]}.get("platform") == "arm64"
+        )
+        if not arm64:
+            report("aks-placement", f"runs/{path.name} runs {built['metadata']['name']}, which builds no arm64 half")
             continue
-        placed = arm64[0].get("podTemplate", {})
-        if placed.get("nodeSelector") != {**BUILDER, "kubernetes.io/arch": "arm64"} or placed.get("tolerations") != [TOLERATION]:
-            report("aks-placement", f"runs/{path.name} places build-arm64 {placed.get('nodeSelector')}, not on the arm64 builder pool")
-        if placed.get("automountServiceAccountToken") is not False:
-            report("aks-placement", f"runs/{path.name} gives build-arm64's pod an API token")
-    if two == 0:
-        report("aks-placement", "no run file builds two platforms, so nothing here was held")
+        runs_held += 1
+        if sorted(spec.get("pipelineTaskName") for spec in specs) != arm64:
+            report("aks-placement", f"runs/{path.name} places {[s.get('pipelineTaskName') for s in specs]}, not its arm64 halves {arm64} alone")
+            continue
+        for spec in specs:
+            placed = spec.get("podTemplate", {})
+            if placed.get("nodeSelector") != {**BUILDER, "kubernetes.io/arch": "arm64"} or placed.get("tolerations") != [TOLERATION]:
+                report("aks-placement", f"runs/{path.name} places {spec['pipelineTaskName']} {placed.get('nodeSelector')}, not on the arm64 builder pool")
+            if placed.get("automountServiceAccountToken") is not False:
+                report("aks-placement", f"runs/{path.name} gives {spec['pipelineTaskName']}'s pod an API token")
+    if runs_held == 0:
+        report("aks-placement", "no run file builds in chuggy-build, so nothing here was held")
 
 
 def main():
