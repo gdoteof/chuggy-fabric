@@ -1,30 +1,31 @@
 environment        = "production"
-location           = "westus2"
+location           = "centralus"
 address_space      = "10.60.0.0/16"
 kubernetes_version = "1.36"
 
-# Ampere Altra (Arm), the cheapest Arm size this subscription may place in
-# all three zones: it may not use Cobalt 100 in West US 2. Two cores and
-# 8GiB, of which AKS leaves 1.9 cores and 5.6GiB allocatable to pods; the
-# services and monitoring that move here from k3s peaked
-# near 8GiB together and used under a core. The autoscaler adds a node
-# whenever their requests no longer fit.
-core_vm_size   = "Standard_D2ps_v5"
+# Cobalt 200 (Arm), the one Arm family this subscription may place in all
+# three zones in Central US. Two cores and 8GiB, of which AKS leaves 1.9 cores
+# and 5.6GiB allocatable to pods; the services and monitoring that move here
+# from k3s peaked near 8GiB together and used under a core. The autoscaler
+# adds a node whenever their requests no longer fit.
+core_vm_size   = "Standard_D2ps_v7"
 core_min_count = 2
 core_max_count = 6
 
-# Build pools, scaled to none between builds. Arm on Ampere in every zone;
-# x86 on AMD, which this subscription may place in the region but in no zone.
-builder_arm64_vm_size = "Standard_D4ps_v5"
-builder_amd64_vm_size = "Standard_D4as_v5"
-builder_amd64_zones   = []
+# Build pools, scaled to none between builds, both in every zone: Arm on
+# Cobalt 200, x86 on AMD.
+builder_arm64_vm_size = "Standard_D4ps_v7"
+builder_amd64_vm_size = "Standard_D4as_v7"
+builder_amd64_zones   = ["1", "2", "3"]
 builder_max_count     = 3
 
-# gtr runs Postgres 18.3, so the move is a dump and restore. Two cores and
-# 8GiB: over two weeks gtr's Postgres peaked at 0.9GiB and 0.4 cores. General
-# Purpose, not Burstable, so it can take a zone-redundant standby once
-# Microsoft allows it here and before signup opens.
+# gtr runs Postgres 18.3, so the move is a dump and restore. Burstable, two
+# cores and 4GiB: over two weeks gtr's Postgres peaked at 0.9GiB and 0.4
+# cores, and 0.4 of a core is what a B2s sustains without spending the
+# credits it banks while idle. It runs without a standby until signup opens;
+# then it moves to General Purpose and gains a zone-redundant standby
+# (postgres_standby_zone). 32GiB is the least storage the service offers.
 postgres_version    = "18"
-postgres_sku        = "GP_Standard_D2ds_v5"
+postgres_sku        = "B_Standard_B2s"
 postgres_storage_mb = 32768
 postgres_zone       = "1"

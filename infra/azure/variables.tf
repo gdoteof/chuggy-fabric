@@ -109,6 +109,11 @@ variable "postgres_standby_zone" {
   description = "The zone a standby runs in, which turns on high availability with it. Null runs no standby."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.postgres_standby_zone == null || !startswith(var.postgres_sku, "B_")
+    error_message = "A standby needs a General Purpose or Memory Optimized postgres_sku. Move off Burstable first, in an apply of its own that restarts the server, then set the standby."
+  }
 }
 
 variable "postgres_backup_retention_days" {

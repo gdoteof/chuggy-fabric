@@ -25,7 +25,7 @@ A token is rotated by making the new one before deleting the old, then
 having External Secrets read the new credential at once rather than within
 its hour:
 
-    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production \
+    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
@@ -98,7 +98,7 @@ command that needs it, and not left in the shell:
     export ARM_TENANT_ID=$(az account show --query tenantId --output tsv)
     export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
     terraform init -lockfile=readonly -backend-config=environments/production.backend.hcl
-    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production \
+    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin --query value --output tsv) \
       terraform plan -var-file=environments/production.tfvars -out=plan.tfplan
 

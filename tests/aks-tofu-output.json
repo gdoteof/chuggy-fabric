@@ -17,7 +17,7 @@
   "key_vault_uri": {
     "sensitive": false,
     "type": "string",
-    "value": "https://chuggy-production.vault.azure.net/"
+    "value": "https://chuggy-production-kv.vault.azure.net/"
   },
   "logs_ingestion_endpoint": {
     "sensitive": false,
