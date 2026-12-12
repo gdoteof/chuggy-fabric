@@ -22,8 +22,8 @@ supplies is stood in for and nothing else is:
   service account's token as a file;
 - `fetch-age`, which downloads age, and which this runs nothing of: age is put
   where it would have put it;
-- recipients.txt, which in git carries no key, so a key this suite makes is
-  put in its place, except in the case that runs the file as committed.
+- recipients.txt, whose keys' private halves are held offline, so a key this
+  suite makes is added to them, and the restore decrypts with that one.
 
 A variable from a source this does not know is refused rather than skipped.
 
@@ -48,7 +48,8 @@ without a word.
 
 THE CASES:
 
-- the committed recipients.txt, which names no key, fails the run before
+- every key the committed recipients.txt names is an age X25519 recipient,
+  one a line; and a recipients.txt that names no key fails the run before
   anything is uploaded;
 - a run uploads one object under the prefix, which is age's and carries no
   row's plaintext, and leaves the plaintext volume empty; and reports it,
@@ -720,9 +721,20 @@ def cases(endpoint):
     recipients = committed + recipient + "\n"
 
     case = "committed recipients"
-    ok, output, _ = run_pod(case, "postgres-backup")
+    # As age reads a recipients file: a line starting `#` is a comment, a blank
+    # one is skipped, and every other line is a recipient.
+    keys = [line for line in committed.splitlines() if line.strip() and not line.startswith("#")]
+    if not keys:
+        report(case, "recipients.txt names no key, so every backup fails at encrypt")
+    for key in keys:
+        if not re.fullmatch(r"age1[02-9ac-hj-np-z]{58}", key):
+            report(case, f"recipients.txt has {key!r}, which is not one age X25519 recipient alone on its line")
+
+    case = "no recipient"
+    unkeyed = "".join(line + "\n" for line in committed.splitlines() if not line.startswith("age1"))
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=unkeyed)
     if ok or "names no age recipient" not in output:
-        report(case, f"a run with recipients.txt as committed did not fail at encrypt:\n{output}")
+        report(case, f"a run with recipients.txt naming no key did not fail at encrypt:\n{output}")
     if objects():
         report(case, f"it uploaded {objects()}")
 
@@ -740,6 +752,9 @@ def cases(endpoint):
     sealed = bucket("cat", at(copy))
     if not sealed.startswith(b"age-encryption.org/v1\n"):
         report(case, "the copy is not an age file")
+    stanzas = sealed.split(b"\n--- ", 1)[0].count(b"\n-> X25519 ")
+    if stanzas != len(keys) + 1:
+        report(case, f"the copy is sealed to {stanzas} keys, not recipients.txt's {len(keys)} and this suite's")
     if MARKER.encode() in sealed or b"tickets" in sealed:
         report(case, "the copy carries plaintext")
     if any(volumes["plain"].iterdir()):
