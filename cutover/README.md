@@ -434,6 +434,7 @@ writes:
     kubectl --context gtr get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/gtr-workloads.json"
     kubectl --context aks get deploy,statefulset,daemonset,cronjob,job,pod -A -o json >"$DIR/aks-workloads.json"
     flux --context aks get sources oci chuggy-release      # REVISION <tag>@sha256:<digest>
+    mkdir "$DIR/aks-release"                               # flux pull makes no directory
     flux pull artifact "oci://$ACR/chuggy/release:<tag>" --output "$DIR/aks-release"
     pg_restore --file=- "$DIR/chuggy.dump" >"$DIR/chuggy.sql"     # a pg_restore of gtr's major or newer
     cutover/images.py "$DIR/gtr-workloads.json" "$DIR/aks-workloads.json" "$DIR/aks-release" "$DIR/chuggy.sql" >"$DIR/images.txt"
@@ -443,6 +444,15 @@ Each source names chuggy's images under gtr's in-cluster
 `chuggy/api` and `chuggy/web` are named under `$ACR`, where its publish put
 them, and are not listed. A reference by tag alone is reported on stderr,
 since it names no digest; one there is a question to answer before going on.
+Two kinds are expected and answered:
+
+- `chuggy/api` and `chuggy/web` in the release's two `kustomization.yaml`
+  files, the `name:` an `images:` entry matches, whose digest and `$ACR`
+  name are on the lines below it;
+- the same two in the `env` of a release's publish pod, in either cluster's
+  workloads while one is kept (gtr's `chuggy-release-*-publish-pod`, AKS's
+  `publish-chuggy-release-*-publish-pod`): the image the manifests name,
+  handed to the publish without its digest.
 
 Copy from gtr's two registries, by port-forward, into the Container Registry:
 
