@@ -1,0 +1,8 @@
+# What the `chuggy-git` layer applies on AKS: chuggy's own git service
+# (./git.yaml says what of gtr's it carries, and what not), and its nginx
+# configuration.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - git.yaml
+  - git-http.yaml

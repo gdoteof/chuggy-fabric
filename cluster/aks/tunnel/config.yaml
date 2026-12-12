@@ -40,4 +40,15 @@ ingress:
   # Headlamp (../headlamp/), gtr's headlamp.vteng.io.
   - hostname: headlamp.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # gtr's chug.gy, Track Record and sirdocalot (../chug-gy/, ../track-record/,
+  # ../sirdocalot/), served here once the chug.gy zone routes each to this
+  # tunnel: README.md, "gtr's services on AKS".
+  - hostname: chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  - hostname: www.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  - hostname: track-record.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  - hostname: sirdocalot.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
   - service: http_status:404

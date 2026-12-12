@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Hold the AKS `postgres-setup` layer to what it renders, and run its Ory Job's
-and chuggy's Jobs' scripts as the rendered pods give them, against a PostgreSQL
-made to answer as Azure's does.
+"""Hold the AKS `postgres-setup` layer to what it renders, and run its Ory,
+chuggy and sirdocalot Jobs' scripts as the rendered pods give them, against a
+PostgreSQL made to answer as Azure's does.
 
     postgres-setup.py <repository root> <tofu output -json sample> <work directory>
 
@@ -39,6 +39,11 @@ THE CASES:
   release signs in with connects with its password and may not create one;
   a role given nothing may not connect; `postgres_backup` reads the table;
 - the administrator holds no CREATE on any of the databases afterwards;
+- sirdocalot's Job, run after Ory's, whose Job makes the backup role it
+  grants to, makes `sirdocalot`, `public` its owner's; the owner signs in and
+  makes its schema and a table in it, as the server does at start, which
+  `postgres_backup` reads, and the administrator holds no CREATE on it
+  afterwards;
 - a second run of each succeeds and changes none of it;
 - each script without its ALTER SCHEMA, on a new server's databases, fails
   its Job, at the check, rather than completing.
@@ -83,6 +88,9 @@ CHUGGY_LOGINS = {
     "chuggy_metrics_plane_login": "CHUG_PG_METRICS_PLANE_PASSWORD",
     "chuggy_agreement_plane_login": "CHUG_PG_AGREEMENT_PLANE_PASSWORD",
 }
+# sirdocalot's, after Ory's, whose Job makes the backup role it grants to. One
+# role, its owner, which the server signs in as and which makes its own schema.
+SIRDOCALOT = "sirdocalot-database"
 BACKUP = "postgres_backup"
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
 
@@ -170,7 +178,7 @@ for document in DOCUMENTS:
         # script is a new name, so a new pod template.
         if name not in CONFIGMAPS or not re.fullmatch(r".+-[a-z0-9]{10}", name):
             refuse(f"{where(document)} mounts ConfigMap {name}, which is not one generated from its content")
-for name in (JOB, CHUGGY_JOB):
+for name in (JOB, CHUGGY_JOB, SIRDOCALOT):
     if name not in jobs:
         stop(f"the layer renders no Job {name}")
 
@@ -366,6 +374,9 @@ def password_of(role):
     variable = {
         f"{d}_owner": f"{d.upper()}_OWNER_PASSWORD" for d in DATABASES
     } | {f"{d}_app_login": f"{d.upper()}_APP_PASSWORD" for d in DATABASES} | {BACKUP: "POSTGRES_BACKUP_PASSWORD"}
+    if role == "sirdocalot_owner":
+        ref = pod_of(SIRDOCALOT)[2]["SIRDOCALOT_PASSWORD"]["valueFrom"]["secretKeyRef"]
+        return secret_value(ref["name"], ref["key"])
     ref = ENV[variable[role]]["valueFrom"]["secretKeyRef"]
     return secret_value(ref["name"], ref["key"])
 
@@ -430,6 +441,34 @@ def state(sockets):
     """).stdout
 
 
+def sirdocalot_cases(sockets):
+    """sirdocalot's owner signs in, makes its schema and a table in it, as the
+    server does at start; the backup reads it; the administrator keeps no
+    CREATE on the database."""
+    owner, database = "sirdocalot_owner", "sirdocalot"
+    public = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
+                 database=database).stdout.strip()
+    if public != owner:
+        refuse(f"{database}: public is {public}'s, not {owner}'s")
+    served = sql(
+        sockets,
+        "CREATE SCHEMA IF NOT EXISTS sirdocalot; CREATE TABLE sirdocalot.served (id int PRIMARY KEY);"
+        " INSERT INTO sirdocalot.served VALUES (1);",
+        database=database, user=owner, password=password_of(owner), check=False,
+    )
+    if served.returncode != 0:
+        refuse(f"{database}: its owner cannot make its schema: {served.stderr.strip()}")
+        return
+    read = sql(sockets, "SELECT count(*) FROM sirdocalot.served;",
+               database=database, user=BACKUP, password=password_of(BACKUP), check=False)
+    if read.returncode != 0 or read.stdout.strip() != "1":
+        refuse(f"{database}: {BACKUP} cannot read it: {read.stderr.strip()}")
+    create = sql(sockets, f"SELECT has_database_privilege('{ADMIN}', '{database}', 'CREATE')",
+                 database=database).stdout.strip()
+    if create != "f":
+        refuse(f"{database}: the administrator keeps CREATE on it")
+
+
 def cases():
     data, sockets = server("azure")
     try:
@@ -441,7 +480,12 @@ def cases():
         if first.returncode != 0:
             refuse(f"the Job failed on a server answering as Azure's:\n{first.stdout}{first.stderr}")
             return
+        sirdocalot = run_job("sirdocalot-first", sockets, job=SIRDOCALOT)
+        if sirdocalot.returncode != 0:
+            refuse(f"{SIRDOCALOT} failed on a server answering as Azure's:\n{sirdocalot.stdout}{sirdocalot.stderr}")
+            return
         after = state(sockets)
+        sirdocalot_cases(sockets)
         for database in DATABASES:
             owner = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
                         database=database).stdout.strip()
@@ -492,18 +536,25 @@ def cases():
         after = state(sockets)
         second = run_job("second", sockets)
         again = run_job("chuggy-again", sockets, job=CHUGGY_JOB)
+        sirdocalot_again = run_job("sirdocalot-again", sockets, job=SIRDOCALOT)
         if second.returncode != 0:
             refuse(f"the Job does not run again:\n{second.stdout}{second.stderr}")
         elif again.returncode != 0:
             refuse(f"{CHUGGY_JOB} does not run again:\n{again.stdout}{again.stderr}")
+        elif sirdocalot_again.returncode != 0:
+            refuse(f"{SIRDOCALOT} does not run again:\n{sirdocalot_again.stdout}{sirdocalot_again.stderr}")
         elif state(sockets) != after:
             refuse(f"a second run changed the server:\n{after}\n{state(sockets)}")
     finally:
         stop_server(data)
 
-    for job in (JOB, CHUGGY_JOB):
+    for job in (JOB, CHUGGY_JOB, SIRDOCALOT):
         data, sockets = server(f"unowned-{job}")
         try:
+            # sirdocalot's grants to the backup role Ory's Job makes.
+            if job == SIRDOCALOT and run_job(f"unowned-{job}-ory", sockets).returncode != 0:
+                refuse(f"{JOB} does not run on a new server before {job}")
+                continue
             script = CONFIGMAPS[pod_of(job)[0]["volumes"][0]["configMap"]["name"]]["data"]
             (text,) = script.values()
             without = re.sub(r"^ALTER SCHEMA public OWNER TO \w+;\n", "", text, flags=re.M)
@@ -522,4 +573,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB} and {JOB} each run twice on an Azure-like server, held")
+print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB}, {JOB} and {SIRDOCALOT} each run twice on an Azure-like server, held")

@@ -87,10 +87,14 @@ locals {
   # be granted, so a mapping and its value land first and the name here
   # after.
   external_secrets_reads = toset([
+    "anthropic-api-api-key",
     "chug-gy-oidc-client-secret",
     "chuggy-github-app-portal-private-key",
     "chuggy-github-app-worker-private-key",
     "chug-gy-oidc-session-key",
+    "chug-gy-admin-token",
+    "chuggy-finalizer-credentials-rig-git",
+    "chuggy-git-worker-password",
     "chuggy-api-idempotency-keying",
     "chuggy-postgres-credentials-access-plane-password",
     "chuggy-postgres-credentials-agreement-plane-password",
@@ -106,7 +110,10 @@ locals {
     "chuggy-postgres-credentials-worker-plane-password",
     "chuggy-report-build-token",
     "chuggy-report-flux-token",
+    "claude-code-oauth-token",
     "cloudflared-tunnel-token",
+    "git-credentials-readers",
+    "git-credentials-writers",
     "grafana-admin-admin-password",
     "grafana-admin-admin-user",
     "grafana-oauth-client-secret",
@@ -132,6 +139,10 @@ locals {
     "postgres-backup-r2-access-key-id",
     "postgres-backup-r2-endpoint",
     "postgres-backup-r2-secret-access-key",
+    "sirdocalot-agent-key",
+    "sirdocalot-password",
+    "track-record-chuggy-runners-token",
+    "track-record-chuggy-token",
   ])
 }
 

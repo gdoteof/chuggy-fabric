@@ -1,0 +1,25 @@
+# What cluster/aks/chug-gy/ declares: gtr's chug.gy, at `chug.gy` and
+# `www.chug.gy`. Nothing depends on it, as on gtr (cluster/flux/chug-gy.yaml).
+#
+# NO `dependsOn`. Its pod waits on its images, its Secrets, which the
+# `secrets` layer writes once this layer has made the namespace, and Hydra
+# and Keto for its admin pages; each waits by being retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chug-gy
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/chug-gy
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

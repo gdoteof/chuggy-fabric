@@ -1,0 +1,8 @@
+# What the `sirdocalot` layer applies on AKS: sirdocalot (./sirdocalot.yaml
+# says why it is written here and not reused), and Traefik's read of this
+# namespace's Secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - sirdocalot.yaml
+  - traefik.yaml

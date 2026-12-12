@@ -1455,6 +1455,11 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     runners pull through
     cluster/aks/chuggy-apps/        what chuggy's release needs beside it,
                                     and the source it is read from
+    cluster/aks/chug-gy/            gtr's chug.gy
+    cluster/aks/track-record/       gtr's Track Record, its scrape and its
+                                    dashboard
+    cluster/aks/sirdocalot/         sirdocalot, written here
+    cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1594,6 +1599,15 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `headlamp-oidc-oidc-client-secret` | `headlamp` | `headlamp-oidc` | `OIDC_CLIENT_SECRET` |
 | `chug-gy-oidc-client-secret` | `chug-gy` | `chug-gy-oidc` | `client-secret` |
 | `chug-gy-oidc-session-key` | `chug-gy` | `chug-gy-oidc` | `session-key` |
+| `chug-gy-admin-token` | `chug-gy` | `chug-gy-admin` | `token` |
+| `track-record-chuggy-token` | `chuggy-work` | `track-record-chuggy` | `token` |
+| `sirdocalot-agent-key` | `sirdocalot` | `sirdocalot` | `agent-key` |
+| `sirdocalot-password` | `sirdocalot`, `postgres-setup` | `sirdocalot` | `password` |
+| `git-credentials-readers` | `chuggy-git` | `git-credentials` | `readers` |
+| `git-credentials-writers` | `chuggy-git` | `git-credentials` | `writers` |
+| `chuggy-git-worker-password` | `chuggy-work` | `chuggy-git-worker` | `password` |
+| `claude-code-oauth-token` | `chuggy-work` | `claude-code` | `oauth-token` |
+| `anthropic-api-api-key` | `chuggy-work` | `anthropic-api` | `api-key` |
 | `hydra-owner-password` | `ory`, `postgres-setup` | `hydra` | `owner-password` |
 | `hydra-app-password` | `ory`, `postgres-setup` | `hydra` | `app-password` |
 | `hydra-secrets-system` | `ory` | `hydra` | `secrets-system` |
@@ -1636,7 +1650,11 @@ there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes
 none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
 the Job that sets it. The three `postgres-backup-r2-*` are
-the R2 credential, which `infra/cloudflare` writes.
+the R2 credential, which `infra/cloudflare` writes. The nine rows after
+`chug-gy-oidc-session-key` are gtr's services' ([gtr's services on
+AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
+`sirdocalot-password`, which is new, and from which `sirdocalot`'s
+ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1666,7 +1684,7 @@ the fixture as the live cluster has them.
 
 | Reader | Reads Secrets in | What it costs |
 |---|---|---|
-| Traefik | `headlamp`, `monitoring`, `ory`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
+| Traefik | `chug-gy`, `chuggy-registry`, `headlamp`, `monitoring`, `ory`, `sirdocalot`, `track-record`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
 | kube-state-metrics | nowhere | No `kube_secret_*` series; nothing the chart installs reads them. |
 | Grafana's sidecars | `monitoring` | Dashboards and data sources load from `monitoring` alone, where all of them are. |
 | Loki's rules sidecar | `monitoring` | Rules load from `monitoring` alone; there are none. |
@@ -1823,8 +1841,7 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   AKS provides keeps the disk after its claim, and drops gtr's static volumes.
   Each refuses to render a claim on the other class. Both are LRS disks, made
   in the zone of the first pod that mounts one, and **every pod mounting one is
-  held to that zone from then on**: Track Record (`track-record-data`),
-  chug.gy (`chug-gy-data`) and the VM registry (`registry` in
+  held to that zone from then on**: the VM registry (`registry` in
   `chuggy-vm-registry`). The migration Job's dump is not run here.
   `chuggy-artifacts` is `ReadWriteOnce` on `managed-csi-zrs-retain`, which
   `platform` declares too, and mounted by the api, the ticket service, the
@@ -1834,9 +1851,11 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   Postgres the StatefulSet's.
 - **Zone-redundant disks.** `platform` also declares `managed-csi-zrs`, a
   StandardSSD_ZRS disk any zone can attach, bound where its first pod is
-  scheduled. Ory, monitoring and Headlamp claim on it alone, so their pods are
-  not held to a zone; `aks-entry-point` refuses a claim of theirs on another
-  class, a chart's values included.
+  scheduled. Ory, monitoring, Headlamp, chug.gy, Track Record and the git
+  service claim on it alone, so their pods are not held to a zone;
+  `components/azure-disk-zrs` moves gtr's `local-path` claims there, and
+  `aks-entry-point` refuses a claim of theirs on another class, a chart's
+  values included.
 - **Traefik.** `platform` installs it as k3s does: released as `traefik` into
   `kube-system`, with the default IngressClass `traefik`, so the Ingresses
   and the NetworkPolicies admitting Traefik read as they do on gtr. Unlike
@@ -1850,7 +1869,10 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   that may not share a node, with a disruption budget keeping one, and its
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
   `chuggy.tunnel.hostnames` is. It routes the nine chug.gy hosts
-  [chuggy on AKS](#chuggy-on-aks) lists, and none of gtr's.
+  [chuggy on AKS](#chuggy-on-aks) lists and the four
+  [gtr's services on AKS](#gtrs-services-on-aks) lists, and none of gtr's.
+  `aks-entry-point` refuses a host there that no layer's Ingress names, and
+  one an Ingress names that it does not route.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
   Key Vault, as the mapping lists, but the GitHub App tokens, which the
@@ -1924,6 +1946,146 @@ with the components it needs, as `tests/aks-entry-point.py` tries them over
 chug.gy's and chuggy's, do not run on the core pool's Arm nodes; the build
 system below builds each of them for both platforms.
 
+### gtr's services on AKS
+
+Four of gtr's services have a layer here each, on chug.gy hostnames, beside
+gtr's, which are unchanged. Moving them is the cutover's.
+
+| Layer | Host | Image | Data |
+|---|---|---|---|
+| `chug-gy` | `chug.gy`, `www.chug.gy` | gtr's digests of `chug-gy/web` and `chug-gy/docs` | `chug-gy-data`: `requests.jsonl`, `events.db` |
+| `track-record` | `track-record.chug.gy` | gtr's digest of `track-record/server` | `track-record-data`: `track-record.db` |
+| `sirdocalot` | `sirdocalot.chug.gy` | `sirdocalot/server`, tagged with its commit | the database `sirdocalot` on the Azure server |
+| `chuggy-git` | none; `git.chuggy-git.svc.cluster.local.` | `chuggy-git/server`, tagged with the fabric commit it is built from | `git-repos`: the repositories |
+
+Every claim is on `managed-csi-zrs`. `chug-gy` and `track-record` are
+overlays of gtr's directories, through `components/registry` and
+`components/azure-disk-zrs`; Track Record's layer also carries its
+ServiceMonitor and dashboard from `cluster/apps/`, which `monitoring` leaves
+to it. gtr's digests are amd64 alone and not in the Container Registry, so
+those pods wait on their pulls until a digest built here for both platforms
+is written into gtr's file: `chug-gy-admit` writes chug.gy's once it is
+resumed, and Track Record's is built by hand ([The build
+system](#the-build-system)). sirdocalot's own `deploy/` names an image no
+registry holds and gtr's host, so `cluster/aks/sirdocalot/` is AKS's own; its
+image is built by hand from `runs/build-sirdocalot-run.yaml`, and its tag is
+the commit, which a publish writes once and does not move. Its database and
+role, `sirdocalot_owner`, are made by `sirdocalot-database` in
+`postgres-setup`; its data on gtr is not moved by anything here.
+
+**The git service** is kasofsk/chuggy's `deploy/rig/git/bootstrap` without
+its Ingress and without `rig`. That Flux loop in gtr's `chuggy-git` applies
+one ConfigMap, `rig-state`, which nothing reads, so it is not needed; the
+finalizer's push to `rig.git` needs the repository, which is here. Its
+NetworkPolicy admits the work and session pods of `chuggy-work` and the
+finalizer, the pods gtr's `chuggy-workers`, `chuggy-sessions` and
+`chuggy-finalizer-egress` let out to it, on 8080. It serves what gtr's does,
+smart-HTTP `git http-backend` behind nginx, a push checked against `writers`
+and everything else against `readers`, but not from gtr's image, which is
+amd64 alone and runs as root: the one amd64 pool, `workeramd64`, holds code
+agents wrote, alone, and scales to none between runs, which a standing pod
+would prevent. Its image is `cluster/aks/chuggy-git/Dockerfile`, Alpine by
+digest with nginx, fcgiwrap and git, built for both platforms by hand from
+`runs/build-chuggy-git-run.yaml` and tagged with the fabric commit it is
+built from, which the Deployment names. So it runs on the core pool, as
+65532, and its namespace enforces `restricted`; nothing `aks-entry-point`
+lets it carry places it on the workers' pool.
+
+**What the operator builds first.** Until AKS's first builds, the four
+layers, like chuggy's release, name images the Container Registry does not
+hold yet, and their pods wait on their pulls; that is expected, not a
+failure. After this lands the operator, in ticket
+1183, builds and publishes ([The build system](#the-build-system)), in this
+order: chuggy's release; chug.gy's site, by resuming `chug-gy-admit`, which
+writes its two-platform digest into gtr's file; Track Record, from
+`runs/build-track-record-run.yaml`, whose digest is written likewise;
+sirdocalot, from `runs/build-sirdocalot-run.yaml`; and the git service, from
+`runs/build-chuggy-git-run.yaml` at the commit `cluster/aks/chuggy-git/git.yaml`
+names. Each pod starts once its image is there.
+
+**DNS.** Each host is public once the chug.gy zone routes it to this
+cluster's tunnel, `chuggy-production`, and `cluster/aks/tunnel/config.yaml`
+already names all four. At the cutover, with the tunnel's UUID from
+`cloudflared tunnel list` (the UUID, as [Ingress](#ingress) says why):
+
+    cloudflared tunnel route dns --overwrite-dns <uuid> chug.gy
+    cloudflared tunnel route dns --overwrite-dns <uuid> www.chug.gy
+    cloudflared tunnel route dns <uuid> track-record.chug.gy
+    cloudflared tunnel route dns <uuid> sirdocalot.chug.gy
+
+each a proxied CNAME to `<uuid>.cfargotunnel.com`, the apex's flattened. The
+first two move from gtr's tunnel; the other two are new names, which replace
+`track-record.vteng.io` and `sirdocalot.vteng.io`.
+
+**Secrets.** The operator loads each of these from gtr's Secret of the same
+name and key, as the bootstrap loads the rest, never printing one:
+
+    kubectl --context gtr -n <namespace> get secret <Secret> -o jsonpath='{.data.<key>}' |
+      base64 -d |
+      az keyvault secret set --vault-name chuggy-production-kv \
+        --name <Key Vault secret> --file /dev/stdin --output none
+
+| Key Vault secret | From gtr's |
+|---|---|
+| `chug-gy-admin-token` | `chug-gy/chug-gy-admin`, `token` |
+| `track-record-chuggy-token` | `chuggy-work/track-record-chuggy`, `token` |
+| `track-record-chuggy-runners-token` | `chuggy/track-record-chuggy-runners`, `token` |
+| `sirdocalot-agent-key` | `sirdocalot/sirdocalot`, `agent-key` |
+| `git-credentials-readers` | `chuggy-git/git-credentials`, `readers` |
+| `git-credentials-writers` | `chuggy-git/git-credentials`, `writers` |
+| `chuggy-git-worker-password` | `chuggy-work/chuggy-git-worker`, `password` |
+| `claude-code-oauth-token` | `chuggy-work/claude-code`, `oauth-token` |
+| `anthropic-api-api-key` | `chuggy-work/anthropic-api`, `api-key` |
+| `chuggy-finalizer-credentials-rig-git` | `chuggy/chuggy-finalizer-credentials`, `rig-git` |
+
+`sirdocalot-password` is new, from `openssl rand -hex 32` straight into the
+vault. A Track Record token is a row of its database, so the two copied
+tokens hold once that database is copied.
+
+**Data.** Each claim is made empty, and its files are copied in once, at the
+cutover, with the server stopped on both clusters so nothing writes them. The
+chug.gy and Track Record images have no shell, so a pod of its own mounts each
+claim, as 65532, the user each of the three servers runs as on AKS, so the
+files it writes there are that user's; `<context>` is each cluster's. On gtr
+the git service's repositories are root's, and readable by any user as git
+writes them; a `tar` that reports a file it cannot read is not a complete
+copy:
+
+    # on gtr and on AKS, for chug-gy/chug-gy-data, track-record/track-record-data
+    # and chuggy-git/git-repos:
+    flux --context <context> suspend kustomization <layer>   # not gtr's chuggy-git: no layer has it
+    kubectl --context <context> -n <namespace> scale deployment <deployment> --replicas=0
+    kubectl --context <context> -n <namespace> run claim-copy --restart=Never --image=busybox:1.37 \
+      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532,
+        "fsGroup":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"claim-copy","image":"busybox:1.37",
+        "command":["sleep","3600"],"securityContext":{"allowPrivilegeEscalation":false,
+        "capabilities":{"drop":["ALL"]}},"volumeMounts":[{"name":"claim","mountPath":"/claim"}]}],
+        "volumes":[{"name":"claim","persistentVolumeClaim":{"claimName":"<claim>"}}]}}'
+    kubectl --context <context> -n <namespace> wait --for=condition=Ready pod/claim-copy
+
+    # then once each:
+    kubectl --context gtr -n <namespace> exec claim-copy -- tar -C /claim -cf - . |
+      kubectl --context aks -n <namespace> exec -i claim-copy -- tar -C /claim -xf -
+    kubectl --context aks -n <namespace> delete pod claim-copy
+    flux --context aks resume kustomization <layer>
+
+gtr's server stays stopped: from then on AKS's copy is the one written.
+
+**What names `track-record.vteng.io`**, and changes to `track-record.chug.gy`
+at the cutover:
+
+- here, `cluster/track-record/track-record.yaml`'s Ingress and header, and
+  `chuggy.tunnel.hostnames` in `hosts/gtr/default.nix`;
+- kasofsk/chuggy's `.chug/tasks/ci.sh`, the default of `TRACK_RECORD_URL`, and
+  the cases in `.chug/tasks/ci.test.sh` that expect it;
+- kasofsk/chuggy-common's `.chug/tasks/ci.sh` and `ci.test.sh`, likewise.
+
+The work pods' environment, `CHUG_SCHEDULER_WORKER_ENVIRONMENT` in
+`cluster/chuggy/chuggy-scheduler.yaml`, sets only `TRACK_RECORD_TOKEN_FILE`,
+and so reaches whatever host `ci.sh`'s default names; it needs no change for
+the host, and `TRACK_RECORD_URL` set there would move it ahead of the
+repositories. The tokens it and the worker plane mount are unchanged.
+
 ### The build system
 
 `build-system` runs every build and publish gtr's `cluster/build-system` runs,
@@ -1938,7 +2100,7 @@ namespace may run it as any service account there.
 | Namespace and account | Identity | Pushes to |
 |---|---|---|
 | `chuggy-build/builder` | `BUILD_PUSH_CLIENT_ID` | `staging/` |
-| `chuggy-publish/release-publisher` | `RELEASE_PUBLISH_CLIENT_ID` | `chuggy/api`, `chuggy/web`, `chuggy/release`, `chuggy/worker`, `chuggy/worker-runtime`, `chuggy/chat`, `chug-gy/web`, `chug-gy/docs`, `track-record/server` |
+| `chuggy-publish/release-publisher` | `RELEASE_PUBLISH_CLIENT_ID` | `chuggy/api`, `chuggy/web`, `chuggy/release`, `chuggy/worker`, `chuggy/worker-runtime`, `chuggy/chat`, `chug-gy/web`, `chug-gy/docs`, `track-record/server`, `sirdocalot/server`, `chuggy-git/server` |
 
 A trailing `/` is every repository under it. The publisher reads `staging/`
 and pushes nothing there; the builder neither reads nor pushes anything else.
@@ -2000,7 +2162,10 @@ moves, the operator stops gtr's triggers and sets `suspend: false` on these
 four in `cluster/aks/build-system/` in one change. Track Record is built by
 hand, as on gtr: write its commit for `@track-record-commit@` in
 `runs/build-track-record-run.yaml` and create it in `chuggy-build`; the
-publish follows it.
+publish follows it. sirdocalot, which gtr does not build, is built the same
+way from `runs/build-sirdocalot-run.yaml`, and the git service from
+`runs/build-chuggy-git-run.yaml`, at the fabric commit
+`cluster/aks/chuggy-git/git.yaml` names.
 
 ### The read-only registry front
 
@@ -2186,10 +2351,12 @@ vault into `chuggy` ([the mapping](#secrets-from-the-key-vault)):
 `chuggy-github-app-portal-client`, the Portal App's OAuth client secret;
 `chuggy-recovery-epoch`; `chuggy-finalizer-credentials`; and
 `track-record-chuggy-runners`. `chuggy-finalizer-credentials`' `rig-git` is
-a credential for gtr's `rig.git`, which nothing here serves, so a promotion
-to it fails on AKS. After each value is loaded, the operator adds its name to
-`infra/azure/identities.tf`'s list for the `chuggy` readers, as that file says
-a name is added after its value.
+the `operator` writer's password for `rig.git` on the git service
+([gtr's services on AKS](#gtrs-services-on-aks)). The last three, and the
+git service's, are already in `infra/azure/identities.tf`'s list for External
+Secrets; after the Portal App's client secret and the recovery epoch are
+loaded, the operator adds their names there, as that file says a name is
+added after its value.
 
 **The first release**, in this order, because nothing here can enforce it:
 

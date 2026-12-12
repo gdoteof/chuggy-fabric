@@ -1,0 +1,49 @@
+# A build of sirdocalot's image, which a person starts, as Track Record's is
+# (build-track-record-run.yaml): write the commit for @sirdocalot-commit@ and
+# create it in `chuggy-build`; publish-triggers follows it with its publish.
+# NOT APPLIED.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: build-sirdocalot-
+  namespace: chuggy-build
+spec:
+  pipelineRef:
+    name: build-two-platform-image
+  params:
+  - name: url
+    value: https://github.com/gdoteof/sirdocalot.git
+  - name: commit
+    value: "@sirdocalot-commit@"
+  - name: image
+    value: ${REGISTRY_LOGIN_SERVER}/staging/sirdocalot/server
+  - name: dockerfile
+    value: Dockerfile
+  timeouts:
+    pipeline: 3h0m0s
+  taskRunTemplate:
+    serviceAccountName: builder
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        chuggy.dev/node-role: builder
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: chuggy.dev/node-role
+          operator: Equal
+          value: builder
+          effect: NoSchedule
+  taskRunSpecs:
+    - pipelineTaskName: build-arm64
+      podTemplate:
+        automountServiceAccountToken: false
+        nodeSelector:
+          chuggy.dev/node-role: builder
+          kubernetes.io/os: linux
+          kubernetes.io/arch: arm64
+        tolerations:
+          - key: chuggy.dev/node-role
+            operator: Equal
+            value: builder
+            effect: NoSchedule
