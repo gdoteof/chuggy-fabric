@@ -721,7 +721,9 @@ def cases(endpoint):
     recipients = committed + recipient + "\n"
 
     case = "committed recipients"
-    keys = [line for line in committed.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    # As age reads a recipients file: a line starting `#` is a comment, a blank
+    # one is skipped, and every other line is a recipient.
+    keys = [line for line in committed.splitlines() if line.strip() and not line.startswith("#")]
     if not keys:
         report(case, "recipients.txt names no key, so every backup fails at encrypt")
     for key in keys:
@@ -750,6 +752,9 @@ def cases(endpoint):
     sealed = bucket("cat", at(copy))
     if not sealed.startswith(b"age-encryption.org/v1\n"):
         report(case, "the copy is not an age file")
+    stanzas = sealed.split(b"\n--- ", 1)[0].count(b"\n-> X25519 ")
+    if stanzas != len(keys) + 1:
+        report(case, f"the copy is sealed to {stanzas} keys, not recipients.txt's {len(keys)} and this suite's")
     if MARKER.encode() in sealed or b"tickets" in sealed:
         report(case, "the copy carries plaintext")
     if any(volumes["plain"].iterdir()):
