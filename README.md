@@ -2071,7 +2071,11 @@ writes (["The build system"](#the-build-system)), from kasofsk/chuggy
 567f17bb7c5a3a10f7d1af7b05be95baad2001a5 or later. **Until the operator
 publishes the first release there, the source holds no artifact, and
 `chuggy-migrate` and `chuggy` report that and apply nothing.** Nothing else
-waits on them.
+waits on them. The release's own overlay names the two images under the
+Container Registry, at their digests (`API_PULL` and `CONSOLE_PULL` in
+`cluster/aks/build-system/publish.sh`); the two layers set no `images`,
+because the kustomize-controller this cluster runs replaces the overlay's
+entry of the same name whole, digest and all.
 
 **The database** is the Azure server's, empty. The `chuggy-database` Job in
 `postgres-setup` (`cluster/aks/postgres-setup/chuggy.sql`) makes every role

@@ -135,6 +135,8 @@ spec:
     - { name: api-digest, type: string, description: The digest this release runs it at. }
     - { name: console-image, type: string, description: "The console image as the manifests name it, with no digest." }
     - { name: console-digest, type: string, description: The digest this release runs it at. }
+    - { name: api-pull, type: string, description: "The API image as this cluster pulls it, with no digest." }
+    - { name: console-pull, type: string, description: "The console image as this cluster pulls it, with no digest." }
     - { name: release, type: string, description: "The registry and repository the artifact is pushed to, with no tag." }
   results:
     - { name: version, type: string, description: The tag the artifact was pushed under. }
@@ -233,6 +235,8 @@ spec:
         - { name: API_DIGEST, value: $(params.api-digest) }
         - { name: CONSOLE_IMAGE, value: $(params.console-image) }
         - { name: CONSOLE_DIGEST, value: $(params.console-digest) }
+        - { name: API_PULL, value: $(params.api-pull) }
+        - { name: CONSOLE_PULL, value: $(params.console-pull) }
         - { name: RELEASE, value: $(params.release) }
         - { name: RESULT_VERSION, value: $(results.version.path) }
         - { name: RESULT_DIGEST, value: $(results.digest.path) }
@@ -256,7 +260,8 @@ spec:
 # chuggy's release from what `build-chuggy-release` staged at one commit: the
 # two images published, then the artifact that names them at the digests the
 # publishes report. The manifests keep gtr's names for the images, as a
-# release's always have; the digest is the one in this registry.
+# release's always have; the overlay renames them to this registry's, where
+# the digest is.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -300,6 +305,8 @@ spec:
         - { name: api-digest, value: $(tasks.publish-api.results.digest) }
         - { name: console-image, value: registry.chuggy.internal/chuggy/web }
         - { name: console-digest, value: $(tasks.publish-console.results.digest) }
+        - { name: api-pull, value: "${REGISTRY_LOGIN_SERVER}/chuggy/api" }
+        - { name: console-pull, value: "${REGISTRY_LOGIN_SERVER}/chuggy/web" }
         - { name: release, value: "${REGISTRY_LOGIN_SERVER}/chuggy/release" }
   finally:
     - name: report

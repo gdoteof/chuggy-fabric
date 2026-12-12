@@ -9,10 +9,10 @@
 # `chuggy` report it, and nothing else waits on them.
 #
 # NOTHING OF A RELEASE IS WRITTEN HERE OR IN cluster/chuggy-migrate. The
-# artifact's overlay carries the image digests, the source-commit annotation
-# and the Job's name; `images` below sets the registry and nothing else, and
-# Flux merges it into the overlay's entry of the same name and keeps its
-# digest. Each patch finds what it changes by a path that the release has to
+# artifact's overlay carries the images, under the Container Registry's name
+# and at their digests, the source-commit annotation and the Job's name.
+# Neither layer sets `images`: this cluster's kustomize-controller replaces
+# the overlay's entry of the same name whole, digest and all. Each patch finds what it changes by a path that the release has to
 # match. A patch that fails its `test` fails the render, so a release whose
 # manifests moved is refused here and not applied half-changed.
 # tests/aks-entry-point.py holds every value written here to gtr's with the
@@ -49,11 +49,6 @@ spec:
   force: true
   wait: true
   timeout: 30m
-  images:
-  - name: registry.chuggy.internal/chuggy/api
-    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/api
-  - name: registry.chuggy.internal/chuggy/web
-    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/web
   patches:
   - target:
       kind: Job

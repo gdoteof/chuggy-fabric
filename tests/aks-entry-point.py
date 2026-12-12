@@ -59,6 +59,10 @@ container of the release layers is given is gtr's, read off gtr's release
 rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
 below) and its database the Azure server's over TLS; the scheduler is given
 the worker pool's node selector besides, and the migration does not dump.
+Every image field of the two layers naming chuggy's api or console image
+names it under `${REGISTRY_LOGIN_SERVER}` at the release's digest, and some
+field names each: an `images` entry in a layer that dropped the digest would
+have them pull a tag no publish pushes.
 The pool plane, the console and the scheduler run two copies required one
 per zone, each with a disruption budget; the api, the ticket service, the
 finalizer and the worker plane run one each, mounting `chuggy-artifacts`, a
@@ -581,6 +585,21 @@ def gtr_release(directory):
         refuse(str(error))
         return []
 
+
+RELEASE_IMAGES = ("chuggy/api", "chuggy/web")
+for repository in RELEASE_IMAGES:
+    wanted = "${REGISTRY_LOGIN_SERVER}/" + repository + "@" + release_layer.DIGEST
+    named = [
+        image
+        for directory in release_layer.RELEASE_DIRECTORIES
+        for document in documents.get(directory, [])
+        for image in images(document)
+        if re.search(r"(^|/)" + re.escape(repository) + r"([@:]|$)", image)
+    ]
+    if not named:
+        refuse(f"no image field of the release layers names {repository}")
+    for image in sorted(set(named) - {wanted}):
+        refuse(f"the release layers run {image}, not {wanted}")
 
 WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node-role": "worker"})
 for directory in release_layer.RELEASE_DIRECTORIES:

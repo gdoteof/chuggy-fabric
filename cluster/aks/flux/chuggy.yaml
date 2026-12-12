@@ -45,11 +45,6 @@ spec:
   prune: true
   wait: true
   timeout: 15m
-  images:
-  - name: registry.chuggy.internal/chuggy/api
-    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/api
-  - name: registry.chuggy.internal/chuggy/web
-    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/web
   patches:
   - target:
       kind: Deployment
