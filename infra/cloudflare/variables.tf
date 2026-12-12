@@ -17,3 +17,19 @@ variable "egress_address" {
   description = "infra/azure's public IP resource that the cluster's outbound traffic leaves from."
   type        = string
 }
+
+variable "cutover_zones" {
+  description = "The zones the cutover's token may change, by name to ID. The second account's token administrator may not read zones, so their IDs are given here."
+  type        = map(string)
+
+  validation {
+    condition     = toset(keys(var.cutover_zones)) == toset(["chug.gy", "vteng.io"]) && alltrue([for id in values(var.cutover_zones) : can(regex("^[0-9a-f]{32}$", id))])
+    error_message = "cutover_zones names chug.gy and vteng.io, each by its 32-hex zone ID."
+  }
+}
+
+variable "personal_token_admin" {
+  description = "The second account's token administrator, the Key Vault secret cloudflare-token-admin-personal. Given as TF_VAR_personal_token_admin, never in a file."
+  type        = string
+  sensitive   = true
+}

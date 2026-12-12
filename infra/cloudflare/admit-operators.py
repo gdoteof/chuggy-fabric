@@ -1,8 +1,9 @@
-"""Sets the Cloudflare token administrator's address filter to RANGES.
+"""Sets a Cloudflare token administrator's address filter to RANGES.
 
 admit-operators.sh runs this in a pod in the cluster, whose egress address the
 filter always admits. The token arrives on standard input, one line, and is
-printed nowhere. RANGES is a JSON list of CIDRs; ACCOUNT the account's name.
+printed nowhere. RANGES is a JSON list of CIDRs; ACCOUNT the account's name,
+or empty for the one account the token sees.
 """
 
 import json
@@ -26,9 +27,12 @@ def call(method, path, body=None):
 
 
 ranges = json.loads(os.environ["RANGES"])
-accounts = [a["id"] for a in call("GET", "/accounts") if a["name"] == os.environ["ACCOUNT"]]
+# An empty ACCOUNT is the one account the token sees, for an account named in
+# no file (README.md, "The second account").
+seen = call("GET", "/accounts")
+accounts = [a["id"] for a in seen if not os.environ["ACCOUNT"] or a["name"] == os.environ["ACCOUNT"]]
 if len(accounts) != 1:
-    sys.exit(f"the token sees no single account named {os.environ['ACCOUNT']}")
+    sys.exit(f"the token sees no single account {os.environ['ACCOUNT'] or '(the one it sees)'}")
 account = accounts[0]
 me = call("GET", f"/accounts/{account}/tokens/verify")["id"]
 now = call("GET", f"/accounts/{account}/tokens/{me}")

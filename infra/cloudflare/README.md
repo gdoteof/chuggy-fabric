@@ -9,6 +9,7 @@ same apply, and nobody reads it on the way.
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `chuggy-cutover` | Zone Read and DNS Write on chug.gy and vteng.io alone, and Dynamic URL Redirects Write on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
 backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
@@ -27,6 +28,8 @@ its hour:
 
     CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin --query value --output tsv) \
+    TF_VAR_personal_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-admin-personal --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
     kubectl --context chuggy-production annotate --overwrite \
@@ -66,6 +69,25 @@ is lost or expires, or if the cluster's egress address and every operator's
 change at once. It is not in this Terraform: a token cannot be made by itself, and a
 plan that changed it could lock it out.
 
+## The second account
+
+chug.gy and vteng.io, and both tunnels, are not in the Chuggy account but in
+a second one, which the token administrator above cannot reach. That account
+has its own administrator, made once in the dashboard and held in the Key
+Vault as `cloudflare-token-admin-personal`, bounded as the first is: Account
+API Tokens Write on that account alone, from the operators' addresses and the
+cluster's egress address, and it and its secret expire 2027-12-11. It is
+given to Terraform as `TF_VAR_personal_token_admin` (the `personal`
+provider), as the first is given in the environment, so that no state holds
+either. It sees the one account it administers, so that account is named in
+no file here, its ID nor its name. It cannot read zones, so the zones a token
+here may change are given by ID (`cutover_zones`). Only the names and the
+IDs' form are checked here; an ID of the wrong zone shows when
+`cloudflare.py` finds no zone.
+
+`admit-operators.sh` sets both administrators' filters, so every plan here,
+which reads through both, works again once it has run.
+
 ## When an operator's address changes
 
 Apply the account layer and infra/azure with the new address, as the account
@@ -75,13 +97,13 @@ and then:
 
     ./admit-operators.sh
 
-It sets the filter to the addresses the AKS API admits, sending the request
-from a pod in the cluster (`admit-operators.py`), which the filter admits
-whatever the operator's address. It makes its own kubeconfig from Azure and
-refuses to go on unless its server is the AKS cluster's, so the token never
-goes to another cluster whatever context is active. The token goes to the pod
-on its standard input and is in no pod spec, argument or file. It refuses a
-range wider than a /24.
+It sets both administrators' filters to the addresses the AKS API admits,
+sending the requests from pods in the cluster (`admit-operators.py`), which
+the filters admit whatever the operator's address. It makes its own
+kubeconfig from Azure and refuses to go on unless its server is the AKS
+cluster's, so the tokens never go to another cluster whatever context is
+active. Each token goes to its pod on its standard input and is in no pod
+spec, argument or file. It refuses a range wider than a /24.
 
 When it is the cluster's egress address that has changed, and this machine's
 is still admitted, `./admit-operators.sh --from-here` sends the same request
@@ -100,7 +122,13 @@ command that needs it, and not left in the shell:
     terraform init -lockfile=readonly -backend-config=environments/production.backend.hcl
     CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin --query value --output tsv) \
-      terraform plan -var-file=environments/production.tfvars -out=plan.tfplan
+    TF_VAR_personal_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-admin-personal --query value --output tsv) \
+      terraform plan -var-file=environments/production.tfvars -out="$XDG_RUNTIME_DIR/plan.tfplan"
+
+The plan file holds the second administrator's value, as every plan file
+holds its variables: write it to a tmpfs such as `$XDG_RUNTIME_DIR` rather
+than this directory, and delete it once it is applied or abandoned.
 
 It reads infra/azure's Key Vault and egress address by name, so infra/azure
 is applied first, and the account's ID is looked up by name, so it is in no

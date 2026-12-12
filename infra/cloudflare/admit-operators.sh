@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Sets the Cloudflare token administrator's address filter to the addresses
-# the AKS API admits: the operators' (the Azure account layer's
-# operator_ip_ranges) and the cluster's egress address.
+# Sets each Cloudflare token administrator's address filter, the Chuggy
+# account's (cloudflare-token-admin) and the second account's
+# (cloudflare-token-admin-personal, README.md), to the addresses the AKS API
+# admits: the operators' (the Azure account layer's operator_ip_ranges) and
+# the cluster's egress address.
 #
 # By default the request is sent from a pod in the cluster
 # (admit-operators.py), whose egress address the filter admits, so this works
@@ -25,7 +27,9 @@ resource_group=chuggy-production
 cluster=chuggy-production
 vault=chuggy-production-kv
 egress=chuggy-production-egress
-account_name=Chuggy
+# Each administrator's Key Vault secret and its account's name, empty for the
+# one account the token sees, which is named in no file.
+administrators="cloudflare-token-admin:Chuggy cloudflare-token-admin-personal:"
 # The spend check's image, which the cluster already runs.
 image=python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
 
@@ -63,12 +67,15 @@ EOF
 )
 
 token() {
-  az keyvault secret show --vault-name "$vault" --name cloudflare-token-admin \
+  az keyvault secret show --vault-name "$vault" --name "$1" \
     --query value --output tsv
 }
 
 if $from_here; then
-  token | RANGES="$ranges" ACCOUNT="$account_name" python3 "$here/admit-operators.py"
+  for administrator in $administrators; do
+    token "${administrator%%:*}" |
+      RANGES="$ranges" ACCOUNT="${administrator#*:}" python3 "$here/admit-operators.py"
+  done
   exit
 fi
 
@@ -84,8 +91,8 @@ if [ "$server" != "https://$fqdn:443" ]; then
   exit 1
 fi
 
-overrides=$(
-  RANGES="$ranges" ACCOUNT="$account_name" IMAGE="$image" \
+overrides() {
+  RANGES="$ranges" ACCOUNT="$1" IMAGE="$image" \
     PROGRAM="$(cat "$here/admit-operators.py")" python3 - <<'EOF'
 import json
 import os
@@ -113,10 +120,16 @@ print(json.dumps({"spec": {
     }],
 }}))
 EOF
-)
+}
 
-token |
-  kubectl --kubeconfig "$kubeconfig" --namespace default \
-    run "cloudflare-admit-operators-$(date +%s)" \
-    --image="$image" --restart=Never --rm --stdin --quiet \
-    --overrides="$overrides"
+for administrator in $administrators; do
+  # Made before the pipe, where set -e stops on a failure: an empty
+  # --overrides would run the image's own python3 on the token.
+  spec=$(overrides "${administrator#*:}")
+  [ -n "$spec" ] || { echo "no pod spec for ${administrator%%:*}: refusing to send it" >&2; exit 1; }
+  token "${administrator%%:*}" |
+    kubectl --kubeconfig "$kubeconfig" --namespace default \
+      run "cloudflare-admit-operators-$(date +%s)-$RANDOM" \
+      --image="$image" --restart=Never --rm --stdin --quiet \
+      --overrides="$spec"
+done

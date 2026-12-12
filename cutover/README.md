@@ -95,8 +95,9 @@ Each of these holds before the cutover is scheduled:
 5. **The operator can act on both sides.** That means kubectl and flux
    contexts for both clusters, and an Azure sign-in that can push the
    repositories `copy-images.sh` copies (the operator's own, not a
-   workload's). It also means `crane`, `CLOUDFLARE_API_TOKEN` with
-   Zone:DNS:Edit and Single Redirect edit on chug.gy and vteng.io, and
+   workload's). It also means `crane`, `CLOUDFLARE_API_TOKEN` set to the Key Vault's
+   `cloudflare-token-cutover` (Zone Read and DNS Write on chug.gy and
+   vteng.io, Dynamic URL Redirects Write on vteng.io; infra/cloudflare), and
    admin on both GitHub Apps' settings.
 6. **A rehearsal has passed every check in ["Verify"](#verify)** on the
    chug.gy names, then been emptied again

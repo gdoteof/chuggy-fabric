@@ -3,6 +3,15 @@
 # ARM_SUBSCRIPTION_ID are infra/azure's.
 provider "cloudflare" {}
 
+# The second account's token administrator, the Key Vault secret
+# cloudflare-token-admin-personal (README.md, "The second account"), given as
+# TF_VAR_personal_token_admin as the first is given in the environment, so
+# that no state holds either.
+provider "cloudflare" {
+  alias     = "personal"
+  api_token = var.personal_token_admin
+}
+
 provider "azurerm" {
   features {}
 
