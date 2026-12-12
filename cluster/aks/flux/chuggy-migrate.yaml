@@ -1,0 +1,104 @@
+# chuggy's database migration on AKS: gtr's `chuggy-migrate` layer
+# (cluster/flux/chuggy-migrate.yaml), reading the release AKS publishes, with
+# what AKS changes in it written over it here.
+#
+# THE RELEASE IS AKS'S OWN. The source `chuggy-release` (../chuggy-apps/
+# release-source.yaml) reads the artifacts `publish-release` pushes to the
+# Container Registry. Until an operator publishes the first one
+# (README.md, "chuggy on AKS") the source holds no artifact, this layer and
+# `chuggy` report it, and nothing else waits on them.
+#
+# NOTHING OF A RELEASE IS WRITTEN HERE OR IN cluster/chuggy-migrate. The
+# artifact's overlay carries the images, under the Container Registry's name
+# and at their digests, the source-commit annotation and the Job's name.
+# Neither layer sets `images`: this cluster's kustomize-controller replaces
+# the overlay's entry of the same name whole, digest and all. Each patch finds what it changes by a path that the release has to
+# match. A patch that fails its `test` fails the render, so a release whose
+# manifests moved is refused here and not applied half-changed.
+# tests/aks-entry-point.py holds every value written here to gtr's with the
+# AKS hosts in it.
+#
+# WHAT AKS CHANGES:
+#   - The database is the Azure server's, `${POSTGRES_HOST}`, over TLS
+#     (`sslmode=require`, which node-postgres takes as verify-full against
+#     the server's name), and the wait for it asks that host.
+#   - No dump. gtr's `dump` container signs in as PostgreSQL's superuser,
+#     which Azure does not give, and writes to a host directory. The server's
+#     own backups and ../postgres-backup/ stand in for it; the container, its
+#     two volumes and the script's ConfigMap are taken out.
+#
+# AFTER `postgres-setup`, whose Job makes the database and the roles the
+# migration signs in as, and `chuggy-apps`, which makes the namespace, the
+# source and the migration's NetworkPolicy.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chuggy-migrate
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: chuggy-apps
+  - name: postgres-setup
+  interval: 5m
+  path: ./release/chuggy-migrate
+  sourceRef:
+    kind: OCIRepository
+    name: chuggy-release
+  prune: true
+  force: true
+  wait: true
+  timeout: 30m
+  patches:
+  - target:
+      kind: Job
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 30); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_owner -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/template/spec/initContainers/1/name
+        value: dump
+      - op: remove
+        path: /spec/template/spec/initContainers/1
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_MIGRATE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_owner:$(CHUG_PG_OWNER_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?sslmode=require
+      - op: test
+        path: /spec/template/spec/volumes/1/name
+        value: dump-script
+      - op: remove
+        path: /spec/template/spec/volumes/1
+      - op: test
+        path: /spec/template/spec/volumes/0/name
+        value: dumps
+      - op: remove
+        path: /spec/template/spec/volumes/0
+  - target:
+      kind: ConfigMap
+      name: chuggy-dump-script
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: chuggy-dump-script
+        namespace: chuggy
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: azure-settings

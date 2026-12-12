@@ -14,6 +14,8 @@
 # volume holds no pod to a node, and a rolling update's new pod on another node
 # would wait on the disk the old one still has attached, and never be Ready.
 #
+# GRAFANA IS grafana.chug.gy, signed in to at auth.chug.gy.
+#
 # SECRETS ARE READ IN `monitoring` OR NOT AT ALL. Each chart's default lets
 # something here read every Secret in the cluster; README.md, "Who reads
 # Secrets", says what each setting below costs, and tests/aks-secrets.py
@@ -131,6 +133,17 @@ spec:
       resources:
         requests: { cpu: 10m, memory: 1Gi }
         limits: { memory: 1536Mi }
+      # grafana.chug.gy, where gtr's is grafana.vteng.io, and the issuer the
+      # browser signs in at, auth.chug.gy (../ory/aks.yaml). The client
+      # `chuggy-grafana` is registered on AKS's Hydra with
+      # https://grafana.chug.gy/login/generic_oauth; README.md says how.
+      grafana.ini:
+        server:
+          root_url: https://grafana.chug.gy
+        auth.generic_oauth:
+          auth_url: https://auth.chug.gy/oauth2/auth
+      ingress:
+        hosts: [grafana.chug.gy]
   # The operator's ClusterRole without Secrets; ./operator.yaml grants them in
   # `monitoring`. `test` fails the render rather than narrowing another rule,
   # should a chart release move it.

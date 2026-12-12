@@ -1,0 +1,26 @@
+# The claim the api, the ticket service, the finalizer and the worker plane
+# mount at /var/lib/chuggy/artifacts, which gtr binds to a host directory
+# (cluster/apps/chuggy-artifacts.yaml).
+#
+# ONE DISK, ZONE-REDUNDANT AND RETAINED. A ReadWriteOnce Azure Disk attaches to
+# one node, so the four pods that mount it run one copy each, on that node;
+# ZRS lets the disk attach in any zone, so a zone that goes takes the four
+# with it until they are scheduled again elsewhere, and not the data. Retain
+# keeps the disk when the claim is deleted. Spreading the four waits on an
+# artifact store in Blob storage instead of a filesystem (README.md, "chuggy
+# on AKS"); no ReadWriteMany filesystem stands in for one.
+#
+# 32Gi: gtr's directory holds 7.3 GB, which the operator copies onto this
+# claim before the four start (README.md says how), and a disk grows in place.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: chuggy-artifacts
+  namespace: chuggy
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-csi-zrs-retain
+  resources:
+    requests:
+      storage: 32Gi

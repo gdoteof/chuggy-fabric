@@ -9,8 +9,9 @@
 #
 # THE OVERLAY IS BESIDE THE FABRIC'S FILES, NOT IN THEM.
 # `release/<directory>/kustomization.yaml` names `../../cluster/<directory>`
-# as its one resource and carries the two image digests, the source-commit
-# annotation and, for the migration, the Job's name. A block appended to the
+# as its one resource and carries the two images by the names this cluster
+# pulls them under (API_PULL and CONSOLE_PULL) at their digests, the
+# source-commit annotation and, for the migration, the Job's name. A block appended to the
 # fabric's own kustomization would silently replace an `images` or `patches`
 # key that file came to have.
 #
@@ -28,8 +29,8 @@
 # the same bytes once the overridden image lines, that annotation and the
 # Job's name are taken out of both: an artifact that rendered one object fewer
 # would have the layer prune it. Then the render with the overlay is read
-# alone. Every line naming either image is an image line at the digest this
-# run was given, so a place the overlay cannot write -- a value, a string in a
+# alone. Every line naming either image, by the manifests' name or the pulled
+# one, is an image line of the pulled name at the digest this run was given, so a place the overlay cannot write -- a value, a string in a
 # configuration -- is a refusal and not a second digest in one release. Every
 # Deployment, CronJob and Job carries the annotation once and nothing carries
 # another value of it. The release has one Job, the migration's, under this
@@ -59,6 +60,12 @@
 # the credential acr-login.sh wrote where DOCKER_CONFIG names. gtr's file is
 # held to gtr's render, so this is a copy rather than an edit of it, and
 # tests/release-build.py holds the two to differing there alone.
+#
+# AND FOR THE NAME THE IMAGES ARE PULLED UNDER. The manifests name gtr's
+# registry; this cluster pulls from the Container Registry. The rename is the
+# overlay's, in the entry that carries the digest, because a layer's `images`
+# entry of the same name replaces the overlay's whole in the kustomize-
+# controller this cluster runs, digest and all.
 set -eu
 
 refuse() {
@@ -68,6 +75,7 @@ refuse() {
 
 : "${SOURCE:?}" "${WORK:?}" "${CHUGGY_URL:?}" "${CHUGGY_COMMIT:?}"
 : "${API_IMAGE:?}" "${API_DIGEST:?}" "${CONSOLE_IMAGE:?}" "${CONSOLE_DIGEST:?}"
+: "${API_PULL:?}" "${CONSOLE_PULL:?}"
 : "${RELEASE:?}" "${RESULT_VERSION:?}" "${RESULT_DIGEST:?}" "${TAGS:?}"
 
 case $CHUGGY_COMMIT in
@@ -85,7 +93,7 @@ for digest in "$API_DIGEST" "$CONSOLE_DIGEST"; do
   esac
   [ "${#hex}" -eq 64 ] || refuse "$digest is not an image digest"
 done
-for name in "$API_IMAGE" "$CONSOLE_IMAGE" "$RELEASE"; do
+for name in "$API_IMAGE" "$CONSOLE_IMAGE" "$API_PULL" "$CONSOLE_PULL" "$RELEASE"; do
   case $name in
     */*) ;;
     *) refuse "$name names no repository under a registry" ;;
@@ -95,6 +103,7 @@ for name in "$API_IMAGE" "$CONSOLE_IMAGE" "$RELEASE"; do
   esac
 done
 [ "$API_IMAGE" != "$CONSOLE_IMAGE" ] || refuse "the two images have one name, $API_IMAGE"
+[ "$API_PULL" != "$CONSOLE_PULL" ] || refuse "the two images are pulled under one name, $API_PULL"
 
 label=$(printf '%s' "$CHUGGY_COMMIT" | cut -c 1-8)
 job=chuggy-migrate-$label-registry
@@ -108,8 +117,10 @@ resources:
   - ../../cluster/$1
 images:
   - name: $API_IMAGE
+    newName: $API_PULL
     digest: $API_DIGEST
   - name: $CONSOLE_IMAGE
+    newName: $CONSOLE_PULL
     digest: $CONSOLE_DIGEST
 patches:
   - target:
@@ -130,10 +141,12 @@ EOF
 }
 
 # A render with everything the overlay is allowed to write taken out: the
-# annotation's line, an `annotations:` key left holding nothing, the digest or
-# tag of an image line naming either image, and a Job's name.
+# annotation's line, an `annotations:` key left holding nothing, the name,
+# digest or tag of an image line naming either image, and a Job's name.
 without_what_the_overlay_writes() {
-  awk -v api="$API_IMAGE" -v console="$CONSOLE_IMAGE" '
+  awk -v api="$API_IMAGE" -v console="$CONSOLE_IMAGE" \
+    -v api_pull="$API_PULL" -v console_pull="$CONSOLE_PULL" '
+    function either(rest, image) { return rest == image || index(rest, image "@") == 1 || index(rest, image ":") == 1 }
     function indent(line) { match(line, /^ */); return RLENGTH }
     function release() { if (held != "") print held; held = "" }
     /^ +fabric\.chuggy\.dev\/source-commit: / { next }
@@ -146,10 +159,10 @@ without_what_the_overlay_writes() {
     kind == "Job" && metadata && /^  name: / { print "  name: <the Job of this release>"; next }
     match($0, /^ +(- )?image: /) {
       rest = substr($0, RLENGTH + 1)
-      if (rest == api || index(rest, api "@") == 1 || index(rest, api ":") == 1) {
+      if (either(rest, api) || either(rest, api_pull)) {
         print substr($0, 1, RLENGTH) api; next
       }
-      if (rest == console || index(rest, console "@") == 1 || index(rest, console ":") == 1) {
+      if (either(rest, console) || either(rest, console_pull)) {
         print substr($0, 1, RLENGTH) console; next
       }
     }
@@ -163,8 +176,8 @@ without_what_the_overlay_writes() {
 # said what is wrong.
 held_to_this_release() {
   awk -v directory="$1" -v label="$label" -v job="$job" \
-    -v api="$API_IMAGE" -v api_digest="$API_DIGEST" \
-    -v console="$CONSOLE_IMAGE" -v console_digest="$CONSOLE_DIGEST" '
+    -v api="$API_IMAGE" -v api_pull="$API_PULL" -v api_digest="$API_DIGEST" \
+    -v console="$CONSOLE_IMAGE" -v console_pull="$CONSOLE_PULL" -v console_digest="$CONSOLE_DIGEST" '
     function wrong(message) { print "publish: " directory ": " message > "/dev/stderr"; bad = 1 }
     # True when the line names the image as a whole reference anywhere in
     # it, and not only as the start of a longer one.
@@ -175,13 +188,13 @@ held_to_this_release() {
       }
       return 0
     }
-    function image_line(image, digest,    rest) {
-      if (!names($0, image)) return
+    function image_line(image, pull, digest,    rest) {
+      if (!names($0, image) && !names($0, pull)) return
       if (match($0, /^ +(- )?image: /)) {
         rest = substr($0, RLENGTH + 1)
-        if (rest == image "@" digest) { lines[image]++; return }
+        if (rest == pull "@" digest) { lines[image]++; return }
       }
-      wrong("this line names " image " and is not an image line at " digest ": " $0)
+      wrong("this line names " image " and is not an image line of " pull " at " digest ": " $0)
     }
     /^---$/ { kind = ""; metadata = 0 }
     /^[^ ]/ { metadata = ($0 == "metadata:") }
@@ -197,7 +210,7 @@ held_to_this_release() {
       gsub(/["\047]/, "", value)
       if (value != label) wrong("an object is annotated " $0 ", not " label)
     }
-    { image_line(api, api_digest); image_line(console, console_digest) }
+    { image_line(api, api_pull, api_digest); image_line(console, console_pull, console_digest) }
     END {
       if (annotated != workloads)
         wrong(workloads + 0 " Deployments, CronJobs and Jobs carry " annotated + 0 " source-commit annotations")
@@ -241,7 +254,7 @@ for directory in chuggy-migrate chuggy; do
 done
 [ "$api_lines" -gt 0 ] || refuse "nothing in the release runs $API_IMAGE"
 [ "$console_lines" -gt 0 ] || refuse "nothing in the release runs $CONSOLE_IMAGE"
-echo "publish: the overlay writes $api_lines image lines for $API_IMAGE and $console_lines for $CONSOLE_IMAGE, and nothing else but the annotation and the Job's name"
+echo "publish: the overlay writes $api_lines image lines for $API_IMAGE as $API_PULL and $console_lines for $CONSOLE_IMAGE as $CONSOLE_PULL, and nothing else but the annotation and the Job's name"
 
 seconds=$(date +%s)
 version=$seconds.0.0

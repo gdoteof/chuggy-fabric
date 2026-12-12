@@ -10,7 +10,9 @@ directory, or the layers declared there are not what the cluster runs. A
 layer that does not substitute applies `${REGISTRY_LOGIN_SERVER}` as written,
 an image no registry holds; one whose ConfigMap is optional applies it
 substituted empty. Every layer reads `fabric`, at a directory under
-cluster/aks/, and renders.
+cluster/aks/, and renders, but `chuggy` and `chuggy-migrate`, which read the
+OCIRepository `chuggy-release` at its `release/` directories and render as
+tests/aks-release-layer.py builds a release.
 
 SUBSTITUTION TOUCHES WHAT IT IS MEANT TO AND NOTHING ELSE. Flux replaces
 `${NAME}` with the setting, `${NAME}` it has no setting for with nothing, and
@@ -41,7 +43,8 @@ StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
 the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
 replicas required one per zone, each Ory Deployment with a disruption budget.
 Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
-Ory's generated configuration is gtr's, byte for byte, and its pods run as
+Ory's generated configuration is gtr's, byte for byte, but for the welcome
+page, gtr's with the console's host made app.chug.gy, and its pods run as
 `default` in `ory`, which mounts no token, and do not ask for one. Loki stores to the
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
@@ -50,6 +53,26 @@ annotated with SPEND_CHECK_CLIENT_ID, and is given SUBSCRIPTION_ID,
 LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID. Alloy
 tolerates the build pools' taint. Headlamp's binding names
 users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
+
+CHUGGY RUNS HERE AS GTR RUNS IT, ON chug.gy. Every literal value a
+container of the release layers is given is gtr's, read off gtr's release
+rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
+below) and its database the Azure server's over TLS; the scheduler is given
+the worker pool's node selector besides, and the migration does not dump.
+Every image field of the two layers naming chuggy's api or console image
+names it under `${REGISTRY_LOGIN_SERVER}` at the release's digest, and some
+field names each: an `images` entry in a layer that dropped the digest would
+have them pull a tag no publish pushes.
+The pool plane, the console and the scheduler run two copies required one
+per zone, each with a disruption budget; the api, the ticket service, the
+finalizer and the worker plane run one each, mounting `chuggy-artifacts`, a
+ReadWriteOnce claim on a zone-redundant class that is retained, and are
+required onto one node, which is all one disk attaches to. Nothing
+claims ReadWriteMany. Hydra and Kratos are told every URL gtr's files give
+them that names a host, made chug.gy's, by the variable Ory reads for its
+path, and Kratos's session cookie is chug.gy's. No Ingress on AKS names a
+vteng.io host, and cluster/aks/tunnel/config.yaml routes exactly the hosts
+the Ingresses name.
 
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
@@ -71,6 +94,7 @@ cluster; and that gtr's render is unchanged, which tests/gtr-render-unchanged.sh
 compares between two commits.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -89,6 +113,23 @@ SOURCE = {"kind": "GitRepository", "name": "fabric"}
 DISABLED = "kustomize.toolkit.fluxcd.io/substitute"
 K3S_CLASSES = {"local-path", "chuggy-retained"}
 K3S_REGISTRY = "registry.chuggy.internal/"
+
+# From the tree, not beside this file: a check runs this file alone.
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
+# gtr's hosts and AKS's, longest first where one contains another.
+HOSTS = [
+    ("https://chuggy-pool.vteng.io", "https://pool.chug.gy"),
+    ("https://chuggy-worker.vteng.io", "https://worker.chug.gy"),
+    ("chuggy-registry.vteng.io", "registry.chug.gy"),
+    ("https://chuggy.vteng.io", "https://app.chug.gy"),
+    ("https://auth.vteng.io", "https://auth.chug.gy"),
+    ("https://mcp.vteng.io", "https://mcp.chug.gy"),
+    ("https://id.vteng.io", "https://id.chug.gy"),
+]
+GTR_POSTGRES = "postgres.chuggy.svc.cluster.local"
 
 failures = []
 
@@ -329,17 +370,26 @@ for layer in layers:
     spec = layer.get("spec") or {}
     if layer["metadata"].get("namespace") != "flux-system":
         refuse(f"{name(layer)} is not in flux-system")
-    if spec.get("sourceRef") != SOURCE:
-        refuse(f"{name(layer)} reads {spec.get('sourceRef')}, not GitRepository fabric")
     if (spec.get("postBuild") or {}).get("substituteFrom") != [
         {"kind": "ConfigMap", "name": SETTINGS_CONFIGMAP}
     ]:
         refuse(f"{name(layer)} does not substitute from ConfigMap {SETTINGS_CONFIGMAP}, and only it, required")
     path = spec.get("path", "")
-    if not path.startswith("./cluster/aks/"):
+    if spec.get("sourceRef") == release_layer.RELEASE:
+        if layer["metadata"]["name"] not in release_layer.RELEASE_DIRECTORIES:
+            refuse(f"{name(layer)} reads chuggy's release, which only `chuggy` and `chuggy-migrate` do")
+            continue
+    elif spec.get("sourceRef") != SOURCE:
+        refuse(f"{name(layer)} reads {spec.get('sourceRef')}, not GitRepository fabric")
+        continue
+    elif not path.startswith("./cluster/aks/"):
         refuse(f"{name(layer)} applies {path}, which is not under cluster/aks/")
         continue
-    documents[layer["metadata"]["name"]] = kustomize(ROOT / path)
+    try:
+        documents[layer["metadata"]["name"]] = release_layer.render(ROOT, layer)
+    except release_layer.Unrenderable as error:
+        refuse(str(error))
+        documents[layer["metadata"]["name"]] = []
 
 for layer, rendered_layer in documents.items():
     held_for_aks(f"layer {layer}", rendered_layer, SETTINGS)
@@ -488,8 +538,255 @@ gtr_ory = {
 }
 for document in documents.get("ory", []):
     if document.get("kind") == "ConfigMap":
-        if gtr_ory.get(document["metadata"]["name"]) != document.get("data"):
+        gtr_data = dict(gtr_ory.get(document["metadata"]["name"]) or {})
+        if document["metadata"]["name"].startswith("ory-ui-views-"):
+            # Named for its content, which differs from gtr's by the page below.
+            (gtr_data,) = [v for k, v in gtr_ory.items() if k.startswith("ory-ui-views-")] or [{}]
+            gtr_data = dict(gtr_data)
+        # The page Hydra's logout ends on sends a browser to the console.
+        if "welcome.hbs" in gtr_data:
+            gtr_data["welcome.hbs"] = gtr_data["welcome.hbs"].replace("https://chuggy.vteng.io/", "https://app.chug.gy/")
+        if gtr_data != document.get("data"):
             refuse(f"layer ory: {name(document)} is not gtr's")
+
+# --- chuggy on chug.gy -------------------------------------------------------
+
+
+def aks(value):
+    """VALUE as AKS gives it where gtr gives VALUE: chug.gy's hosts, and the
+    Azure server over TLS for gtr's PostgreSQL pod."""
+    for old, new in HOSTS:
+        value = value.replace(old, new)
+
+    def azure(found):
+        url = found.group(0).replace(GTR_POSTGRES, "${POSTGRES_HOST}")
+        return url + ("&" if "?" in url else "?") + "sslmode=require"
+
+    value = re.sub(r"postgres://[^\s\"]*@" + re.escape(GTR_POSTGRES) + r"[^\s\"]*", azure, value)
+    return value.replace("-h " + GTR_POSTGRES, "-h ${POSTGRES_HOST}")
+
+
+def pod_spec(document):
+    if document.get("kind") == "CronJob":
+        return dig(document, "spec", "jobTemplate", "spec", "template", "spec") or {}
+    return dig(document, "spec", "template", "spec") or {}
+
+
+def gtr_release(directory):
+    """gtr's release of DIRECTORY, under the stand-in the AKS layers render
+    under, and with no layer's patch."""
+    layer = {
+        "metadata": {"name": directory},
+        "spec": {"sourceRef": release_layer.RELEASE, "path": f"./release/{directory}"},
+    }
+    try:
+        return release_layer.render(ROOT, layer)
+    except release_layer.Unrenderable as error:
+        refuse(str(error))
+        return []
+
+
+RELEASE_IMAGES = ("chuggy/api", "chuggy/web")
+for repository in RELEASE_IMAGES:
+    wanted = "${REGISTRY_LOGIN_SERVER}/" + repository + "@" + release_layer.DIGEST
+    named = [
+        image
+        for directory in release_layer.RELEASE_DIRECTORIES
+        for document in documents.get(directory, [])
+        for image in images(document)
+        if re.search(r"(^|/)" + re.escape(repository) + r"([@:]|$)", image)
+    ]
+    if not named:
+        refuse(f"no image field of the release layers names {repository}")
+    for image in sorted(set(named) - {wanted}):
+        refuse(f"the release layers run {image}, not {wanted}")
+
+WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node-role": "worker"})
+for directory in release_layer.RELEASE_DIRECTORIES:
+    gtr_workloads = {
+        (d["kind"], d["metadata"]["name"]): d
+        for d in gtr_release(directory)
+        if d.get("kind") in ("Deployment", "CronJob", "Job")
+    }
+    aks_workloads = {
+        (d["kind"], d["metadata"]["name"]): d
+        for d in documents.get(directory, [])
+        if d.get("kind") in ("Deployment", "CronJob", "Job")
+    }
+    if set(gtr_workloads) != set(aks_workloads):
+        refuse(f"layer {directory} runs {sorted(aks_workloads)}, not gtr's {sorted(gtr_workloads)}")
+    for workload, gtr_document in gtr_workloads.items():
+        aks_pod = pod_spec(aks_workloads.get(workload) or {})
+        for field in ("initContainers", "containers"):
+            ours = {c["name"]: c for c in aks_pod.get(field) or []}
+            for container in pod_spec(gtr_document).get(field) or []:
+                where = f"layer {directory}: {workload[0]} {workload[1]}'s {container['name']}"
+                # The migration's dump is of gtr's PostgreSQL pod.
+                if (directory, field, container["name"]) == ("chuggy-migrate", "initContainers", "dump"):
+                    if container["name"] in ours:
+                        refuse(f"{where} dumps, on a server whose backups are Azure's")
+                    continue
+                mine = ours.get(container["name"])
+                if mine is None:
+                    refuse(f"{where} is not run")
+                    continue
+                wanted = [
+                    {**e, "value": aks(e["value"])} if "value" in e else e for e in container.get("env") or []
+                ]
+                given = list(mine.get("env") or [])
+                if workload == ("Deployment", "chuggy-scheduler") and field == "containers":
+                    added = [e for e in given if e.get("name") == WORKER_NODE_SELECTOR[0]]
+                    if len(added) != 1 or json.loads(added[0].get("value") or "null") != WORKER_NODE_SELECTOR[1]:
+                        refuse(f"{where} is not given {WORKER_NODE_SELECTOR[0]} {json.dumps(WORKER_NODE_SELECTOR[1])}")
+                    given = [e for e in given if e.get("name") != WORKER_NODE_SELECTOR[0]]
+                if given != wanted:
+                    differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
+                    refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")
+                if [aks(a) for a in container.get("command") or []] != (mine.get("command") or []):
+                    refuse(f"{where}'s command is not gtr's on the Azure server")
+
+configs = {d["metadata"]["name"]: d for d in documents.get("chuggy", []) if d.get("kind") == "ConfigMap"}
+gtr_configs = {d["metadata"]["name"]: d for d in gtr_release("chuggy") if d.get("kind") == "ConfigMap"}
+for config_name, gtr_config in gtr_configs.items():
+    wanted = {k: aks(v) for k, v in (gtr_config.get("data") or {}).items()}
+    if config_name == "chuggy-ui-config":
+        # The invite cookie is chug.gy's, where gtr's is vteng.io's, so
+        # Kratos at id.chug.gy reads what the console at app.chug.gy sets.
+        console = json.loads(wanted.get("config.json") or "{}")
+        given = json.loads((configs.get(config_name, {}).get("data") or {}).get("config.json") or "{}")
+        if given.get("inviteCookieDomain") != "chug.gy":
+            refuse("the console's invite cookie is not set for chug.gy, where Kratos reads it")
+        given["inviteCookieDomain"] = console.get("inviteCookieDomain")
+        if given != console:
+            refuse("layer chuggy: the console's config.json is not gtr's on chug.gy")
+        continue
+    if (configs.get(config_name) or {}).get("data") != wanted:
+        refuse(f"layer chuggy: ConfigMap {config_name} is not gtr's on chug.gy")
+for document in documents.get("chuggy-migrate", []):
+    if document.get("kind") == "ConfigMap" and document["metadata"]["name"].startswith("chuggy-dump-script"):
+        refuse("layer chuggy-migrate applies the dump's script, with no dump to run it")
+
+for deployment in ("chuggy-pool-plane", "chuggy-ui", "chuggy-scheduler"):
+    spec = one("Deployment", "chuggy", deployment).get("spec") or {}
+    spread(f"Deployment chuggy/{deployment}", {**spec, **(dig(spec, "template", "spec") or {})})
+    selector = dig(one("PodDisruptionBudget", "chuggy", deployment), "spec", "selector", "matchLabels")
+    if not selector or selector != dig(spec, "selector", "matchLabels"):
+        refuse(f"no disruption budget holds Deployment chuggy/{deployment}")
+for deployment in ("chuggy-api", "chuggy-ticket-service", "chuggy-finalizer", "chuggy-worker-plane"):
+    spec = one("Deployment", "chuggy", deployment).get("spec") or {}
+    claims = {
+        dig(volume, "persistentVolumeClaim", "claimName")
+        for volume in dig(spec, "template", "spec", "volumes") or []
+    }
+    if spec.get("replicas", 1) != 1 or "chuggy-artifacts" not in claims:
+        refuse(f"Deployment chuggy/{deployment} is not one copy mounting chuggy-artifacts")
+    # One disk attaches to one node, so the four are required onto one, each
+    # matching the term itself so that the first is placed at all.
+    terms = dig(spec, "template", "spec", "affinity", "podAffinity", "requiredDuringSchedulingIgnoredDuringExecution") or []
+    together = {"chuggy-api", "chuggy-ticket-service", "chuggy-finalizer", "chuggy-worker-plane"}
+    if not any(
+        term.get("topologyKey") == "kubernetes.io/hostname"
+        and (term.get("labelSelector") or {}).get("matchExpressions")
+        == [{"key": "app", "operator": "In", "values": sorted(together, key=["chuggy-api", "chuggy-ticket-service", "chuggy-finalizer", "chuggy-worker-plane"].index)}]
+        and dig(spec, "template", "metadata", "labels", "app") in together
+        for term in terms
+    ):
+        refuse(f"Deployment chuggy/{deployment} is not required onto the node the other three share the disk on")
+artifacts = one("PersistentVolumeClaim", "chuggy", "chuggy-artifacts").get("spec") or {}
+artifacts_class = one("StorageClass", None, artifacts.get("storageClassName"))
+if (
+    artifacts.get("accessModes"),
+    artifacts_class.get("provisioner"),
+    (artifacts_class.get("parameters") or {}).get("skuName"),
+    artifacts_class.get("reclaimPolicy"),
+) != (["ReadWriteOnce"], "disk.csi.azure.com", "StandardSSD_ZRS", "Retain"):
+    refuse("chuggy-artifacts is not a ReadWriteOnce claim on a zone-redundant Azure Disk that is retained")
+for document in everything:
+    if "ReadWriteMany" in json.dumps(document.get("spec") if document.get("kind") != "HelmRelease" else None):
+        refuse(f"{name(document)} claims ReadWriteMany, which no AKS volume here serves")
+
+# Ory on chug.gy: each URL gtr's Hydra and Kratos files give that names a host
+# is told again by the variable Ory reads for that path, made chug.gy's.
+
+
+def config_urls(value, path=()):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from config_urls(inner, path + (key,))
+    elif isinstance(value, list) and value and all(isinstance(v, str) for v in value):
+        if any("vteng.io" in v for v in value):
+            yield path, value
+    elif isinstance(value, str) and "vteng.io" in value:
+        yield path, value
+
+
+for deployment, config in (("hydra", "hydra.yaml"), ("kratos", "kratos.yaml")):
+    environment = {
+        e["name"]: e.get("value")
+        for c in dig(one("Deployment", "ory", deployment), "spec", "template", "spec", "containers") or []
+        if c["name"] == deployment
+        for e in c.get("env") or []
+    }
+    for path, value in config_urls(yaml.safe_load((ROOT / "cluster" / "apps" / "ory" / config).read_text())):
+        variable = "_".join(path).upper()
+        told = environment.get(variable)
+        if isinstance(value, list):
+            told = json.loads(told) if told else None
+            wanted = [aks(v) for v in value]
+        else:
+            wanted = aks(value)
+        if told != wanted:
+            refuse(f"Deployment ory/{deployment} is told {variable}={told!r}, not {wanted!r}")
+kratos_environment = {
+    e["name"]: e.get("value")
+    for c in dig(one("Deployment", "ory", "kratos"), "spec", "template", "spec", "containers") or []
+    for e in c.get("env") or []
+}
+if kratos_environment.get("SESSION_COOKIE_DOMAIN") != "chug.gy":
+    refuse("Kratos's session cookie is not chug.gy's, so app.chug.gy does not read a sign-in at id.chug.gy")
+if (kratos_environment.get("SERVE_PUBLIC_CORS_ENABLED"), json.loads(kratos_environment.get("SERVE_PUBLIC_CORS_ALLOWED_ORIGINS") or "[]")) != ("true", ["https://app.chug.gy"]):
+    refuse("Kratos does not answer the console's origin, app.chug.gy, and only it")
+ui_environment = {
+    e["name"]: e.get("value")
+    for c in dig(one("Deployment", "ory", "ory-ui"), "spec", "template", "spec", "containers") or []
+    for e in c.get("env") or []
+}
+if ui_environment.get("KRATOS_BROWSER_URL") != "https://id.chug.gy":
+    refuse("the sign-in pages send a browser to a Kratos other than id.chug.gy")
+headlamp_environment = {e["name"]: e.get("value") for e in headlamp.get("env") or []}
+if (headlamp_environment.get("OIDC_ISSUER_URL"), headlamp_environment.get("OIDC_CALLBACK_URL")) != (
+    "https://auth.chug.gy",
+    "https://headlamp.chug.gy/oidc-callback",
+):
+    refuse("Headlamp does not sign in at auth.chug.gy and back to headlamp.chug.gy")
+grafana_ini = dig(stack, "grafana", "grafana.ini") or {}
+if (dig(grafana_ini, "server", "root_url"), dig(grafana_ini, "auth.generic_oauth", "auth_url")) != (
+    "https://grafana.chug.gy",
+    "https://auth.chug.gy/oauth2/auth",
+):
+    refuse("Grafana is not grafana.chug.gy signing in at auth.chug.gy")
+
+# Every public host an Ingress serves is chug.gy's and routed by the tunnel,
+# and the tunnel routes nothing an Ingress does not serve.
+ingress_hosts = set()
+for document in everything:
+    hosts = []
+    if document.get("kind") == "Ingress":
+        hosts = [rule.get("host") for rule in dig(document, "spec", "rules") or []]
+    elif document.get("kind") == "HelmRelease" and dig(document, "spec", "values", "ingress", "enabled"):
+        hosts = dig(document, "spec", "values", "ingress", "hosts") or []
+    for host in hosts:
+        if not isinstance(host, str) or not host.endswith(".chug.gy"):
+            refuse(f"{name(document)} serves {host!r}, not a chug.gy host")
+        ingress_hosts.add(host)
+grafana_hosts = dig(stack, "grafana", "ingress", "hosts") or []
+ingress_hosts.update(grafana_hosts)
+if grafana_hosts != ["grafana.chug.gy"]:
+    refuse(f"Grafana serves {grafana_hosts}, not grafana.chug.gy")
+tunnel = yaml.safe_load((AKS / "tunnel" / "config.yaml").read_text())
+routed = {rule["hostname"] for rule in tunnel.get("ingress") or [] if "hostname" in rule}
+if routed != ingress_hosts:
+    refuse(f"the tunnel routes {sorted(routed)}, the Ingresses serve {sorted(ingress_hosts)}")
 
 # Loki writes the Blob container as the identity Terraform federates with the
 # service account `loki` in `monitoring`, and nothing else names that subject.

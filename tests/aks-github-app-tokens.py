@@ -105,7 +105,15 @@ def main():
     if LAYER not in layers:
         raise SystemExit(f"aks-github-app-tokens: cluster/aks/flux declares no layer `{LAYER}`")
     rendered = kustomize(root / layers[LAYER]["spec"]["path"])
-    everything = [d for layer in layers.values() for d in kustomize(root / layer["spec"]["path"])]
+    # `chuggy` and `chuggy-migrate` read chuggy's release, rendered as
+    # tests/aks-release-layer.py builds one.
+    spec = importlib.util.spec_from_file_location("aks_release_layer", root / "tests" / "aks-release-layer.py")
+    release_layer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release_layer)
+    try:
+        everything = [d for layer in layers.values() for d in release_layer.render(root, layer)]
+    except release_layer.Unrenderable as error:
+        raise SystemExit(f"aks-github-app-tokens: {error}")
 
     configmaps = [d for d in of(rendered, "ConfigMap", namespace=NAMESPACE) if CONFIG in (d.get("data") or {})]
     if len(configmaps) != 1 or SCRIPT not in configmaps[0]["data"]:

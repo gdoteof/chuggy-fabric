@@ -33,8 +33,9 @@
 # THE CACHE IS AN emptyDir. It holds only what the registry holds, by digest,
 # so losing it with the pod costs a pull from the registry and nothing else.
 #
-# ITS HOSTNAME IS A STAGING ONE, until the cutover moves
-# `chuggy-registry.vteng.io` here; ../tunnel/config.yaml routes it.
+# ITS HOSTNAME IS registry.chug.gy, where gtr's front is
+# `chuggy-registry.vteng.io`; ../tunnel/config.yaml routes it, and the pool
+# plane's settings hand it to members' runners (../flux/chuggy.yaml).
 # tests/aks-registry-public.py holds all of the above to the render.
 ---
 apiVersion: v1
@@ -255,7 +256,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: chuggy-registry-staging.vteng.io
+    - host: registry.chug.gy
       http:
         paths:
           - path: /v2/

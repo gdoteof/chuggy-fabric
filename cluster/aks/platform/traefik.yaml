@@ -19,7 +19,7 @@
 # keeps its ClusterRole and a post-render patch takes the Secrets out of it;
 # the ClusterRole `traefik-reads-secrets` below grants them back, bound by a
 # RoleBinding in each namespace listed, which that namespace's layer applies
-# (../ory/, ../monitoring/, ../headlamp/, ../registry-public/). Traefik waits
+# (../chuggy-apps/, ../ory/, ../monitoring/, ../headlamp/, ../registry-public/). Traefik waits
 # for every listed namespace's Secrets before it routes anything, so a
 # namespace is listed here in the same change that binds it there. tests/aks-secrets.py holds the list,
 # the bindings and the Ingresses to each other.
@@ -72,11 +72,11 @@ spec:
         type: ClusterIP
     providers:
       kubernetesIngress:
-        namespaces: [chuggy-registry, headlamp, monitoring, ory]
+        namespaces: [chuggy, chuggy-registry, headlamp, monitoring, ory]
         publishedService:
           enabled: false
       kubernetesCRD:
-        namespaces: [chuggy-registry, headlamp, monitoring, ory]
+        namespaces: [chuggy, chuggy-registry, headlamp, monitoring, ory]
     # Two, on two nodes, so a node drained for an upgrade does not take every
     # public hostname with it.
     deployment:

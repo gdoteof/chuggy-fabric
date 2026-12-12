@@ -12,7 +12,8 @@
 # applies the same files with the rest of cluster/apps/.
 #
 # THE GENERATORS ARE cluster/apps/kustomization.yaml's FOUR Ory ones, the same
-# names from the same files, so a pod here mounts what a pod there mounts.
+# names from the same files, so a pod here mounts what a pod there mounts, but
+# for ./ui/welcome.hbs, gtr's page with the console's host changed.
 # tests/aks-entry-point.py holds the two lists to each other.
 #
 # NOT HERE: postgres-network-policy.yaml, which admits Ory to the PostgreSQL
@@ -32,6 +33,16 @@ resources:
   - traefik.yaml
 patches:
   - path: aks.yaml
+  # The hosts the tunnel routes here (../tunnel/config.yaml). The `test`
+  # refuses a gtr Ingress that has moved, rather than renaming another rule.
+  - target: { kind: Ingress, name: hydra, namespace: ory }
+    patch: |-
+      - { op: test, path: /spec/rules/0/host, value: auth.vteng.io }
+      - { op: replace, path: /spec/rules/0/host, value: auth.chug.gy }
+  - target: { kind: Ingress, name: ory-id, namespace: ory }
+    patch: |-
+      - { op: test, path: /spec/rules/0/host, value: id.vteng.io }
+      - { op: replace, path: /spec/rules/0/host, value: id.chug.gy }
 configMapGenerator:
   - name: hydra-config
     namespace: ory
@@ -55,7 +66,10 @@ configMapGenerator:
     files:
       - login.hbs=../../apps/ory/ui/login.hbs
       - consent.hbs=../../apps/ory/ui/consent.hbs
-      - welcome.hbs=../../apps/ory/ui/welcome.hbs
+      # AKS's own: the page Hydra's logout ends on sends a browser to the
+      # console, app.chug.gy here. The one file of the four generators that
+      # is not gtr's.
+      - welcome.hbs=ui/welcome.hbs
       - logout.hbs=../../apps/ory/ui/logout.hbs
       - standard_headers.hbs=../../apps/ory/ui/standard_headers.hbs
       - ory_branding.hbs=../../apps/ory/ui/ory_branding.hbs

@@ -1,6 +1,25 @@
 # What AKS changes in gtr's Ory: two replicas of each server, one in each of
-# two zones, and the requests and limits gdoteof/chuggy-fabric#614 measured on
-# gtr over 2026-11-25 to 2026-12-09.
+# two zones, the requests and limits gdoteof/chuggy-fabric#614 measured on
+# gtr over 2026-11-25 to 2026-12-09, and the hosts.
+#
+# THE HOSTS ARE chug.gy's, SAID IN THE ENVIRONMENT. Hydra is auth.chug.gy,
+# Kratos and the UI are id.chug.gy, and the console they return to is
+# app.chug.gy, where gtr's files (cluster/apps/ory/) say auth.vteng.io,
+# id.vteng.io and chuggy.vteng.io. Ory reads a setting from a variable named
+# for its path over the file's, so gtr's files are mounted unchanged and every
+# URL in them that names a host is restated below; a list as JSON.
+# tests/aks-entry-point.py holds that none of gtr's hosts is left.
+#
+# ONE SESSION FOR id.chug.gy AND app.chug.gy. Kratos's session cookie is set
+# for the domain chug.gy, where gtr's is id.vteng.io's alone, so the console
+# reads the session a sign-in at id.chug.gy made; and Kratos answers the
+# console's origin, with credentials, as gtr's Kratos answers no origin.
+# Hydra's cookies stay host-only: auth.chug.gy and id.chug.gy are one site,
+# which is all `Lax` asks.
+#
+# The identity schema's `$id`, https://id.vteng.io/schemas/default, is a
+# name and not a place: Kratos serves the schema at its own URL and stores
+# the name with each identity, so it is kept.
 #
 # EACH SERVER IS STATELESS: everything Hydra, Kratos and Keto keep is in their
 # databases, and the UI's cookies are signed with a key both replicas read. So
@@ -33,6 +52,15 @@ spec:
           matchLabelKeys: [pod-template-hash]
       containers:
         - name: hydra
+          env:
+            - { name: URLS_SELF_ISSUER, value: 'https://auth.chug.gy' }
+            - { name: URLS_SELF_PUBLIC, value: 'https://auth.chug.gy' }
+            - { name: URLS_LOGIN, value: 'https://id.chug.gy/login' }
+            - { name: URLS_CONSENT, value: 'https://id.chug.gy/consent' }
+            - { name: URLS_LOGOUT, value: 'https://id.chug.gy/logout' }
+            - { name: URLS_ERROR, value: 'https://id.chug.gy/error' }
+            - { name: URLS_POST_LOGOUT_REDIRECT, value: 'https://id.chug.gy/welcome' }
+            - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy"]' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
@@ -55,6 +83,18 @@ spec:
           matchLabelKeys: [pod-template-hash]
       containers:
         - name: kratos
+          env:
+            - { name: SERVE_PUBLIC_BASE_URL, value: 'https://id.chug.gy/' }
+            - { name: SERVE_PUBLIC_CORS_ENABLED, value: 'true' }
+            - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy"]' }
+            - { name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: 'https://app.chug.gy/' }
+            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy"]' }
+            - { name: SELFSERVICE_FLOWS_ERROR_UI_URL, value: 'https://id.chug.gy/error' }
+            - { name: SELFSERVICE_FLOWS_LOGIN_UI_URL, value: 'https://id.chug.gy/login' }
+            - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://app.chug.gy/invite' }
+            - { name: SELFSERVICE_FLOWS_SETTINGS_UI_URL, value: 'https://id.chug.gy/settings' }
+            - { name: SELFSERVICE_FLOWS_LOGOUT_AFTER_DEFAULT_BROWSER_RETURN_URL, value: 'https://id.chug.gy/login' }
+            - { name: SESSION_COOKIE_DOMAIN, value: 'chug.gy' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
@@ -99,6 +139,8 @@ spec:
           matchLabelKeys: [pod-template-hash]
       containers:
         - name: ory-ui
+          env:
+            - { name: KRATOS_BROWSER_URL, value: 'https://id.chug.gy' }
           resources:
             requests: { cpu: 10m, memory: 160Mi }
             limits: { memory: 384Mi }

@@ -9,10 +9,35 @@
 #   - hostname: <host>
 #     service: http://traefik.kube-system.svc.cluster.local:80
 #
-# The last rule answers every other hostname.
+# The last rule answers every other hostname. Each host here is an Ingress's,
+# and every Ingress host on AKS is here: tests/aks-entry-point.py holds the
+# two to each other. README.md, "chuggy on AKS", lists the DNS records.
 ingress:
-  # The read-only registry front's staging host (../registry-public/), until
-  # the cutover moves chuggy-registry.vteng.io here.
-  - hostname: chuggy-registry-staging.vteng.io
+  # the console (the `chuggy` layer), gtr's chuggy.vteng.io.
+  - hostname: app.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # the tool server, gtr's mcp.vteng.io.
+  - hostname: mcp.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # the pool plane, gtr's chuggy-pool.vteng.io.
+  - hostname: pool.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # the worker plane, gtr's chuggy-worker.vteng.io.
+  - hostname: worker.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # the read-only registry front (../registry-public/), gtr's chuggy-registry.vteng.io.
+  - hostname: registry.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # Kratos and the sign-in pages (../ory/), gtr's id.vteng.io.
+  - hostname: id.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # Hydra, the issuer (../ory/), gtr's auth.vteng.io.
+  - hostname: auth.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # Grafana (../monitoring/), gtr's grafana.vteng.io.
+  - hostname: grafana.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
+  # Headlamp (../headlamp/), gtr's headlamp.vteng.io.
+  - hostname: headlamp.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
   - service: http_status:404

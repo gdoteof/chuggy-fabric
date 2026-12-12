@@ -103,8 +103,9 @@ steps run the same way. Its `regctl` stand-in is a registry that keeps what it
 holds in a file, so a case lays out what the registry has and reads back what
 the step left there; `uname` stands in for the node and
 `buildctl-daemonless.sh` for BuildKit. Its fetch is gtr's fetch.sh, held to be
-the same bytes, and its publish.sh is gtr's but where it reads the registry,
-held to differ in those five places alone.
+the same bytes, and its publish.sh is gtr's but where it reads the registry
+and where it names the images as this cluster pulls them, held to differ in
+those places alone.
 
 build-half.sh:
 
@@ -993,23 +994,44 @@ class Aks:
         self.busybox = Path(busybox)
         self.work = Path(work) / "aks"
         self.work.mkdir()
-        # publish.sh is gtr's but where it reads the registry.
+        # publish.sh is gtr's but where it reads the registry and where it
+        # names the images as this cluster pulls them. Each place is the gtr
+        # line a hunk changes, or for a hunk that only adds, the line before.
         gtr = one(gtr_documents, "ConfigMap", "release-pipeline-scripts")["data"]["publish.sh"]
         aks = one(self.documents, "ConfigMap", "publish-scripts")["data"]["publish.sh"]
         allowed = (
+            # Where it reads the registry.
             "# The second step of `publish-release` runs this.",
             "# PLAIN HTTP, BY THE REGISTRY'S NAME.",
             ': "${RELEASE:?}" "${RESULT_VERSION:?}" "${RESULT_DIGEST:?}"',
             "# Every tag of the release repository, one a line.",
             '  answer=$(wget -q -S -O "$WORK/tags"',
+            # Where it names the images as this cluster pulls them.
+            "# as its one resource and carries the two image digests",
+            "# alone. Every line naming either image is an image line",
+            'for name in "$API_IMAGE" "$CONSOLE_IMAGE" "$RELEASE"; do',
+            '[ "$API_IMAGE" != "$CONSOLE_IMAGE" ] || refuse',
+            "  - name: $API_IMAGE",
+            "  - name: $CONSOLE_IMAGE",
+            "# annotation's line, an `annotations:` key left holding nothing",
+            '  awk -v api="$API_IMAGE" -v console="$CONSOLE_IMAGE"',
+            "      if (rest == api ||",
+            "      if (rest == console ||",
+            '    -v api="$API_IMAGE" -v api_digest="$API_DIGEST"',
+            "    function image_line(image, digest,",
+            '        if (rest == image "@" digest)',
+            '      wrong("this line names " image " and is not an image line at "',
+            "    { image_line(api, api_digest);",
+            'echo "publish: the overlay writes $api_lines image lines',
         )
         theirs, mine = gtr.splitlines(), aks.splitlines()
         hunks = [op for op in difflib.SequenceMatcher(None, theirs, mine, autojunk=False).get_opcodes() if op[0] != "equal"]
         for _, start, end, first, _ in hunks:
-            if start == end or not theirs[start].startswith(allowed):
-                refuse(f"the AKS publish.sh differs from gtr's at its line {first + 1}, outside where it reads the registry")
+            anchor = theirs[start] if start < end else theirs[start - 1] if start else ""
+            if not anchor.startswith(allowed):
+                refuse(f"the AKS publish.sh differs from gtr's at its line {first + 1}, outside where it reads the registry or names the pulled images")
         if len(hunks) != len(allowed):
-            refuse(f"the AKS publish.sh differs from gtr's in {len(hunks)} places, not the {len(allowed)} where it reads the registry")
+            refuse(f"the AKS publish.sh differs from gtr's in {len(hunks)} places, not the {len(allowed)} allowed")
         # The fetch is gtr's file.
         gtr_fetch = one(gtr_documents, "ConfigMap", "release-pipeline-scripts")["data"]["fetch.sh"]
         for name in ("build-scripts", "publish-scripts"):
