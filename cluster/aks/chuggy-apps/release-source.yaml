@@ -1,0 +1,26 @@
+# Where the `chuggy-migrate` and `chuggy` layers read a release: the artifacts
+# AKS's own `publish-release` pushes to the Container Registry
+# (../build-system/publish.yaml), as gtr's source reads its release registry
+# (cluster/flux/sources.yaml).
+#
+# THE NEWEST VERSION, AS ON gtr. Of the tags that are semantic versions it
+# takes the highest, and publish.sh makes each release's the clock. Until the
+# first release is published the source holds no artifact and reports so, and
+# the two layers that read it wait on it; nothing else waits on them.
+#
+# AS THE KUBELET'S IDENTITY. `provider: azure` has source-controller sign in
+# with the credential the node's metadata service hands it, which is the
+# cluster's kubelet identity: infra/azure/registry.tf grants it read of every
+# repository, and nothing else is given a pull credential for this one.
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: chuggy-release
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: oci://${REGISTRY_LOGIN_SERVER}/chuggy/release
+  provider: azure
+  ref:
+    semver: "*"

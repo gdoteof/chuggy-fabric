@@ -1,0 +1,47 @@
+# What the `chuggy-apps` layer applies on AKS: what chuggy's release needs
+# beside it that gtr's `apps` layer applies there, and the source the release
+# is read from. The release itself is the `chuggy-migrate` and `chuggy`
+# layers' (../flux/).
+#
+# GTR'S FILES WHERE THEY HOLD: chuggy-work.yaml, the namespace the scheduler
+# starts workers in, and the control plane's NetworkPolicies, each named by
+# path as ../ory/ names gtr's. What AKS changes in the policies is the patch
+# below. Not here: gtr's PostgreSQL and its policies, whose part the Azure
+# server and ../postgres-setup/ take; the artifacts volume on a host
+# directory, which ./artifacts.yaml replaces with a disk; and dev2-access.yaml's
+# cluster-admin binding, which is why ./namespace.yaml is a copy.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../../apps/chuggy-work.yaml
+  - ../../apps/chuggy-control-plane-network-policy.yaml
+  - artifacts.yaml
+  - disruption.yaml
+  - traefik.yaml
+  - release-source.yaml
+patches:
+  # A pod that spoke to gtr's PostgreSQL pod speaks to the Azure server,
+  # which is outside the pod network, in the virtual network's delegated
+  # subnet: anywhere on 5432 but the cluster's own pod and service ranges
+  # (infra/azure/aks.tf). `test` fails the render rather than replace
+  # another rule, should gtr's policy move it. ../flux/chuggy.yaml carries
+  # the same patch for the release's own policies.
+  - target:
+      kind: NetworkPolicy
+      name: chuggy-(api|configuration-importer|finalizer|migrate|scheduler|ticket-service)-egress
+    patch: |-
+      - op: test
+        path: /spec/egress/1
+        value:
+          to:
+            - podSelector:
+                matchLabels: { app: postgres }
+          ports:
+            - { protocol: TCP, port: 5432 }
+      - op: replace
+        path: /spec/egress/1/to
+        value:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: [10.42.0.0/16, 10.43.0.0/16]

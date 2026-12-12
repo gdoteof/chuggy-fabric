@@ -1,0 +1,34 @@
+# The pool plane, the console and the scheduler run two copies, one in each
+# of two zones (../flux/chuggy.yaml), and one of each stays up through a node
+# drain. The four that mount the artifacts claim run one copy and have no
+# budget: a budget keeping one of one would refuse every drain.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: chuggy-pool-plane
+  namespace: chuggy
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: chuggy-pool-plane }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: chuggy-ui
+  namespace: chuggy
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: chuggy-ui }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: chuggy-scheduler
+  namespace: chuggy
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: chuggy-scheduler }

@@ -1,0 +1,11 @@
+# The namespace chuggy's control plane runs in, labelled as gtr's is in
+# cluster/apps/dev2-access.yaml. Not that file: it also binds `dev2` to
+# cluster-admin, which nothing on AKS is given.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest

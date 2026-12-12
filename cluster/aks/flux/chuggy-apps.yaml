@@ -1,0 +1,29 @@
+# What cluster/aks/chuggy-apps/ declares: the namespaces chuggy runs in, what
+# beside the release gtr's `apps` layer applies for it, and the source the
+# release is read from.
+#
+# NO `dependsOn`. The claim waits for its class, which `platform` makes, by
+# staying Pending, and its first pod waits on it.
+#
+# NOT `wait`. The claim binds when its first pod is scheduled, and that pod is
+# the `chuggy` layer's, which waits on this one through `chuggy-migrate`:
+# waiting for the claim here would wait for ever. Ready once applied.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chuggy-apps
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/chuggy-apps
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: false
+  timeout: 5m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

@@ -167,15 +167,26 @@ def vault_name(secret, key):
 
 # --- the layers -------------------------------------------------------------
 
+# `chuggy` and `chuggy-migrate` read chuggy's release, rendered as
+# tests/aks-release-layer.py builds one; every other layer a directory under
+# cluster/aks/.
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
 layers = {}
 for layer in kustomize(AKS / "flux"):
     if layer.get("kind") != "Kustomization":
         continue
-    path = (layer.get("spec") or {}).get("path", "")
-    if not path.startswith("./cluster/aks/"):
+    spec = layer.get("spec") or {}
+    path = spec.get("path", "")
+    if spec.get("sourceRef") != release_layer.RELEASE and not path.startswith("./cluster/aks/"):
         refuse(f"layer {layer['metadata'].get('name')} applies {path}, not a directory under cluster/aks/")
         continue
-    layers[layer["metadata"]["name"]] = (layer, kustomize(ROOT / path))
+    try:
+        layers[layer["metadata"]["name"]] = (layer, release_layer.render(ROOT, layer))
+    except release_layer.Unrenderable as error:
+        refuse(str(error))
 
 for required in ("external-secrets", "secrets"):
     if required not in layers:

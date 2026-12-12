@@ -1453,6 +1453,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     R2, and its restore
     cluster/aks/registry-public/    the read-only registry front members'
                                     runners pull through
+    cluster/aks/chuggy-apps/        what chuggy's release needs beside it,
+                                    and the source it is read from
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1564,23 +1566,27 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 
 | Key Vault secret | Namespace | Secret | Key |
 |---|---|---|---|
-| `chuggy-postgres-credentials-owner-password` | `chuggy` | `chuggy-postgres-credentials` | `owner-password` |
-| `chuggy-postgres-credentials-api-password` | `chuggy` | `chuggy-postgres-credentials` | `api-password` |
-| `chuggy-postgres-credentials-ticket-service-password` | `chuggy` | `chuggy-postgres-credentials` | `ticket-service-password` |
-| `chuggy-postgres-credentials-selector-service-password` | `chuggy` | `chuggy-postgres-credentials` | `selector-service-password` |
-| `chuggy-postgres-credentials-scheduler-password` | `chuggy` | `chuggy-postgres-credentials` | `scheduler-password` |
-| `chuggy-postgres-credentials-finalizer-password` | `chuggy` | `chuggy-postgres-credentials` | `finalizer-password` |
-| `chuggy-postgres-credentials-worker-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `worker-plane-password` |
-| `chuggy-postgres-credentials-pool-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `pool-plane-password` |
-| `chuggy-postgres-credentials-access-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `access-plane-password` |
-| `chuggy-postgres-credentials-metrics-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `metrics-plane-password` |
-| `chuggy-postgres-credentials-agreement-plane-password` | `chuggy` | `chuggy-postgres-credentials` | `agreement-plane-password` |
-| `chuggy-postgres-credentials-configuration-importer-password` | `chuggy` | `chuggy-postgres-credentials` | `configuration-importer-password` |
+| `chuggy-postgres-credentials-owner-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `owner-password` |
+| `chuggy-postgres-credentials-api-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `api-password` |
+| `chuggy-postgres-credentials-ticket-service-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `ticket-service-password` |
+| `chuggy-postgres-credentials-selector-service-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `selector-service-password` |
+| `chuggy-postgres-credentials-scheduler-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `scheduler-password` |
+| `chuggy-postgres-credentials-finalizer-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `finalizer-password` |
+| `chuggy-postgres-credentials-worker-plane-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `worker-plane-password` |
+| `chuggy-postgres-credentials-pool-plane-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `pool-plane-password` |
+| `chuggy-postgres-credentials-access-plane-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `access-plane-password` |
+| `chuggy-postgres-credentials-metrics-plane-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `metrics-plane-password` |
+| `chuggy-postgres-credentials-agreement-plane-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `agreement-plane-password` |
+| `chuggy-postgres-credentials-configuration-importer-password` | `chuggy`, `postgres-setup` | `chuggy-postgres-credentials` | `configuration-importer-password` |
 | `chuggy-api-idempotency-keying` | `chuggy` | `chuggy-api` | `idempotency-keying` |
 | `chuggy-report-flux-token` | `chuggy` | `chuggy-report-flux` | `token` |
 | `chuggy-report-build-token` | `chuggy`, `chuggy-build`, `chuggy-publish` | `chuggy-report-build` | `token` |
 | `chuggy-github-app-portal-private-key` | `chuggy` | `chuggy-github-app-portal` | `private-key` |
 | `chuggy-github-app-worker-private-key` | `chuggy` | `chuggy-github-app-worker` | `private-key` |
+| `chuggy-github-app-portal-client-client-secret` | `chuggy` | `chuggy-github-app-portal-client` | `client-secret` |
+| `chuggy-recovery-epoch-epoch` | `chuggy` | `chuggy-recovery-epoch` | `epoch` |
+| `chuggy-finalizer-credentials-rig-git` | `chuggy` | `chuggy-finalizer-credentials` | `rig-git` |
+| `track-record-chuggy-runners-token` | `chuggy` | `track-record-chuggy-runners` | `token` |
 | `cloudflared-tunnel-token` | `cloudflared` | `cloudflared-tunnel` | `token` |
 | `grafana-admin-admin-user` | `monitoring` | `grafana-admin` | `admin-user` |
 | `grafana-admin-admin-password` | `monitoring` | `grafana-admin` | `admin-password` |
@@ -1615,7 +1621,10 @@ vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
 the ticket service, the finalizer, the importer and the worker plane mount,
 in `chuggy` alone. The tokens gtr's host mints from them are not here: the
-minter mints them ([GitHub App tokens](#github-app-tokens)). Ory's rows are what gtr's operator creates by hand in `ory`
+minter mints them ([GitHub App tokens](#github-app-tokens)). The four rows after the two keys are what gtr's operator makes by hand in
+`chuggy` ([Before any of it runs](#before-any-of-it-runs), step 5); the twelve
+Postgres passwords also land in `postgres-setup`, for the Job that gives them
+to the roles ([chuggy on AKS](#chuggy-on-aks)). Ory's rows are what gtr's operator creates by hand in `ory`
 (cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
@@ -1815,10 +1824,12 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   Each refuses to render a claim on the other class. Both are LRS disks, made
   in the zone of the first pod that mounts one, and **every pod mounting one is
   held to that zone from then on**: Track Record (`track-record-data`),
-  chug.gy (`chug-gy-data`), the migration Job's dump (`chuggy-dumps`) and the
-  VM registry (`registry` in `chuggy-vm-registry`). `chuggy-artifacts` is
-  `ReadWriteOnce` and mounted by the api, the ticket service, the finalizer and
-  the worker plane, so a disk holds all four **to one node**, not one zone.
+  chug.gy (`chug-gy-data`) and the VM registry (`registry` in
+  `chuggy-vm-registry`). The migration Job's dump is not run here.
+  `chuggy-artifacts` is `ReadWriteOnce` on `managed-csi-zrs-retain`, which
+  `platform` declares too, and mounted by the api, the ticket service, the
+  finalizer and the worker plane, so a disk holds all four **to one node**,
+  not one zone ([chuggy on AKS](#chuggy-on-aks)).
   The Container Registry replaces `chuggy-registry`'s claim and Azure's
   Postgres the StatefulSet's.
 - **Zone-redundant disks.** `platform` also declares `managed-csi-zrs`, a
@@ -1838,8 +1849,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two replicas
   that may not share a node, with a disruption budget keeping one, and its
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
-  `chuggy.tunnel.hostnames` is. It routes the registry front's staging
-  host alone.
+  `chuggy.tunnel.hostnames` is. It routes the nine chug.gy hosts
+  [chuggy on AKS](#chuggy-on-aks) lists, and none of gtr's.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
   Key Vault, as the mapping lists, but the GitHub App tokens, which the
@@ -1855,10 +1866,10 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   the service account `default`, which mounts no token, and read the Azure
   server, PostgreSQL 16 or later, over TLS. Their databases are made in
   `postgres-setup`, below. Kratos's registration hook calls
-  `chuggy-access-plane` in `chuggy`, which is not here yet, so a registration
-  fails until it is.
+  `chuggy-access-plane` in `chuggy`, so a registration fails until a release
+  is applied. Its hosts are chug.gy's, set by environment over gtr's files.
 - **Database setup.** Every Job that makes a database or a role on the Azure
-  server runs in `postgres-setup`, chuggy's included when it moves there, a
+  server runs in `postgres-setup`, chuggy's included, a
   Job and a script each, because it runs as the administrator and that
   namespace is the one the administrator's password is written into. Nothing
   else runs there: its NetworkPolicy admits no ingress and egress only to DNS
@@ -1903,11 +1914,10 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **Requests and limits** for Ory, monitoring and Headlamp are what
   gdoteof/chuggy-fabric#614 measured on gtr; Alertmanager's are not measured.
 
-None of them is public yet: their hostnames are gtr's, and the tunnel here
-routes none of them.
+Each is public once its chug.gy host's DNS routes to this tunnel
+([chuggy on AKS](#chuggy-on-aks)).
 
-Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
-chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
+A layer that reuses a directory of gtr's is an overlay of it
 with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
 `cluster/apps`. Images built for `amd64` alone, as gtr builds Track Record's,
@@ -2026,12 +2036,237 @@ Ingress routes `/v2/` and those four alone. No publish here writes
 `chuggy/worker-generic`; the images the scheduler offers from it have to be
 copied into the registry before a runner handed one can pull it.
 
-Its host is `chuggy-registry-staging.vteng.io` until the cutover moves
-`chuggy-registry.vteng.io` here, and `cluster/aks/tunnel/config.yaml` routes
-it; it is public once its DNS routes to this tunnel. The pool plane it asks
-is chuggy's, which is not here yet, so every request fails until it is.
+Its host is `registry.chug.gy`, where gtr's front is
+`chuggy-registry.vteng.io`, and `cluster/aks/tunnel/config.yaml` routes it;
+it is public once its DNS routes to this tunnel. The pool plane it asks is
+the `chuggy` layer's, and the pool plane hands members' runners this host
+for their images, so every request fails until a release is applied
+(["chuggy on AKS"](#chuggy-on-aks)).
 `tests/aks-registry-public.py` holds the front to all of this, and runs the
 credential helper.
+
+### chuggy on AKS
+
+chuggy's control plane runs here in three layers, in this order:
+
+| Layer | Directory | Waits on |
+|---|---|---|
+| `chuggy-apps` | `cluster/aks/chuggy-apps/` | nothing |
+| `chuggy-migrate` | `release/chuggy-migrate` of the release | `chuggy-apps`, `postgres-setup` |
+| `chuggy` | `release/chuggy` of the release | `chuggy-migrate` |
+
+`chuggy-apps` is what gtr's `apps` layer applies for chuggy beside the
+release: the `chuggy` namespace, `chuggy-work` and the control plane's
+NetworkPolicies (gtr's files), the `chuggy-artifacts` claim, the disruption
+budgets, and the OCIRepository `chuggy-release`. The other two are gtr's
+layers read from that source, with what AKS changes written over the release
+in `cluster/aks/flux/chuggy-migrate.yaml` and `cluster/aks/flux/chuggy.yaml`,
+each of whose headers lists its changes. Nothing of a release is written in
+git, here or in `cluster/chuggy-migrate` and `cluster/chuggy`, which stay
+gtr's to the byte.
+
+**No release, no artifact.** `chuggy-release` reads
+`${REGISTRY_LOGIN_SERVER}/chuggy/release`, which AKS's own `publish-release`
+writes (["The build system"](#the-build-system)), from kasofsk/chuggy
+567f17bb7c5a3a10f7d1af7b05be95baad2001a5 or later. **Until the operator
+publishes the first release there, the source holds no artifact, and
+`chuggy-migrate` and `chuggy` report that and apply nothing.** Nothing else
+waits on them.
+
+**The database** is the Azure server's, empty. The `chuggy-database` Job in
+`postgres-setup` (`cluster/aks/postgres-setup/chuggy.sql`) makes every role
+kasofsk/chuggy's roles file makes, with the memberships no migration can grant
+itself, and the database `chuggy`. It gives its `public` schema to
+`chuggy_owner` before granting anything on it, as `ory.sql` does, revokes
+CONNECT from PUBLIC, and grants CONNECT to each login and to
+`postgres_backup`. Each password is the vault's, through
+`chuggy-postgres-credentials`, which is written into `postgres-setup` for that
+reason alone. gtr's steps 1 and 4 of
+["Before any of it runs"](#before-any-of-it-runs) are this Job; the migration
+connects as `chuggy_owner` with `sslmode=require`, and gtr's dump before it
+is not run here (the server's backups and
+["Postgres backup"](#postgres-backup) stand in).
+
+**Copies.** The pool plane, the console and the scheduler run two copies, one
+in each of two zones, each with a disruption budget keeping one. The api, the
+ticket service, the finalizer and the worker plane run one each: each mounts
+`chuggy-artifacts`, a `ReadWriteOnce` disk on `managed-csi-zrs-retain`, which
+any zone attaches and which outlives its claim, and **all four are required
+onto one node**, because one disk attaches to one node. Nothing here is
+`ReadWriteMany`. Artifacts in a Blob container, read and written by the four
+as Loki writes its chunks, would let them spread over zones and run more than
+one copy each; that is a change to kasofsk/chuggy's artifact store, not to
+this repository.
+
+**Hosted workers** run on the worker pool:
+`CHUG_SCHEDULER_WORKER_NODE_SELECTOR` is `{"chuggy.dev/node-role":"worker"}`.
+The scheduler's image settings are gtr's.
+
+**Hostnames.** Everything public here is on chug.gy, through this cluster's
+tunnel (`cluster/aks/tunnel/config.yaml`), and `aks-entry-point` holds the
+tunnel's routes equal to the hosts the Ingresses name:
+
+| Host | Serves | gtr's |
+|---|---|---|
+| `app.chug.gy` | the console and the API | `chuggy.vteng.io` |
+| `mcp.chug.gy` | the tool server | `mcp.vteng.io` |
+| `pool.chug.gy` | the pool plane | `chuggy-pool.vteng.io` |
+| `worker.chug.gy` | the worker plane | `chuggy-worker.vteng.io` |
+| `registry.chug.gy` | the read-only registry front | `chuggy-registry.vteng.io` |
+| `id.chug.gy` | Kratos and Ory's UI | `id.vteng.io` |
+| `auth.chug.gy` | Hydra, the issuer | `auth.vteng.io` |
+| `grafana.chug.gy` | Grafana | `grafana.vteng.io` |
+| `headlamp.chug.gy` | Headlamp | `headlamp.vteng.io` |
+
+The API's audience is `https://app.chug.gy/api` and the tool server's
+`https://mcp.chug.gy/mcp`. Kratos's session cookie is on `chug.gy`, and its
+return URLs and CORS, and Hydra's, admit `app.chug.gy`. Ory's files are gtr's;
+the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
+`aks-entry-point` holds every vteng.io URL gtr's `hydra.yaml` and
+`kratos.yaml` name to an override. Ory's UI's welcome page is a copy of gtr's
+with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
+
+**DNS.** Each of the nine is a CNAME to this cluster's tunnel, made by an
+operator with its UUID, not its name
+(["Ingress"](#ingress) says why):
+
+    for host in app mcp pool worker registry id auth grafana headlamp; do
+      cloudflared tunnel route dns <chuggy-production's tunnel UUID> "$host.chug.gy"
+    done
+
+`chug.gy` itself is the site's, which is gtr's and not moved here.
+
+**Hydra's clients** are made on this cluster's Hydra, whose database is new,
+by an operator, each secret going into the vault without being printed
+(the `vault` function is [Bootstrap](#bootstrap)'s):
+
+    hydra() { kubectl -n ory exec -i deploy/hydra -c hydra -- hydra "$@" \
+      --endpoint http://127.0.0.1:4445; }
+    hydra create oauth2-client --id chuggy-ui --name "chuggy console" \
+      --token-endpoint-auth-method none \
+      --grant-type authorization_code,refresh_token --response-type code \
+      --scope openid,offline_access --skip-consent \
+      --audience https://app.chug.gy/api \
+      --redirect-uri https://app.chug.gy/auth/callback
+    hydra create oauth2-client --id chuggy-grafana --name Grafana --format json \
+      --grant-type authorization_code --response-type code \
+      --scope openid,email --skip-consent \
+      --redirect-uri https://grafana.chug.gy/login/generic_oauth |
+      jq -r .client_secret | vault grafana-oauth-client-secret
+    hydra create oauth2-client --id chuggy-headlamp --name Headlamp --format json \
+      --grant-type authorization_code,refresh_token --response-type code \
+      --scope openid,offline_access --skip-consent \
+      --redirect-uri https://headlamp.chug.gy/oidc-callback |
+      jq -r .client_secret | vault headlamp-oidc-oidc-client-secret
+    hydra create oauth2-client --id chuggy-chug-gy --name chug.gy --format json \
+      --grant-type authorization_code --response-type code \
+      --scope openid --skip-consent \
+      --redirect-uri https://chug.gy/admin/callback |
+      jq -r .client_secret | vault chug-gy-oidc-client-secret
+    hydra create oauth2-client --id chuggy-claude --name Claude \
+      --token-endpoint-auth-method none \
+      --grant-type authorization_code,refresh_token --response-type code \
+      --scope offline_access \
+      --audience https://mcp.chug.gy/mcp --audience https://app.chug.gy/api \
+      --redirect-uri https://claude.ai/api/mcp/auth_callback
+
+Each is gtr's client of the same id, argued in
+["Monitoring"](#monitoring) and the sections after it, with its hosts moved.
+The site keeps `https://auth.vteng.io` as its issuer until it moves here; the
+`chuggy-chug-gy` client is ready for it. Headlamp's issuer is
+`https://auth.chug.gy`, so the AKS JWT authenticator in
+[Bootstrap](#bootstrap) names that issuer.
+
+**Secrets.** Four Secrets gtr's operator makes by hand are mapped from the
+vault into `chuggy` ([the mapping](#secrets-from-the-key-vault)):
+`chuggy-github-app-portal-client`, the Portal App's OAuth client secret;
+`chuggy-recovery-epoch`; `chuggy-finalizer-credentials`; and
+`track-record-chuggy-runners`. `chuggy-finalizer-credentials`' `rig-git` is
+a credential for gtr's `rig.git`, which nothing here serves, so a promotion
+to it fails on AKS. After each value is loaded, the operator adds its name to
+`infra/azure/identities.tf`'s list for the `chuggy` readers, as that file says
+a name is added after its value.
+
+**The first release**, in this order, because nothing here can enforce it:
+
+1. Load every `chuggy-*` value the mapping lists, and see `chuggy-database`
+   complete in `postgres-setup`.
+2. Suspend the `chuggy` layer, so the four do not start on an empty disk and
+   the finalizer and scheduler do not start without an epoch:
+
+       flux suspend kustomization chuggy
+
+3. Publish the release, and see `chuggy-migrate`'s Job complete.
+4. **Establish the first recovery epoch**, a vault value and a row carrying
+   the same value (`cluster/chuggy/chuggy-finalizer.yaml` argues it). The
+   server is reachable from `postgres-setup` alone, so the insert runs there,
+   as `chuggy_owner`, with the password read from the Secret and not
+   printed:
+
+       epoch="epoch-$(uuidgen)"
+       printf %s "$epoch" | vault chuggy-recovery-epoch-epoch
+       kubectl -n postgres-setup run recovery-epoch --rm -i --restart=Never \
+         --image=postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e \
+         --overrides='{"spec":{"automountServiceAccountToken":false,
+           "securityContext":{"runAsNonRoot":true,"runAsUser":70,"runAsGroup":70,
+             "seccompProfile":{"type":"RuntimeDefault"}},
+           "containers":[{"name":"recovery-epoch",
+             "image":"postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e",
+             "stdin":true,"command":["psql","--no-psqlrc","-v","ON_ERROR_STOP=1"],
+             "env":[{"name":"PGHOST","value":"<POSTGRES_HOST>"},
+               {"name":"PGDATABASE","value":"chuggy"},{"name":"PGUSER","value":"chuggy_owner"},
+               {"name":"PGSSLMODE","value":"require"},
+               {"name":"PGPASSWORD","valueFrom":{"secretKeyRef":
+                 {"name":"chuggy-postgres-credentials","key":"owner-password"}}}],
+             "securityContext":{"allowPrivilegeEscalation":false,
+               "capabilities":{"drop":["ALL"]}}}]}}' \
+         <<<"INSERT INTO recovery_epoch (epoch) VALUES ('$epoch');"
+
+   `<POSTGRES_HOST>` is the `azure-settings` ConfigMap's `POSTGRES_HOST`.
+5. **Copy gtr's artifacts onto the claim**, 7.3 GB, before any of the four
+   starts. A pod in `chuggy` mounts the claim as the four's user, 1000, which
+   binds it, and the copy streams from gtr's directory into it:
+
+       kubectl -n chuggy run artifacts-copy --restart=Never \
+         --image=postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e \
+         --overrides='{"spec":{"automountServiceAccountToken":false,
+           "securityContext":{"runAsUser":1000,"runAsGroup":1000,"fsGroup":1000},
+           "containers":[{"name":"artifacts-copy",
+             "image":"postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e",
+             "command":["sleep","infinity"],
+             "volumeMounts":[{"name":"artifacts","mountPath":"/artifacts"}]}],
+           "volumes":[{"name":"artifacts",
+             "persistentVolumeClaim":{"claimName":"chuggy-artifacts"}}]}}'
+       kubectl -n chuggy wait --for=condition=Ready pod/artifacts-copy --timeout=10m
+       ssh gtr sudo tar -C /var/lib/chuggy/artifacts -cf - . |
+         kubectl -n chuggy exec -i artifacts-copy -- tar -C /artifacts -xf -
+       ssh gtr sudo du -sb /var/lib/chuggy/artifacts
+       kubectl -n chuggy exec artifacts-copy -- du -sb /artifacts
+       kubectl -n chuggy delete pod artifacts-copy
+
+   The two sizes agree. A copy taken while gtr's four run is of a directory
+   that is still changing; taken at cutover, after they stop, it is the last.
+6. Resume the layer, and the four start on the node the first of them is
+   scheduled to:
+
+       flux resume kustomization chuggy
+
+**The smoke test**, once DNS routes the nine here and the cutover settings
+below are made: sign in at `https://app.chug.gy`, which sends the browser to
+`id.chug.gy` and GitHub and back; file a ticket; and see a member's runner
+pull its worker image through `registry.chug.gy` and take the job.
+
+**Settings outside this repository that change at cutover:**
+
+- The Chuggy Portal App's callback URL:
+  `https://id.chug.gy/self-service/methods/oidc/callback/github`, in place
+  of `https://id.vteng.io/...`.
+- Every GitHub App webhook URL on vteng.io moves to its chug.gy host.
+- The nine CNAMEs above.
+- The AKS JWT authenticator's issuer, `https://auth.chug.gy`.
+- The Hydra clients above, on this cluster's Hydra.
+- Anything outside configured with one of gtr's hosts in the table above is
+  pointed at its chug.gy host.
 
 ### The credit milestone
 
@@ -2306,7 +2541,7 @@ It is an AKS preview feature, added by an operator and not by Terraform:
     az feature register --namespace Microsoft.ContainerService --name JWTAuthenticatorPreview
     cat > chuggy-authenticator.json <<'EOF'
     {
-      "issuer": { "url": "https://auth.vteng.io", "audiences": ["chuggy-headlamp"] },
+      "issuer": { "url": "https://auth.chug.gy", "audiences": ["chuggy-headlamp"] },
       "claimMappings": {
         "username": { "claim": "sub", "prefix": "aks:jwt:chuggy:" },
         "groups": { "expression": "['aks:jwt:chuggy:members']" }
@@ -2346,6 +2581,13 @@ ConfigMap, and failing, as the controller does, on a setting it lacks:
     flux diff kustomization postgres-setup --path ./cluster/aks/postgres-setup --strict-substitute
     flux diff kustomization github-app-token-minter --path ./cluster/aks/github-app-token-minter --strict-substitute
     flux diff kustomization build-system --path ./cluster/aks/build-system --strict-substitute
+    flux diff kustomization chuggy-apps --path ./cluster/aks/chuggy-apps --strict-substitute
+
+`chuggy-migrate` and `chuggy` read a release, not this repository: pull it
+with `flux pull artifact oci://<REGISTRY_LOGIN_SERVER>/chuggy/release:<tag>
+--output <dir>` and diff `<dir>/release/chuggy-migrate` and
+`<dir>/release/chuggy` the same way. Before the first release there is
+nothing to diff.
 
 Once every layer is Ready, the listing in
 [Who reads Secrets](#who-reads-secrets) is run against the cluster.

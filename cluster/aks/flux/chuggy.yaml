@@ -1,0 +1,485 @@
+# chuggy's control plane on AKS: gtr's `chuggy` layer (cluster/flux/chuggy.yaml),
+# reading the release AKS publishes, with what AKS changes in it written over
+# it here. ./chuggy-migrate.yaml says where the release comes from, what is
+# never written here, and how a patch that no longer fits is refused.
+#
+# WHAT AKS CHANGES:
+#   - The database is the Azure server's, over TLS, as in the migration.
+#   - The hostnames are chug.gy's: app.chug.gy for the console and the API
+#     (chuggy.vteng.io on gtr), mcp.chug.gy, pool.chug.gy, worker.chug.gy,
+#     auth.chug.gy as the issuer and https://app.chug.gy/api as the audience.
+#     Each Ingress's host is replaced, and every value naming one, the
+#     console's config.json and its invite cookie's domain among them.
+#     ../tunnel/config.yaml routes each name.
+#   - Members' runners pull through the registry front at registry.chug.gy
+#     (../registry-public/): the pool plane's image hosts and the API's pool
+#     registry host name it.
+#   - Hosted workers run on the worker pool: the scheduler places them by
+#     CHUG_SCHEDULER_WORKER_NODE_SELECTOR. Its image settings are gtr's.
+#   - Two copies, one in each of two zones, of the pool plane, the console
+#     and the scheduler, each with a disruption budget (../chuggy-apps/
+#     disruption.yaml). The api, the ticket service, the finalizer and the
+#     worker plane run gtr's one copy each: they mount the ReadWriteOnce
+#     claim chuggy-artifacts (../chuggy-apps/artifacts.yaml).
+#   - Those four are held to one node: a ReadWriteOnce disk attaches to
+#     one node, and gtr's four share theirs by its volume's node affinity,
+#     which a disk any node may attach does not carry. Each requires a node
+#     running one of the four, and matches the term itself, so the first goes
+#     anywhere and the rest follow it.
+#   - The plane's NetworkPolicies let it out to the Azure server, as
+#     ../chuggy-apps/ does for the control plane's.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chuggy
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: chuggy-migrate
+  interval: 5m
+  path: ./release/chuggy
+  sourceRef:
+    kind: OCIRepository
+    name: chuggy-release
+  prune: true
+  wait: true
+  timeout: 15m
+  images:
+  - name: registry.chuggy.internal/chuggy/api
+    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/api
+  - name: registry.chuggy.internal/chuggy/web
+    newName: ${REGISTRY_LOGIN_SERVER}/chuggy/web
+  patches:
+  - target:
+      kind: Deployment
+      name: chuggy-(api|ticket-service|finalizer|worker-plane)
+    patch: |
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values: [chuggy-api, chuggy-ticket-service, chuggy-finalizer, chuggy-worker-plane]
+  - target:
+      kind: Deployment
+      name: chuggy-access-plane
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_ACCESS_PLANE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_access_plane_login:$(CHUG_ACCESS_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_access_plane&sslmode=require
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_ACCESS_PLANE_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: https://auth.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: CHUG_ACCESS_PLANE_OIDC_AUDIENCE
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: https://app.chug.gy/api
+  - target:
+      kind: Deployment
+      name: chuggy-agreement-plane
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_AGREEMENT_PLANE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_agreement_plane_login:$(CHUG_AGREEMENT_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_agreement_plane&sslmode=require
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_AGREEMENT_PLANE_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: https://auth.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: CHUG_AGREEMENT_PLANE_OIDC_AUDIENCE
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: https://app.chug.gy/api
+  - target:
+      kind: Deployment
+      name: chuggy-api
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 15); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_api_login -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_API_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_api_login:$(CHUG_API_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_api&sslmode=require
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: CHUG_API_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: https://auth.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/4/name
+        value: CHUG_API_OIDC_AUDIENCE
+      - op: replace
+        path: /spec/template/spec/containers/0/env/4/value
+        value: https://app.chug.gy/api
+      - op: test
+        path: /spec/template/spec/containers/0/env/9/name
+        value: CHUG_API_POOL_TOKEN_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/9/value
+        value: https://auth.chug.gy/oauth2/token
+      - op: test
+        path: /spec/template/spec/containers/0/env/10/name
+        value: CHUG_API_POOL_PLANE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/10/value
+        value: https://pool.chug.gy/
+      - op: test
+        path: /spec/template/spec/containers/0/env/11/name
+        value: CHUG_API_POOL_REGISTRY_HOST
+      - op: replace
+        path: /spec/template/spec/containers/0/env/11/value
+        value: registry.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/19/name
+        value: CHUG_API_PUBLIC_ORIGIN
+      - op: replace
+        path: /spec/template/spec/containers/0/env/19/value
+        value: https://app.chug.gy
+  - target:
+      kind: Deployment
+      name: chuggy-finalizer
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 15); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_finalizer_login -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_FINALIZER_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_finalizer_login:$(CHUG_FINALIZER_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_finalizer&sslmode=require
+  - target:
+      kind: Deployment
+      name: chuggy-metrics-plane
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_METRICS_PLANE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_metrics_plane_login:$(CHUG_METRICS_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_metrics_plane&sslmode=require
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_METRICS_PLANE_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: https://auth.chug.gy
+  - target:
+      kind: Deployment
+      name: chuggy-pool-plane
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_POOL_PLANE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_pool_plane_login:$(CHUG_POOL_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_pool_plane&sslmode=require
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_POOL_PLANE_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: https://auth.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: CHUG_POOL_PLANE_OIDC_AUDIENCE
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: https://app.chug.gy/api
+      - op: test
+        path: /spec/template/spec/containers/0/env/6/name
+        value: CHUG_POOL_PLANE_CALLBACK_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/6/value
+        value: https://worker.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/7/name
+        value: CHUG_POOL_PLANE_IMAGE_HOSTS
+      - op: replace
+        path: /spec/template/spec/containers/0/env/7/value
+        value: '{"registry.chuggy.internal":"registry.chug.gy"}'
+      - op: test
+        path: /spec/template/spec/containers/0/env/9/name
+        value: CHUG_POOL_PLANE_SESSION_API_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/9/value
+        value: https://app.chug.gy
+      - op: test
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: chuggy-pool-plane
+          matchLabelKeys:
+          - pod-template-hash
+  - target:
+      kind: Deployment
+      name: chuggy-scheduler
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 15); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_scheduler_login -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_SCHEDULER_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_scheduler_login:$(CHUG_SCHEDULER_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_scheduler&sslmode=require
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_SCHEDULER_WORKER_NODE_SELECTOR
+          value: '{"chuggy.dev/node-role":"worker"}'
+      - op: test
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: chuggy-scheduler
+          matchLabelKeys:
+          - pod-template-hash
+  - target:
+      kind: Deployment
+      name: chuggy-ticket-service
+    patch: |
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 15); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_ticket_service_login -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_TICKET_SERVICE_CONFIG
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: "{\n  \"database\": {\n    \"url\": \"postgres://chuggy_ticket_service_login:$(CHUG_TICKET_SERVICE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_ticket_service&sslmode=require\"\n  },\n  \"runtime\": {\n    \"idleIntervalMilliseconds\": 1000,\n    \"shutdownDrainMilliseconds\": 15000\n  },\n  \"pass\": {\n    \"projectsPerPassMax\": 8,\n    \"projectLeaseSeconds\": 30\n  },\n  \"domain\": {\n    \"nTickets\": 256,\n    \"nTasks\": 8,\n    \"maxStages\": 4\n  },\n  \"rework\": { \"cyclesMax\": 2 },\n  \"owner\": \"$(CHUG_POD_NAME)\",\n  \"artifacts\": { \"root\": \"/var/lib/chuggy/artifacts\" },\n  \"forge\": {\n    \"appId\": \"4708055\",\n    \"keyFile\": \"/var/run/chuggy/forge-app/private-key\"\n  },\n  \"source\": {\n    \"scratchDirectory\": \"/var/lib/chuggy/git\",\n    \"identity\": {\n      \"name\": \"chuggy ticket service\",\n      \"email\": \"ticket-service@chuggy.vteng.io\"\n    },\n    \"environment\": {\n      \"HOME\": \"/var/lib/chuggy/git\",\n      \"TMPDIR\": \"/var/lib/chuggy/git\"\n    },\n    \"credentialUsername\": \"x-access-token\"\n  }\n}\n"
+  - target:
+      kind: Deployment
+      name: chuggy-tool-server
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/0/name
+        value: CHUG_TOOL_SERVER_PUBLIC_ORIGIN
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: https://mcp.chug.gy
+      - op: test
+        path: /spec/template/spec/containers/0/env/2/name
+        value: CHUG_TOOL_SERVER_API_AUDIENCE
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: https://app.chug.gy/api
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: CHUG_TOOL_SERVER_OIDC_ISSUER
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: https://auth.chug.gy
+  - target:
+      kind: Deployment
+      name: chuggy-ui
+    patch: |
+      - op: test
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: chuggy-ui
+          matchLabelKeys:
+          - pod-template-hash
+  - target:
+      kind: Deployment
+      name: chuggy-worker-plane
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/env/1/name
+        value: CHUG_WORKER_PLANE_DATABASE_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: postgres://chuggy_worker_plane_login:$(CHUG_WORKER_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_worker_plane&sslmode=require
+  - target:
+      kind: CronJob
+      name: chuggy-configuration-importer
+    patch: |
+      - op: test
+        path: /spec/jobTemplate/spec/template/spec/initContainers/0/name
+        value: wait-for-postgres
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/initContainers/0/command
+        value:
+        - sh
+        - -c
+        - |
+          for i in $(seq 1 15); do
+            pg_isready -h ${POSTGRES_HOST} -U chuggy_configuration_importer_login -t 2 && exit 0
+            sleep 2
+          done
+          exit 1
+      - op: test
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/1/name
+        value: CHUG_CONFIGURATION_IMPORT_CONFIG
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/1/value
+        value: "{\n  \"database\": {\n    \"url\": \"postgres://chuggy_configuration_importer_login:$(CHUG_CONFIGURATION_IMPORTER_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?sslmode=require\"\n  },\n  \"git\": {\n    \"scratchDirectory\": \"/var/lib/chuggy/git\",\n    \"credentialSources\": [],\n    \"credentialUsername\": \"x-access-token\",\n    \"localTimeoutSecsMax\": 120,\n    \"remoteTimeoutSecsMax\": 120\n  },\n  \"forge\": {\n    \"appId\": \"4708055\",\n    \"keyFile\": \"/var/run/chuggy/forge-app/private-key\"\n  }\n}\n"
+  - target:
+      kind: ConfigMap
+      name: chuggy-ui-config
+    patch: |
+      - op: replace
+        path: /data/config.json
+        value: "{\n  \"issuer\": \"https://auth.chug.gy\",\n  \"clientId\": \"chuggy-ui\",\n  \"audience\": \"https://app.chug.gy/api\",\n  \"redirectUri\": \"https://app.chug.gy/auth/callback\",\n  \"scopes\": [\"openid\", \"offline_access\"],\n  \"inviteCookieDomain\": \"chug.gy\"\n}\n"
+  - target:
+      kind: Ingress
+      name: chuggy
+    patch: |
+      - op: test
+        path: /spec/rules/0/host
+        value: chuggy.vteng.io
+      - op: replace
+        path: /spec/rules/0/host
+        value: app.chug.gy
+  - target:
+      kind: Ingress
+      name: chuggy-pool-plane
+    patch: |
+      - op: test
+        path: /spec/rules/0/host
+        value: chuggy-pool.vteng.io
+      - op: replace
+        path: /spec/rules/0/host
+        value: pool.chug.gy
+  - target:
+      kind: Ingress
+      name: chuggy-tool-server
+    patch: |
+      - op: test
+        path: /spec/rules/0/host
+        value: mcp.vteng.io
+      - op: replace
+        path: /spec/rules/0/host
+        value: mcp.chug.gy
+  - target:
+      kind: Ingress
+      name: chuggy-worker-plane
+    patch: |
+      - op: test
+        path: /spec/rules/0/host
+        value: chuggy-worker.vteng.io
+      - op: replace
+        path: /spec/rules/0/host
+        value: worker.chug.gy
+  - target:
+      kind: NetworkPolicy
+      name: chuggy-(access-plane|agreement-plane|metrics-plane|pool-plane|worker-plane)-egress
+    patch: |
+      - op: test
+        path: /spec/egress/1
+        value:
+          to:
+            - podSelector:
+                matchLabels: { app: postgres }
+          ports:
+            - { protocol: TCP, port: 5432 }
+      - op: replace
+        path: /spec/egress/1/to
+        value:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except: [10.42.0.0/16, 10.43.0.0/16]
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: azure-settings

@@ -14,7 +14,7 @@ and each is held:
 
 - Every Ingress in `chuggy-registry` puts every request to the pool plane's
   /registry/authorize first, without trusting the client's forwarded headers,
-  routes the staging host and never production's, and routes `/v2/` and the
+  routes registry.chug.gy and never gtr's host, and routes `/v2/` and the
   repositories runners pull, each as `/v2/<repository>/`, and no other path.
 - Those repositories are read off chuggy's render: each one the scheduler's
   and the pool plane's settings name under the internal host, which is what
@@ -65,7 +65,7 @@ gtr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gtr)
 
 NAMESPACE = gtr.NAMESPACE
-HOST = "chuggy-registry-staging.vteng.io"
+HOST = "registry.chug.gy"
 PRODUCTION = gtr.HOST
 LAYER = root / "cluster/aks/registry-public"
 UPSTREAM = "${REGISTRY_LOGIN_SERVER}"
@@ -140,7 +140,7 @@ for ingress in ingresses:
         refuse(f"Ingress {name} has a default backend, which routes every path")
     for rule in ingress["spec"].get("rules") or []:
         if rule.get("host") != HOST:
-            refuse(f"Ingress {name} routes {rule.get('host')!r}, not the staging host {HOST}")
+            refuse(f"Ingress {name} routes {rule.get('host')!r}, not {HOST}")
         paths = {(p.get("path"), p.get("pathType")) for p in (rule.get("http") or {}).get("paths") or []}
         if paths != wanted:
             refuse(f"Ingress {name} routes {sorted(paths)}, not {sorted(wanted)}")
@@ -151,7 +151,7 @@ for ingress in ingresses:
             refuse(f"Service {service_name} selects no pod this gate can read")
         reached.update((pod[0], pod) for pod in selected)
 if PRODUCTION == HOST:
-    refuse("the staging host is production's")
+    refuse("the front's host is gtr's")
 
 others = [pod[0] for pod in declared if pod[0] not in reached]
 if others:

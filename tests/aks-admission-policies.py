@@ -31,6 +31,7 @@ the schemas of the kinds it matches and its params, which warns and does not
 refuse, and needs the CRDs, Tekton's and Flux's, installed.
 """
 
+import importlib.util
 import json
 import re
 import secrets
@@ -95,10 +96,23 @@ if rendered_settings.returncode != 0:
     cannot_run(f"settings.py refused the sample: {rendered_settings.stderr.strip()}")
 settings = yaml.safe_load(rendered_settings.stdout)["data"]
 
+# `chuggy` and `chuggy-migrate` read chuggy's release, rendered as
+# tests/aks-release-layer.py builds one.
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
+
+def layer_documents(layer):
+    try:
+        return release_layer.render(ROOT, layer)
+    except release_layer.Unrenderable as error:
+        cannot_run(str(error))
+
+
 policies = []
 for layer in kustomize(AKS / "flux"):
-    path = layer["spec"]["path"]
-    for document in kustomize(ROOT / path):
+    for document in layer_documents(layer):
         if document.get("apiVersion", "").startswith("admissionregistration.k8s.io/") and document.get("kind") in KINDS:
             policies.append((layer["metadata"]["name"], substituted(document, settings)))
 if not any(document["kind"] == "ValidatingAdmissionPolicy" for _, document in policies):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hold the AKS `postgres-setup` layer to what it renders, and run its Ory Job's
-script as the rendered pod gives it, against a PostgreSQL made to answer as
-Azure's does.
+and chuggy's Jobs' scripts as the rendered pods give them, against a PostgreSQL
+made to answer as Azure's does.
 
     postgres-setup.py <repository root> <tofu output -json sample> <work directory>
 
@@ -33,10 +33,15 @@ THE CASES:
 - `postgres_backup` signs in with its password, is a member of
   `pg_read_all_data` and of nothing else, holds no attribute beyond LOGIN,
   and reads every table in every database;
+- chuggy's Job, run before Ory's so the backup role is its to make first,
+  makes the empty database `chuggy`, `public` `chuggy_owner`'s; the owner
+  creates a table there, as the release's migration does; every login the
+  release signs in with connects with its password and may not create one;
+  a role given nothing may not connect; `postgres_backup` reads the table;
 - the administrator holds no CREATE on any of the databases afterwards;
-- a second run succeeds and changes none of it;
-- the script without its ALTER SCHEMA, on a new server's databases, fails the
-  Job, at the check, rather than completing.
+- a second run of each succeeds and changes none of it;
+- each script without its ALTER SCHEMA, on a new server's databases, fails
+  its Job, at the check, rather than completing.
 
 WHAT THIS CANNOT SEE: Azure's server, its TLS (PGSSLMODE is the manifest's
 `require` on Azure and off on this socket) and what its administrator may do
@@ -62,6 +67,22 @@ LAYER = ROOT / "cluster" / "aks" / "postgres-setup"
 NAMESPACE = "postgres-setup"
 JOB = "ory-database"
 DATABASES = ("hydra", "kratos", "keto")
+CHUGGY_JOB = "chuggy-database"
+# The logins the release's services sign in with, each with the variable its
+# password comes in, as kasofsk/chuggy's postgres-roles.sql reads them.
+CHUGGY_LOGINS = {
+    "chuggy_owner": "CHUG_PG_OWNER_PASSWORD",
+    "chuggy_ticket_service_login": "CHUG_PG_TICKET_SERVICE_PASSWORD",
+    "chuggy_api_login": "CHUG_PG_API_PASSWORD",
+    "chuggy_scheduler_login": "CHUG_PG_SCHEDULER_PASSWORD",
+    "chuggy_finalizer_login": "CHUG_PG_FINALIZER_PASSWORD",
+    "chuggy_worker_plane_login": "CHUG_PG_WORKER_PLANE_PASSWORD",
+    "chuggy_pool_plane_login": "CHUG_PG_POOL_PLANE_PASSWORD",
+    "chuggy_access_plane_login": "CHUG_PG_ACCESS_PLANE_PASSWORD",
+    "chuggy_configuration_importer_login": "CHUG_PG_CONFIGURATION_IMPORTER_PASSWORD",
+    "chuggy_metrics_plane_login": "CHUG_PG_METRICS_PLANE_PASSWORD",
+    "chuggy_agreement_plane_login": "CHUG_PG_AGREEMENT_PLANE_PASSWORD",
+}
 BACKUP = "postgres_backup"
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
 
@@ -149,8 +170,9 @@ for document in DOCUMENTS:
         # script is a new name, so a new pod template.
         if name not in CONFIGMAPS or not re.fullmatch(r".+-[a-z0-9]{10}", name):
             refuse(f"{where(document)} mounts ConfigMap {name}, which is not one generated from its content")
-if JOB not in jobs:
-    stop(f"the layer renders no Job {JOB}")
+for name in (JOB, CHUGGY_JOB):
+    if name not in jobs:
+        stop(f"the layer renders no Job {name}")
 
 flux = [
     d
@@ -236,10 +258,16 @@ for name, configmap in CONFIGMAPS.items():
 
 # ------------------------------------------------------------- the server ----
 
-POD = jobs[JOB]["spec"]["template"]["spec"]
-CONTAINER = POD["containers"][0]
-ENV = {e["name"]: e for e in CONTAINER.get("env") or []}
+def pod_of(job):
+    pod = jobs[job]["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    return pod, container, {e["name"]: e for e in container.get("env") or []}
+
+
+POD, CONTAINER, ENV = pod_of(JOB)
 ADMIN = ENV["PGUSER"]["value"]
+if pod_of(CHUGGY_JOB)[2]["PGUSER"].get("value") != ADMIN:
+    refuse(f"{CHUGGY_JOB} does not sign in as {ADMIN}, the administrator {JOB} signs in as")
 PORT = "5432"
 
 
@@ -295,21 +323,22 @@ def sql(sockets, text, database="postgres", user=BOOTSTRAP, password="bootstrap-
     return completed
 
 
-def run_job(label, sockets, script=None):
+def run_job(label, sockets, script=None, job=JOB):
     """The Job's container as the manifest gives it: its command, its script as
     the ConfigMap's bytes, and every environment value it writes."""
+    pod, container, env = pod_of(job)
     mounts = WORK / label / "mounts"
     if mounts.exists():
         shutil.rmtree(mounts)
     paths = {}
-    for volume in POD.get("volumes") or []:
+    for volume in pod.get("volumes") or []:
         directory = mounts / volume["name"]
         directory.mkdir(parents=True)
         for key, value in (CONFIGMAPS[volume["configMap"]["name"]].get("data") or {}).items():
             (directory / key).write_text(value if script is None else script)
         paths[volume["name"]] = directory
     local = {
-        m["mountPath"].rstrip("/"): paths[m["name"]] for m in CONTAINER.get("volumeMounts") or []
+        m["mountPath"].rstrip("/"): paths[m["name"]] for m in container.get("volumeMounts") or []
     }
 
     def localise(value):
@@ -319,7 +348,7 @@ def run_job(label, sockets, script=None):
         return value
 
     environment = {"PATH": os.environ["PATH"]}
-    for name, entry in ENV.items():
+    for name, entry in env.items():
         if "value" in entry:
             environment[name] = entry["value"]
         else:
@@ -328,7 +357,7 @@ def run_job(label, sockets, script=None):
                 ADMIN_PASSWORD if ref["name"] == "postgres-admin" else secret_value(ref["name"], ref["key"])
             )
     environment.update({"PGHOST": str(sockets), "PGPORT": PORT, "PGSSLMODE": "disable"})
-    argv = [localise(a) for a in (CONTAINER.get("command") or []) + (CONTAINER.get("args") or [])]
+    argv = [localise(a) for a in (container.get("command") or []) + (container.get("args") or [])]
     return subprocess.run(argv, env=environment, capture_output=True, text=True)
 
 
@@ -339,6 +368,54 @@ def password_of(role):
     } | {f"{d}_app_login": f"{d.upper()}_APP_PASSWORD" for d in DATABASES} | {BACKUP: "POSTGRES_BACKUP_PASSWORD"}
     ref = ENV[variable[role]]["valueFrom"]["secretKeyRef"]
     return secret_value(ref["name"], ref["key"])
+
+
+def chuggy_password_of(login):
+    ref = pod_of(CHUGGY_JOB)[2][CHUGGY_LOGINS[login]]["valueFrom"]["secretKeyRef"]
+    return secret_value(ref["name"], ref["key"])
+
+
+def chuggy_cases(sockets):
+    owner = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
+                database="chuggy").stdout.strip()
+    if owner != "chuggy_owner":
+        refuse(f"chuggy: public is {owner}'s, not chuggy_owner's")
+    tables = sql(sockets, "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                          "WHERE n.nspname = 'public'", database="chuggy").stdout.strip()
+    if tables != "0":
+        refuse(f"chuggy: the Job left {tables} relations in public, not an empty database")
+    migrated = sql(
+        sockets,
+        "CREATE TABLE public.migrated (id int PRIMARY KEY); INSERT INTO public.migrated VALUES (1);",
+        database="chuggy", user="chuggy_owner", password=chuggy_password_of("chuggy_owner"), check=False,
+    )
+    if migrated.returncode != 0:
+        refuse(f"chuggy: its owner cannot migrate: {migrated.stderr.strip()}")
+    for login in CHUGGY_LOGINS:
+        if login == "chuggy_owner":
+            continue
+        signed = sql(sockets, "SELECT current_user", database="chuggy", user=login,
+                     password=chuggy_password_of(login), check=False)
+        if signed.returncode != 0 or signed.stdout.strip() != login:
+            refuse(f"chuggy: {login} cannot sign in with its Secret's password: {signed.stderr.strip()}")
+            continue
+        created = sql(sockets, "CREATE TABLE public.not_mine (id int);", database="chuggy", user=login,
+                      password=chuggy_password_of(login), check=False)
+        if created.returncode == 0:
+            refuse(f"chuggy: {login} may create a table")
+    sql(sockets, "CREATE ROLE stranger LOGIN PASSWORD 'stranger';")
+    stranger = sql(sockets, "SELECT 1", database="chuggy", user="stranger", password="stranger", check=False)
+    if stranger.returncode == 0:
+        refuse("chuggy: a role given nothing may connect")
+    sql(sockets, "DROP ROLE stranger;")
+    read = sql(sockets, "SELECT count(*) FROM public.migrated;",
+               database="chuggy", user=BACKUP, password=password_of(BACKUP), check=False)
+    if read.returncode != 0 or read.stdout.strip() != "1":
+        refuse(f"chuggy: {BACKUP} cannot read it: {read.stderr.strip()}")
+    create = sql(sockets, f"SELECT has_database_privilege('{ADMIN}', 'chuggy', 'CREATE')",
+                 database="chuggy").stdout.strip()
+    if create != "f":
+        refuse("chuggy: the administrator keeps CREATE on it")
 
 
 def state(sockets):
@@ -356,6 +433,10 @@ def state(sockets):
 def cases():
     data, sockets = server("azure")
     try:
+        chuggy = run_job("chuggy", sockets, job=CHUGGY_JOB)
+        if chuggy.returncode != 0:
+            refuse(f"{CHUGGY_JOB} failed on a server answering as Azure's:\n{chuggy.stdout}{chuggy.stderr}")
+            return
         first = run_job("first", sockets)
         if first.returncode != 0:
             refuse(f"the Job failed on a server answering as Azure's:\n{first.stdout}{first.stderr}")
@@ -407,26 +488,32 @@ def cases():
         if backup != "t|f|f|f|f|f|pg_read_all_data":
             refuse(f"{BACKUP} is {backup!r}: not a login in pg_read_all_data alone, with no other attribute")
 
+        chuggy_cases(sockets)
+        after = state(sockets)
         second = run_job("second", sockets)
+        again = run_job("chuggy-again", sockets, job=CHUGGY_JOB)
         if second.returncode != 0:
             refuse(f"the Job does not run again:\n{second.stdout}{second.stderr}")
+        elif again.returncode != 0:
+            refuse(f"{CHUGGY_JOB} does not run again:\n{again.stdout}{again.stderr}")
         elif state(sockets) != after:
             refuse(f"a second run changed the server:\n{after}\n{state(sockets)}")
     finally:
         stop_server(data)
 
-    data, sockets = server("unowned")
-    try:
-        script = CONFIGMAPS[POD["volumes"][0]["configMap"]["name"]]["data"]
-        (text,) = script.values()
-        without = re.sub(r"^ALTER SCHEMA public OWNER TO \w+;\n", "", text, flags=re.M)
-        if without == text:
-            refuse("the script gives public to no owner")
-        unowned = run_job("unowned", sockets, script=without)
-        if unowned.returncode == 0 or "schema public is not as" not in unowned.stderr:
-            refuse(f"without its ALTER SCHEMA the Job did not fail at its check:\n{unowned.stdout}{unowned.stderr}")
-    finally:
-        stop_server(data)
+    for job in (JOB, CHUGGY_JOB):
+        data, sockets = server(f"unowned-{job}")
+        try:
+            script = CONFIGMAPS[pod_of(job)[0]["volumes"][0]["configMap"]["name"]]["data"]
+            (text,) = script.values()
+            without = re.sub(r"^ALTER SCHEMA public OWNER TO \w+;\n", "", text, flags=re.M)
+            if without == text:
+                refuse(f"{job}'s script gives public to no owner")
+            unowned = run_job(f"unowned-{job}", sockets, script=without, job=job)
+            if unowned.returncode == 0 or "schema public is not as" not in unowned.stderr:
+                refuse(f"without its ALTER SCHEMA {job} did not fail at its check:\n{unowned.stdout}{unowned.stderr}")
+        finally:
+            stop_server(data)
 
 
 WORK.mkdir(parents=True, exist_ok=True)
@@ -435,4 +522,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, and {JOB} run twice on an Azure-like server, held")
+print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB} and {JOB} each run twice on an Azure-like server, held")

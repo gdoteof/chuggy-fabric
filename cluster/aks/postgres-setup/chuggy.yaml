@@ -1,0 +1,97 @@
+# The Job that makes chuggy's database and roles on the Azure Postgres server
+# (./chuggy.sql), which gtr's operator does by hand in the `postgres-0` pod
+# with kasofsk/chuggy's deploy/rig/postgres/postgres-roles.sql. As ./ory.yaml
+# does for Ory's, and as the server's administrator, in the same way.
+#
+# Each role's password is the one chuggy's services sign in with: the Secret
+# `chuggy-postgres-credentials` the `secrets` layer writes into `chuggy` and,
+# for this Job, here (cluster/aks/secrets/chuggy.yaml). One vault value each.
+#
+# The database it makes is empty. The release's migration Job waits for it
+# (cluster/aks/flux/chuggy-migrate.yaml depends on this layer) and makes the
+# tables.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chuggy-database
+  namespace: postgres-setup
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: chuggy-database }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `postgres` user.
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          # ./ory.yaml's.
+          image: postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e
+          command: [psql, --no-psqlrc, --file=/etc/chuggy-database/setup.sql]
+          env:
+            - name: PGHOST
+              value: "${POSTGRES_HOST}"
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              value: chuggyadmin
+            - name: PGSSLMODE
+              value: require
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-admin, key: password }
+            - name: CHUG_PG_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: owner-password }
+            - name: CHUG_PG_TICKET_SERVICE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: ticket-service-password }
+            - name: CHUG_PG_API_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: api-password }
+            - name: CHUG_PG_SCHEDULER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: scheduler-password }
+            - name: CHUG_PG_FINALIZER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: finalizer-password }
+            - name: CHUG_PG_WORKER_PLANE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: worker-plane-password }
+            - name: CHUG_PG_CONFIGURATION_IMPORTER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: configuration-importer-password }
+            - name: CHUG_PG_POOL_PLANE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: pool-plane-password }
+            - name: CHUG_PG_ACCESS_PLANE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: access-plane-password }
+            - name: CHUG_PG_METRICS_PLANE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: metrics-plane-password }
+            - name: CHUG_PG_AGREEMENT_PLANE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: chuggy-postgres-credentials, key: agreement-plane-password }
+          volumeMounts:
+            - name: script
+              mountPath: /etc/chuggy-database
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap: { name: chuggy-database }

@@ -7,3 +7,19 @@ resources:
   - traefik.yaml
 patches:
   - path: aks.yaml
+  # headlamp.chug.gy, signed in to at auth.chug.gy (../ory/aks.yaml), where
+  # gtr's is headlamp.vteng.io at auth.vteng.io. The client `chuggy-headlamp`
+  # is registered on AKS's Hydra with https://headlamp.chug.gy/oidc-callback,
+  # and the API server's authenticator names the same issuer; README.md says
+  # how. By index, since the values' `env` is a list a merge would replace
+  # whole; each `test` refuses a gtr file that has moved.
+  - target: { kind: HelmRelease, name: headlamp, namespace: headlamp }
+    patch: |-
+      - { op: test, path: /spec/values/env/2/name, value: OIDC_ISSUER_URL }
+      - { op: replace, path: /spec/values/env/2/value, value: "https://auth.chug.gy" }
+      - { op: test, path: /spec/values/env/4/name, value: OIDC_CALLBACK_URL }
+      - { op: replace, path: /spec/values/env/4/value, value: "https://headlamp.chug.gy/oidc-callback" }
+  - target: { kind: Ingress, name: headlamp, namespace: headlamp }
+    patch: |-
+      - { op: test, path: /spec/rules/0/host, value: headlamp.vteng.io }
+      - { op: replace, path: /spec/rules/0/host, value: headlamp.chug.gy }
