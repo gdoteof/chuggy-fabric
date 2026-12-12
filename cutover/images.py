@@ -84,12 +84,24 @@ def main():
     for path in files(sys.argv[1:]):
         with open(path, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
-        for match, place in places(path, text):
+        # Digests from the raw text as well as the parsed objects, so a
+        # reference only one of them reads is listed all the same.
+        matches = [(match, path) for match in REFERENCE.finditer(text)] + list(places(path, text))
+        # A tag-alone reference is reported where the parsed objects place it,
+        # and against the file alone only if they do not.
+        placed, unplaced = set(), set()
+        for match, place in matches:
             repository, tag, digest = match.groups()
             if digest is None:
-                tagged.add((f"{repository}:{tag}" if tag else repository, place))
+                reference = f"{repository}:{tag}" if tag else repository
+                if place != path:
+                    tagged.add((reference, place))
+                    placed.add(reference)
+                else:
+                    unplaced.add(reference)
             elif digest != PLACEHOLDER:
                 found.setdefault(f"{repository}@sha256:{digest}", set()).add(path)
+        tagged.update((reference, path) for reference in unplaced - placed)
     for reference in sorted(found):
         print(reference)
     for reference, path in sorted(tagged):
