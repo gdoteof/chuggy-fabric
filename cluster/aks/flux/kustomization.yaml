@@ -13,7 +13,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - build-system.yaml
+  - chug-gy.yaml
   - chuggy-apps.yaml
+  - chuggy-git.yaml
   - chuggy-migrate.yaml
   - chuggy.yaml
   - external-secrets.yaml
@@ -27,4 +29,6 @@ resources:
   - postgres-setup.yaml
   - registry-public.yaml
   - secrets.yaml
+  - sirdocalot.yaml
+  - track-record.yaml
   - tunnel.yaml

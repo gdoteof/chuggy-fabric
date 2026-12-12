@@ -1,0 +1,218 @@
+# chuggy's own git service, which gtr runs from kasofsk/chuggy's
+# deploy/rig/git/bootstrap: git-http-backend behind nginx (./git-http.yaml),
+# serving the repositories on its claim to two clients. Work and session pods
+# in `chuggy-work` clone `chuggy.git` as `worker`, the one row of the
+# scheduler's repositories map; the finalizer in `chuggy` pushes `rig.git` as
+# `operator`, a source its CHUG_FINALIZER_CREDENTIAL_SOURCES names
+# (cluster/chuggy/). Both name it by the Service's in-cluster address, which
+# is why the namespace, the Service and its port are gtr's.
+#
+# NOT THE `rig` LOOP. gtr's namespace also holds a Flux GitRepository and
+# Kustomization, `rig`, following `rig.git` and applying its ./deploy as
+# `rig-reconciler`. What that applies is one ConfigMap, `rig-state`, which
+# nothing reads. The finalizer's push to `rig.git` needs the repository, not
+# the loop, so the loop is not carried, and neither is the reader credential
+# it fetched with, `git-sync`.
+#
+# NO INGRESS. gtr's routes a LAN name to it for the operator's push; here the
+# operator pushes through `kubectl port-forward`, and nothing outside the
+# cluster reaches it.
+#
+# ON THE CORE POOL, NOT THE WORKERS'. gtr's image, ynohat/git-http-backend,
+# is amd64 alone, and the one amd64 pool, `workeramd64`, holds code agents
+# wrote, alone, and scales to none between runs, which a standing pod would
+# prevent. So the image is ./Dockerfile, built here for both platforms and
+# named by the tag of the fabric commit it was built from, which a publish
+# writes once and refuses to move (../build-system/runs/
+# build-chuggy-git-run.yaml). Until that build has run there is no image, and
+# the pod waits on its pull. A new commit of the Dockerfile is a new tag
+# written here.
+#
+# AS 65532, NOT ROOT, so the namespace enforces `restricted`. nginx and
+# fcgiwrap are a container each, sharing the socket on an emptyDir; git
+# writes the repositories as that user, so they are that user's on the claim
+# (README.md, "gtr's services on AKS", copies them in so).
+#
+# ITS CLAIM IS ON `managed-csi-zrs`, so the pod follows a node into any zone
+# the core pool has one in. The repositories are the system of record, and are
+# copied in by hand at the cutover: README.md says how.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-git
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-git
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: git-repos
+  namespace: chuggy-git
+spec:
+  storageClassName: managed-csi-zrs
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 2Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git
+  namespace: chuggy-git
+spec:
+  replicas: 1
+  # The repositories are the system of record and the claim is ReadWriteOnce,
+  # so the old pod releases the volume before the new one binds it.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: git
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: git
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: git-http
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:f78bda048344f4856a37126142bd1af28ad562c2
+          imagePullPolicy: IfNotPresent
+          command: [nginx, -e, /dev/stderr, -g, "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: config
+              mountPath: /etc/nginx/git-backend.conf
+              subPath: git-backend.conf
+              readOnly: true
+            - name: auth
+              mountPath: /etc/nginx/auth
+              readOnly: true
+            - name: fcgi
+              mountPath: /run/fcgi
+            - name: nginx-tmp
+              mountPath: /tmp
+        # git-http-backend, once a request, behind the socket nginx passes it
+        # on. The socket of a container that exited is still on the volume,
+        # and fcgiwrap will not bind over it.
+        - name: fcgiwrap
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-git/server:f78bda048344f4856a37126142bd1af28ad562c2
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - rm -f /run/fcgi/fcgi.sock && exec fcgiwrap -c 4 -s unix:/run/fcgi/fcgi.sock
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: fcgi
+              mountPath: /run/fcgi
+            - name: repos
+              mountPath: /git
+            - name: fcgiwrap-tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: git-http
+        - name: auth
+          secret:
+            secretName: git-credentials
+        - name: repos
+          persistentVolumeClaim:
+            claimName: git-repos
+        - name: fcgi
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: nginx-tmp
+          emptyDir: {}
+        - name: fcgiwrap-tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git
+  namespace: chuggy-git
+spec:
+  selector:
+    app.kubernetes.io/name: git
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# The two clients, on the pod's port, which is what a policy matches once the
+# Service's address is translated away: work pods (`chuggy-workers` in
+# cluster/apps/chuggy-work.yaml) and session pods (`chuggy-sessions`), and the
+# finalizer (`chuggy-finalizer-egress` in
+# cluster/apps/chuggy-control-plane-network-policy.yaml), each the pods those
+# policies let out to this one. Nothing out: nginx hands a request to
+# git-http-backend over a socket, and neither calls anything.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: git-admits-workers-and-the-finalizer
+  namespace: chuggy-git
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: git
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy-work
+          podSelector:
+            matchLabels: { chuggy.dev/worker: "true" }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy-work
+          podSelector:
+            matchLabels: { chuggy.dev/session: "true" }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy
+          podSelector:
+            matchLabels: { app: chuggy-finalizer }
+      ports:
+        - { protocol: TCP, port: 8080 }

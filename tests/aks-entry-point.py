@@ -38,9 +38,12 @@ Azure's, and is not read). The retained claims lose their volume's name, and the
 static volumes are not rendered.
 
 THE SERVICES GTR RUNS RUN HERE AS THE TICKET FOR THEM SAYS. `ory`,
-`monitoring` and `headlamp` claim on `managed-csi-zrs` alone, a
-StandardSSD_ZRS disk bound in the zone of its first pod. Hydra, Kratos, Keto,
-the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
+`monitoring`, `headlamp`, `chug-gy`, `track-record` and `chuggy-git` claim on
+`managed-csi-zrs` alone, a StandardSSD_ZRS disk bound in the zone of its first
+pod. chuggy-git's pod, a standing one, neither tolerates the worker pool's
+taint nor selects its nodes by `chuggy.dev/node-role`, its namespace
+enforces `restricted`, and it runs chuggy-git/server at a fabric commit, built
+from a Dockerfile whose base is named by digest. Hydra, Kratos, Keto, the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
 replicas required one per zone, each Ory Deployment with a disruption budget.
 Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
 Ory's generated configuration is gtr's, byte for byte, but for the welcome
@@ -71,10 +74,12 @@ required onto one node, which is all one disk attaches to. Nothing
 claims ReadWriteMany. Hydra and Kratos are told every URL gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
 path, and Kratos's session cookie is chug.gy's. No Ingress on AKS names a
-vteng.io host, and cluster/aks/tunnel/config.yaml routes exactly the hosts
-the Ingresses name.
+vteng.io host.
 
-TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM. Traefik is
+TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM, AND THE TUNNEL
+ROUTES WHAT AN INGRESS SERVES. The tunnel routes exactly the hosts the
+Ingresses name, chug.gy's four among them, each to Traefik, and answers every
+other host 404. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
 which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
@@ -474,7 +479,7 @@ if (
     zrs.get("volumeBindingMode"),
 ) != ("disk.csi.azure.com", "StandardSSD_ZRS", "WaitForFirstConsumer"):
     refuse("managed-csi-zrs is not a StandardSSD_ZRS Azure Disk bound where its first pod is")
-for layer in ("ory", "monitoring", "headlamp"):
+for layer in ("ory", "monitoring", "headlamp", "chug-gy", "track-record", "chuggy-git"):
     for document in documents.get(layer, []):
         for storage_class in claim_classes(document):
             if storage_class != "managed-csi-zrs":
@@ -766,8 +771,10 @@ if (dig(grafana_ini, "server", "root_url"), dig(grafana_ini, "auth.generic_oauth
 ):
     refuse("Grafana is not grafana.chug.gy signing in at auth.chug.gy")
 
-# Every public host an Ingress serves is chug.gy's and routed by the tunnel,
-# and the tunnel routes nothing an Ingress does not serve.
+# Every public host an Ingress serves is chug.gy's and routed by the tunnel to
+# Traefik, which routes it by that Ingress; the tunnel routes nothing an
+# Ingress does not serve, and answers every other host 404.
+TRAEFIK = "http://traefik.kube-system.svc.cluster.local:80"
 ingress_hosts = set()
 for document in everything:
     hosts = []
@@ -776,17 +783,30 @@ for document in everything:
     elif document.get("kind") == "HelmRelease" and dig(document, "spec", "values", "ingress", "enabled"):
         hosts = dig(document, "spec", "values", "ingress", "hosts") or []
     for host in hosts:
-        if not isinstance(host, str) or not host.endswith(".chug.gy"):
+        if not isinstance(host, str) or not (host == "chug.gy" or host.endswith(".chug.gy")):
             refuse(f"{name(document)} serves {host!r}, not a chug.gy host")
         ingress_hosts.add(host)
 grafana_hosts = dig(stack, "grafana", "ingress", "hosts") or []
 ingress_hosts.update(grafana_hosts)
 if grafana_hosts != ["grafana.chug.gy"]:
     refuse(f"Grafana serves {grafana_hosts}, not grafana.chug.gy")
-tunnel = yaml.safe_load((AKS / "tunnel" / "config.yaml").read_text())
-routed = {rule["hostname"] for rule in tunnel.get("ingress") or [] if "hostname" in rule}
-if routed != ingress_hosts:
+routes = [
+    yaml.safe_load(d["data"]["config.yaml"])
+    for d in documents.get("tunnel", [])
+    if d.get("kind") == "ConfigMap" and "config.yaml" in (d.get("data") or {})
+]
+rules = (routes[0].get("ingress") or []) if len(routes) == 1 else []
+if not rules or rules[-1] != {"service": "http_status:404"}:
+    refuse("the tunnel's routes do not end in one answering every other host 404")
+routed = {rule.get("hostname"): rule.get("service") for rule in rules[:-1]}
+for host, service in routed.items():
+    if service != TRAEFIK:
+        refuse(f"the tunnel sends {host} to {service}, not Traefik")
+if set(routed) != ingress_hosts:
     refuse(f"the tunnel routes {sorted(routed)}, the Ingresses serve {sorted(ingress_hosts)}")
+for host in ("chug.gy", "www.chug.gy", "track-record.chug.gy", "sirdocalot.chug.gy"):
+    if host not in routed:
+        refuse(f"the tunnel does not route {host}")
 
 # Loki writes the Blob container as the identity Terraform federates with the
 # service account `loki` in `monitoring`, and nothing else names that subject.
@@ -842,6 +862,30 @@ if not any(
 for subject in dig(one("ClusterRoleBinding", None, "chuggy-company-view"), "subjects") or []:
     if not subject.get("name", "").startswith("aks:jwt:chuggy:"):
         refuse(f"chuggy-company-view binds {subject.get('name')}, whom AKS never names")
+
+# The git service is a standing pod, so it runs on the core pool: the worker
+# pool holds code agents wrote, alone, and scales to none between runs, which
+# a standing pod there would prevent. Its pod neither tolerates that pool's
+# taint nor selects its nodes, and its namespace enforces `restricted`.
+WORKER_ROLE = "chuggy.dev/node-role"
+git = dig(one("Deployment", "chuggy-git", "git"), "spec", "template", "spec") or {}
+for toleration in git.get("tolerations") or []:
+    if toleration.get("key") in (WORKER_ROLE, None):
+        refuse(f"chuggy-git's pod tolerates {toleration}, which admits it to the worker pool")
+placement = json.dumps({k: git.get(k) for k in ("nodeSelector", "affinity", "nodeName")})
+if WORKER_ROLE in placement:
+    refuse(f"chuggy-git's pod is placed by {WORKER_ROLE}, the worker pool's")
+if dig(one("Namespace", None, "chuggy-git"), "metadata", "labels", "pod-security.kubernetes.io/enforce") != "restricted":
+    refuse("chuggy-git does not enforce the restricted pod security standard")
+# Its image is the one the build system builds from ./Dockerfile there, at a
+# fabric commit, on a base named by digest.
+GIT_IMAGE = re.compile(r"\$\{REGISTRY_LOGIN_SERVER\}/chuggy-git/server:[0-9a-f]{40}")
+git_images = {c.get("image") for c in (git.get("containers") or []) + (git.get("initContainers") or [])}
+if not git_images or any(not GIT_IMAGE.fullmatch(image or "") for image in git_images):
+    refuse(f"chuggy-git runs {sorted(map(str, git_images))}, not chuggy-git/server at a fabric commit")
+for line in (AKS / "chuggy-git" / "Dockerfile").read_text().splitlines():
+    if line.upper().startswith("FROM ") and not re.search(r"@sha256:[0-9a-f]{64}(\s|$)", line):
+        refuse(f"chuggy-git's Dockerfile builds on {line[5:].strip()}, not a digest")
 
 # --- the components over directories gtr applies ----------------------------
 

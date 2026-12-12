@@ -1,0 +1,20 @@
+# What the `chug-gy` layer applies on AKS: gtr's cluster/chug-gy/, its images
+# under the Container Registry and its claim on `managed-csi-zrs`, and
+# Traefik's read of this namespace's Secrets. Its hosts are gtr's, `chug.gy`
+# and `www.chug.gy`, and ../tunnel/config.yaml routes them.
+#
+# ITS IMAGES ARE THE DIGESTS gtr's FILE NAMES. Those are amd64 alone and in
+# gtr's registry, so the pod waits on its pull until `chug-gy-admit`, which is
+# suspended until the cutover (../build-system/), writes a digest both
+# platforms built into that file.
+#
+# ITS DATA IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
+# services on AKS", gives: the claim is made empty.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../chug-gy
+  - traefik.yaml
+components:
+  - ../components/registry
+  - ../components/azure-disk-zrs

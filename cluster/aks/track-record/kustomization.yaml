@@ -1,0 +1,41 @@
+# What the `track-record` layer applies on AKS: gtr's cluster/track-record/,
+# its image under the Container Registry, its claim on `managed-csi-zrs` and
+# its host `track-record.chug.gy`, with Traefik's read of this namespace's
+# Secrets; and gtr's scrape of it and its dashboard, from cluster/apps/.
+#
+# THE SCRAPE AND THE DASHBOARD ARE HERE, NOT IN `monitoring`, which brings
+# what reads them only with what it reads. The ServiceMonitor is a kind the
+# `monitoring` layer's chart installs, so this layer fails until that chart
+# has, and Flux applies it again: nothing waits on it, as gtr's waits on
+# nothing.
+#
+# ITS IMAGE IS THE DIGEST gtr's FILE NAMES, amd64 alone and not in the
+# Container Registry: the pod waits on its pull until a build here
+# (../build-system/runs/build-track-record-run.yaml) has published a digest
+# for both platforms and a commit has written it into that file.
+#
+# ITS DATABASE IS COPIED IN BY HAND at the cutover, which README.md, "gtr's
+# services on AKS", gives. The tokens are rows of it, so the vault's copies of
+# the two gtr minted (../secrets/track-record.yaml) hold once it is.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../track-record
+  - ../../apps/track-record-monitor.yaml
+  - ../../apps/track-record-dashboard.yaml
+  - traefik.yaml
+components:
+  - ../components/registry
+  - ../components/azure-disk-zrs
+patches:
+  - target:
+      kind: Ingress
+      namespace: track-record
+      name: track-record
+    patch: |
+      - op: test
+        path: /spec/rules/0/host
+        value: track-record.vteng.io
+      - op: replace
+        path: /spec/rules/0/host
+        value: track-record.chug.gy

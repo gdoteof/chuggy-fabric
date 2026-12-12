@@ -1,0 +1,27 @@
+# What cluster/aks/chuggy-git/ declares: chuggy's own git service, which
+# work and session pods clone from and the finalizer pushes to.
+#
+# NO `dependsOn`. Its pod waits on its Secret, which the `secrets` layer
+# writes once this layer has made the namespace, and on its image, which the
+# build system publishes (../chuggy-git/git.yaml); each waits by being
+# retried. chuggy's layers do not wait on it either: a clone
+# or a push that finds it down fails and is tried again.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chuggy-git
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/chuggy-git
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

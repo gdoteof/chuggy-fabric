@@ -15,7 +15,9 @@
       "chuggy/chat",
       "chug-gy/web",
       "chug-gy/docs",
-      "track-record/server"
+      "track-record/server",
+      "sirdocalot/server",
+      "chuggy-git/server"
     ]
   }
 }

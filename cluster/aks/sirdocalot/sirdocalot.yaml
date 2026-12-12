@@ -1,0 +1,174 @@
+# sirdocalot, from gdoteof/sirdocalot, at `sirdocalot.chug.gy`: the server
+# that repository's deploy/sirdocalot.yaml runs on gtr, written here because
+# that file cannot run on AKS. It names `sirdocalot:0.7.1`, an image imported
+# into gtr's node and in no registry, reaches the database on gtr's in-cluster
+# PostgreSQL, and leaves the namespace and the Secret to be made by hand. What
+# it says of the pod holds here: one replica, replaced by Recreate, since a
+# long poll holds its connection for minutes and a second replica would drop
+# them on a roll; readiness that reads the database and liveness that does
+# not; a drain of 45 seconds.
+#
+# ITS IMAGE IS BUILT HERE, for both platforms (../build-system/runs/
+# build-sirdocalot-run.yaml), and named by its commit's tag in its release
+# repository, which a publish writes once and refuses to move. No publish has
+# run, so there is no digest to name; the pod waits on its pull until one does.
+# A new commit is a new tag written here.
+#
+# ITS DATABASE IS `sirdocalot` ON THE AZURE SERVER, made by
+# ../postgres-setup/sirdocalot.yaml, as `sirdocalot_owner`, which is what the
+# server signs in as: it makes its own schema at start. The URL is the
+# Secret's, composed from the vault's password (../secrets/sirdocalot.yaml).
+#
+# Traefik in, and out to DNS and to Postgres alone: the server calls nothing
+# else while NOTIFY_WEBHOOK is unset.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sirdocalot
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: sirdocalot
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sirdocalot
+  namespace: sirdocalot
+  labels: { app: sirdocalot }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: sirdocalot }
+  template:
+    metadata:
+      labels: { app: sirdocalot }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `node` user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sirdocalot
+          image: ${REGISTRY_LOGIN_SERVER}/sirdocalot/server:0a71e8a5b10bcc55f9617d769140f3c5641fbd45
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - { name: PORT, value: "8080" }
+            - { name: BASE_URL, value: "https://sirdocalot.chug.gy" }
+            - { name: DATABASE_SCHEMA, value: sirdocalot }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: sirdocalot, key: database-url }
+            # The operator's key, which mints invite codes and disables agents.
+            - name: AGENT_KEY
+              valueFrom:
+                secretKeyRef: { name: sirdocalot, key: agent-key }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      terminationGracePeriodSeconds: 45
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sirdocalot
+  namespace: sirdocalot
+spec:
+  selector: { app: sirdocalot }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Traefik in. Out, the resolver, and 5432 outside the cluster's pod and
+# service ranges (infra/azure/aks.tf), where the Azure server is, as
+# ../postgres-setup's policy argues.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sirdocalot-admits-traefik
+  namespace: sirdocalot
+spec:
+  podSelector:
+    matchLabels: { app: sirdocalot }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sirdocalot
+  namespace: sirdocalot
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: sirdocalot.chug.gy
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sirdocalot
+                port: { name: http }
