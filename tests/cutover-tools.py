@@ -20,8 +20,9 @@ THE CASES:
   a missing Secret stops it before any write; no value is printed or passed
   as an argument;
 - hydra-clients.py: every client on every page naming one of gtr's hosts is
-  moved, path, query and port kept, the secret untouched, each change guarded
-  by a `test`; a dry run patches nothing; a vteng.io host hosts.py does not
+  moved, path, query and port kept, the secret untouched, each client read
+  again before its patch, which carries no `test` (Hydra refuses one); a dry
+  run patches nothing; a vteng.io host hosts.py does not
   map is refused before any client is patched; a client changed since it was
   read refuses its patch;
 - images.py: each image once, by digest, from both clusters' workloads, a
@@ -271,6 +272,8 @@ def serve(handler):
 class Hydra(http.server.BaseHTTPRequestHandler):
     clients = []
     patches = []
+    reads = []
+    before_read = staticmethod(lambda: None)
 
     def log_message(self, *_):
         pass
@@ -287,6 +290,11 @@ class Hydra(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path.startswith("/admin/clients/"):
+            Hydra.reads.append(urllib.parse.unquote(url.path.rsplit("/", 1)[1]))
+            Hydra.before_read()
+            client = next(c for c in self.clients if c["client_id"] == Hydra.reads[-1])
+            return self.reply(200, client)
         token = int(dict(urllib.parse.parse_qsl(url.query)).get("page_token", "0"))
         page = self.clients[token:token + 2]
         headers = []
@@ -302,8 +310,9 @@ class Hydra(http.server.BaseHTTPRequestHandler):
         new = json.loads(json.dumps(client))
         for op in ops:
             field = op["path"].lstrip("/")
-            if op["op"] == "test" and new.get(field) != op["value"]:
-                return self.reply(400, {"error": "test failed"})
+            if op["op"] not in ("add", "remove", "replace"):
+                # Hydra's own answer to a `test`.
+                return self.reply(500, {"error": "error", "error_description": "The error is unrecognizable"})
             if op["op"] == "replace":
                 new[field] = op["value"]
         client.clear()
@@ -349,7 +358,8 @@ def hydra_cases():
           and Hydra.clients[1]["client_secret_hash_marker"] == "kept", "the port is kept, and the rest of the client")
     check(Hydra.clients[3]["audience"] == ["https://mcp.chug.gy/mcp"], "a member's MCP client's audience moves")
     check(Hydra.clients[2] == original[2] and Hydra.clients[4] == original[4], "a client naming none is untouched")
-    check(all(any(op["op"] == "test" for op in ops) for _, ops in Hydra.patches), "every patch is guarded by a test")
+    check(all(op["op"] == "replace" for _, ops in Hydra.patches for op in ops), "every patch is replaces alone")
+    check([c for c, _ in Hydra.patches] == Hydra.reads, "each client is read again just before its patch")
     check(all(not op["path"].startswith("/client_secret") for _, ops in Hydra.patches for op in ops),
           "no patch touches a secret")
     count = len(Hydra.patches)
@@ -363,16 +373,14 @@ def hydra_cases():
           f"an unmapped vteng.io host is refused before any patch: {done.stderr}")
     Hydra.clients.pop(-2)
 
-    # A client changed between the read and the patch.
-    real = Hydra.do_PATCH
-
-    def racing(self):
+    # A client changed between the first read and the patch.
+    def racing():
         Hydra.clients[-1]["redirect_uris"] = ["https://id.vteng.io/changed"]
-        real(self)
-    Hydra.do_PATCH = racing
+    Hydra.before_read = staticmethod(racing)
     done = subprocess.run([sys.executable, script, "--admin", url, "--apply"], capture_output=True, text=True)
-    Hydra.do_PATCH = real
-    check(done.returncode != 0 and "late refused" in done.stderr, f"a client changed since is refused: {done.stderr}")
+    Hydra.before_read = staticmethod(lambda: None)
+    check(done.returncode != 0 and "late refused" in done.stderr and len(Hydra.patches) == count,
+          f"a client changed since is refused, unpatched: {done.stderr}")
     server.shutdown()
 
 

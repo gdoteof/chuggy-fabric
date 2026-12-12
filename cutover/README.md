@@ -411,8 +411,9 @@ scheme, port, path and query. That covers `redirect_uris`,
 `post_logout_redirect_uris`, `audience`, `allowed_cors_origins` and the
 `*_uri` fields: `chuggy-ui`, `chuggy-claude`, Grafana's, Headlamp's, and every
 MCP client a member registered. A vteng.io host it cannot map is refused
-before anything changes. Each patch tests every field against what was read,
-and leaves the secret alone.
+before anything changes. Each client is read again just before its patch,
+and refused if a field it changes moved since; Hydra's patch takes no `test`
+operation. A patch leaves the secret alone.
 
 **Whole means** it reads every client back and finds none of gtr's hosts.
 

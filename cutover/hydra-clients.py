@@ -20,8 +20,11 @@ kept. A vteng.io host hosts.py does not map, or one anywhere else in a client
 cannot be moved by a rule.
 
 Without --apply this prints each change and makes none. With it, each client
-is changed by one JSON Patch whose `test` operations hold every field to the
-value read, so a client changed since is refused rather than overwritten; a
+is read again just before it is changed, and refused if any field it changes
+holds other than what was read, rather than overwritten; then it is changed by
+one JSON Patch of `replace` operations. Hydra's patch takes no `test`
+operation (it answers 500, "unsupported operation: test"), so the read stands
+in for one; during the freeze nothing else writes a client between the two. A
 patch does not touch the client's secret. Every client is then read again and
 must name none of gtr's hosts.
 """
@@ -130,12 +133,14 @@ def main():
         print("# dry run: --apply patches each client")
         return
     for client_id, changes in plans:
-        patch = []
-        for field, old, new in changes:
-            patch += [{"op": "test", "path": f"/{field}", "value": old},
-                      {"op": "replace", "path": f"/{field}", "value": new}]
+        url = f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}"
+        now, _ = request("GET", url)
+        moved_since = [field for field, old, _ in changes if (now or {}).get(field) != old]
+        if moved_since:
+            sys.exit(f"hydra-clients: {client_id} refused: {' '.join(moved_since)} changed since it was read")
+        patch = [{"op": "replace", "path": f"/{field}", "value": new} for field, _, new in changes]
         try:
-            request("PATCH", f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}", patch)
+            request("PATCH", url, patch)
         except urllib.error.HTTPError as error:
             sys.exit(f"hydra-clients: {client_id} refused the patch ({error.code}): {error.read().decode()}")
         print(f"+ patched {client_id}")
