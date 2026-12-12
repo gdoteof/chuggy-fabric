@@ -409,19 +409,25 @@ if len(pushes) == 2:
 for namespace in (BUILD, PUBLISH):
     for name, task in of("Task", namespace).items():
         steps = task["spec"].get("steps", [])
-        logins = [s for s in steps if s.get("command") == ["/bin/sh", "/scripts/acr-login.sh"]]
+        # Found by its script, wherever the scripts are mounted.
+        logins = [s for s in steps if any(str(word).endswith("/acr-login.sh") for word in (s.get("command") or []) + (s.get("args") or []))]
         for login in logins:
             config = next((e["value"] for e in login.get("env", []) if e["name"] == "CONFIG"), None)
-            mount = next((m for m in login.get("volumeMounts", []) if config and config.startswith(m["mountPath"])), None)
+            mount = next((m for m in login.get("volumeMounts", []) if config and (config == m["mountPath"] or config.startswith(m["mountPath"].rstrip("/") + "/"))), None)
             if mount is None:
                 refuse(f"{namespace}/{name}'s login writes {config}, which none of its mounts holds")
                 continue
             writer = (login.get("securityContext") or {}).get("runAsUser")
+            # Unset, each step would run as its own image's user, and they differ.
+            if writer is None:
+                refuse(f"{namespace}/{name}'s login names no runAsUser")
             for step in steps:
                 if step is login or not any(m["name"] == mount["name"] for m in step.get("volumeMounts", [])):
                     continue
                 reader = (step.get("securityContext") or {}).get("runAsUser")
-                if reader != writer:
+                if reader is None:
+                    refuse(f"{namespace}/{name}: step {step['name']} reads the login's credential and names no runAsUser")
+                elif reader != writer:
                     refuse(f"{namespace}/{name}: step {step['name']} reads the login's credential as {reader}, and login wrote it as {writer}, readable by that user alone")
 
 if failures:
