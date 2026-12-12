@@ -10,6 +10,10 @@
 # server and ../postgres-setup/ take; the artifacts volume on a host
 # directory, which ./artifacts.yaml replaces with a disk; and dev2-access.yaml's
 # cluster-admin binding, which is why ./namespace.yaml is a copy.
+#
+# AKS'S OWN: ./workers.yaml, the admission policies that put the scheduler's
+# pods on the worker pool and pulling from the Container Registry, and keep
+# everything else off that pool.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -18,6 +22,7 @@ resources:
   - ../../apps/chuggy-control-plane-network-policy.yaml
   - artifacts.yaml
   - disruption.yaml
+  - workers.yaml
   - traefik.yaml
   - release-source.yaml
 patches:
