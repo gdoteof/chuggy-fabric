@@ -11,7 +11,7 @@ metadata:
     fabric.chuggy.dev/docs-inputs: "@source-inputs@"
 spec:
   pipelineRef:
-    name: build-image
+    name: build-two-platform-image
   params:
   - name: url
     value: "@source-url@"
@@ -22,7 +22,7 @@ spec:
   - name: dockerfile
     value: Dockerfile
   timeouts:
-    pipeline: 2h0m0s
+    pipeline: 3h0m0s
   taskRunTemplate:
     serviceAccountName: builder
     podTemplate:
@@ -36,3 +36,16 @@ spec:
           operator: Equal
           value: builder
           effect: NoSchedule
+  taskRunSpecs:
+    - pipelineTaskName: build-arm64
+      podTemplate:
+        automountServiceAccountToken: false
+        nodeSelector:
+          chuggy.dev/node-role: builder
+          kubernetes.io/os: linux
+          kubernetes.io/arch: arm64
+        tolerations:
+          - key: chuggy.dev/node-role
+            operator: Equal
+            value: builder
+            effect: NoSchedule

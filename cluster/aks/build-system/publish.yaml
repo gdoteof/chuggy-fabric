@@ -279,7 +279,7 @@ spec:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/chuggy/api" }
         - { name: staging, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
     - name: publish-console
       retries: 2
       taskRef: { name: publish-image }
@@ -287,7 +287,7 @@ spec:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/chuggy/web" }
         - { name: staging, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
     - name: publish
       retries: 2
       taskRef: { name: publish-release }

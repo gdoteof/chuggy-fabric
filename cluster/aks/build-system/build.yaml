@@ -38,9 +38,11 @@
 # `staging/` as `builder` and do nothing else.
 #
 # WHERE A POD RUNS IS ITS RUN'S TO SAY, as in gtr: the run files under
-# cluster/aks/build-system/ place every pod on the amd64 builder pool, and a
-# two-platform run its `build-arm64` task on the arm64 one. Both pools carry
-# the builder taint, and the runs tolerate it.
+# cluster/aks/build-system/ place every pod on the amd64 builder pool, and
+# each linux/arm64 half on the arm64 one. Every image is built for both
+# platforms, because the core pool is Arm and an image without an arm64 half
+# cannot run there. Both pools carry the builder taint, and the runs tolerate
+# it.
 #
 # WHAT A STEP RUNS IS A FILE, `build-scripts`, as gtr's are
 # `release-pipeline-scripts`. Every step names its `command`, so Tekton never
@@ -375,53 +377,9 @@ spec:
         - { name: scripts, mountPath: /scripts, readOnly: true }
         - { name: registry, mountPath: /registry }
 ---
-# One image of one commit for linux/amd64 alone: Track Record's, the site's,
-# the docs'.
-apiVersion: tekton.dev/v1
-kind: Pipeline
-metadata:
-  name: build-image
-  namespace: chuggy-build
-spec:
-  params:
-    - { name: url, type: string }
-    - { name: commit, type: string }
-    - { name: image, type: string }
-    - { name: dockerfile, type: string }
-    - { name: context, type: string, default: "." }
-    - { name: target, type: string, default: "" }
-  tasks:
-    - name: served
-      retries: 2
-      taskRef: { name: image-served }
-      params:
-        - { name: image, value: $(params.image) }
-        - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
-    - name: build-amd64
-      retries: 2
-      when:
-        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
-      taskRef: { name: build-half }
-      params:
-        - { name: url, value: $(params.url) }
-        - { name: commit, value: $(params.commit) }
-        - { name: image, value: $(params.image) }
-        - { name: dockerfile, value: $(params.dockerfile) }
-        - { name: context, value: $(params.context) }
-        - { name: target, value: $(params.target) }
-        - { name: platform, value: amd64 }
-    - name: index
-      retries: 2
-      taskRef: { name: image-index }
-      params:
-        - { name: image, value: $(params.image) }
-        - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
-        - { name: amd64-digest, value: $(tasks.build-amd64.results.digest) }
----
 # One image of one commit for linux/amd64 and linux/arm64, one half on each
-# builder pool, at once: the worker, its runtime, the chat image.
+# builder pool, at once: the worker, its runtime, the chat image, the site,
+# the docs and Track Record.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -508,7 +466,7 @@ spec:
       params:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
     - name: build-api-amd64
       retries: 2
       when:
@@ -520,21 +478,33 @@ spec:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
         - { name: dockerfile, value: images/api/Dockerfile }
         - { name: platform, value: amd64 }
+    - name: build-api-arm64
+      retries: 2
+      when:
+        - { input: $(tasks.served-api.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
+        - { name: dockerfile, value: images/api/Dockerfile }
+        - { name: platform, value: arm64 }
     - name: build-api
       retries: 2
       taskRef: { name: image-index }
       params:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/api" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
         - { name: amd64-digest, value: $(tasks.build-api-amd64.results.digest) }
+        - { name: arm64-digest, value: $(tasks.build-api-arm64.results.digest) }
     - name: served-console
       retries: 2
       taskRef: { name: image-served }
       params:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
     - name: build-console-amd64
       retries: 2
       when:
@@ -546,14 +516,26 @@ spec:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
         - { name: dockerfile, value: images/chuggy-ui/Dockerfile }
         - { name: platform, value: amd64 }
+    - name: build-console-arm64
+      retries: 2
+      when:
+        - { input: $(tasks.served-console.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
+        - { name: dockerfile, value: images/chuggy-ui/Dockerfile }
+        - { name: platform, value: arm64 }
     - name: build-console
       retries: 2
       taskRef: { name: image-index }
       params:
         - { name: image, value: "${REGISTRY_LOGIN_SERVER}/staging/chuggy/web" }
         - { name: commit, value: $(params.commit) }
-        - { name: platforms, value: amd64 }
+        - { name: platforms, value: amd64 arm64 }
         - { name: amd64-digest, value: $(tasks.build-console-amd64.results.digest) }
+        - { name: arm64-digest, value: $(tasks.build-console-arm64.results.digest) }
   finally:
     - name: report
       timeout: 5m0s

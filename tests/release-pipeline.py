@@ -173,9 +173,11 @@ Every image is pinned and every step names its command. A pod there is given
 no volume but scripts, scratch and the Secrets gtr gives the same Task -- the
 reporter's bearer and the two release tokens -- each optional, read-only,
 whole, and mounted by its one step; every step in `chuggy-publish` is one Pod
-Security `restricted` admits, and so are Tekton's own there. Which namespace
-and account each runs as, and what a step that runs a commit's code holds,
-are tests/aks-build-system.py's.
+Security `restricted` admits, and so are Tekton's own there. Every
+`platforms` a Pipeline or a run file passes there is `amd64 arm64`: the core
+pool is Arm, and a publish held to one shape of what its build wrote another
+is refused at run time. Which namespace and account each runs as, and what a
+step that runs a commit's code holds, are tests/aks-build-system.py's.
 """
 
 import json
@@ -1648,6 +1650,8 @@ AKS_SECRETS = {
     ("chuggy-publish", "publish-worker-contract"): (CONTRACT_SECRET, "release"),
     ("chuggy-publish", "publish-runner-release"): (RUNNER_SECRET, "release"),
 }
+# What every image there is built and published as.
+AKS_PLATFORMS = "amd64 arm64"
 # What Pod Security `restricted` requires of a container, which
 # `chuggy-publish` enforces.
 AKS_RESTRICTED_STEP = {
@@ -1768,9 +1772,26 @@ def aks_pipelines_are_sound(cluster, namespace, tasks, runs):
                 refuse(f"runs/{run_name} places {spec['pipelineTaskName']}, which Pipeline {pipeline['metadata']['name']} does not run")
 
 
+def aks_platforms_are_both(cluster, runs):
+    passing = [(f"AKS Pipeline {namespace}/{name} task {entry['name']}", entry.get("params", []))
+               for namespace in AKS_NAMESPACES
+               for name, pipeline in of(cluster, "Pipeline", namespace).items()
+               for entry in pipeline["spec"]["tasks"]]
+    passing += [(f"runs/{name}", run["spec"].get("params", [])) for name, run in runs.items()]
+    held = 0
+    for where, params in passing:
+        for param in params:
+            if param["name"] == "platforms":
+                held += 1
+                exactly(f"the platforms {where} passes", param["value"], AKS_PLATFORMS)
+    if held == 0:
+        refuse("nothing in the AKS build system passes `platforms`, so nothing here was held")
+
+
 def aks_is_held(rendered, runs_directory):
     cluster = layer(rendered)
     runs = {path.name: yaml.safe_load(path.read_text()) for path in sorted(Path(runs_directory).glob("*-run.yaml"))}
+    aks_platforms_are_both(cluster, runs)
     for kind in ("PipelineRun", "TaskRun"):
         if of(cluster, kind):
             refuse(f"the AKS render holds the {kind} {sorted(of(cluster, kind))}, and what Flux applies is started at every reconcile")
