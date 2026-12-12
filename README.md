@@ -2206,8 +2206,9 @@ those four repositories and nothing else. They are every repository the
 scheduler's and the pool plane's settings in `cluster/chuggy/` name, which
 are what an assignment, its runtime or a chat host's image can be. The
 Ingress routes `/v2/` and those four alone. No publish here writes
-`chuggy/worker-generic`; the images the scheduler offers from it have to be
-copied into the registry before a runner handed one can pull it.
+`chuggy/worker-generic`; every image of it the scheduler offers or a ticket
+pins has to be copied into the registry before a runner handed one can pull it
+(`cutover/images.py` reads the pins from the database).
 
 Its host is `registry.chug.gy`, where gtr's front is
 `chuggy-registry.vteng.io`, and `cluster/aks/tunnel/config.yaml` routes it;

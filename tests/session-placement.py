@@ -122,6 +122,7 @@ SESSION_API_URL_VARIABLE = "CHUG_SCHEDULER_SESSION_API_URL"
 SESSION_ENVIRONMENT_VARIABLE = "CHUG_SCHEDULER_SESSION_ENVIRONMENT"
 SESSION_POLICY_VARIABLE = "CHUG_SCHEDULER_SESSION_POLICY"
 OFFERED_IMAGES_VARIABLE = "CHUG_SCHEDULER_OFFERED_IMAGES"
+OFFERED_IMAGES_MAX = 100
 WORKER_ENVIRONMENT_VARIABLE = "CHUG_SCHEDULER_WORKER_ENVIRONMENT"
 EXECUTION_POLICY_VARIABLE = "CHUG_SCHEDULER_EXECUTION_POLICY"
 CREDENTIAL_MOUNTS_VARIABLE = "CHUG_SCHEDULER_WORKER_CREDENTIAL_MOUNTS"
@@ -738,6 +739,15 @@ def main():
                 f"{label[1]} twice, which the scheduler refuses to parse, so it would not boot"
             )
         seen_labels.add(label)
+
+    # The scheduler refuses a list of more than offeredImagesMax entries
+    # (kasofsk/chuggy src/interpreter/workerCatalog.ts), and so does not boot;
+    # each admitted worker appends one.
+    if len(offered) > OFFERED_IMAGES_MAX:
+        refuse(
+            f"{OFFERED_IMAGES_VARIABLE} offers {len(offered)} images, more than the "
+            f"{OFFERED_IMAGES_MAX} the scheduler parses, so it would not boot"
+        )
 
     images = [offered_image(entry) for entry in offered]
     if policy.get("image") not in images:
