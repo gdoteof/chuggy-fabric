@@ -1907,8 +1907,9 @@ Not here yet, each a layer in `cluster/aks/flux/` and a directory beside it:
 chuggy's services. A layer that reuses a directory of gtr's is an overlay of it
 with the components it needs, as `tests/aks-entry-point.py` tries them over
 `cluster/track-record`, `cluster/chug-gy`, `cluster/headlamp` and
-`cluster/apps`. Images built for `amd64` alone, as Track Record's and chug.gy's
-are, do not run on the core pool's Arm nodes.
+`cluster/apps`. Images built for `amd64` alone, as gtr builds Track Record's,
+chug.gy's and chuggy's, do not run on the core pool's Arm nodes; the build
+system below builds each of them for both platforms.
 
 ### The build system
 
@@ -1964,11 +1965,14 @@ creates is held by admission to a run file under `runs/`.
 `tests/aks-build-system.py` reads every binding the layer renders and
 refuses any other.
 
-**Two platforms, each built natively.** A two-platform build runs a half on
-the `buildamd64` pool and a half on `buildarm64`, both scaling from zero and
+**Two platforms, each built natively.** Every image is built for linux/amd64
+and linux/arm64, because the core pool is Arm. A build runs a half on the
+`buildamd64` pool and a half on `buildarm64`, both scaling from zero and
 tainted `chuggy.dev/node-role=builder:NoSchedule`; neither emulates the
 other, and the Mac takes no part. No cache is shared between builds
-(`build.yaml`).
+(`build.yaml`). A commit whose staging tag is already one image is refused,
+not rebuilt (`image.sh`), so an image first built for one platform needs a
+new commit to be built for two.
 
 **Secrets.** The `chuggy-report-build` mapping adds `chuggy-publish`, whose
 report Task reads it as `chuggy-build`'s does; no other mapping adds a

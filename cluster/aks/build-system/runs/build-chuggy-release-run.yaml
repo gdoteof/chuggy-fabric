@@ -40,3 +40,28 @@ spec:
           operator: Equal
           value: builder
           effect: NoSchedule
+  taskRunSpecs:
+    - pipelineTaskName: build-api-arm64
+      podTemplate:
+        automountServiceAccountToken: false
+        nodeSelector:
+          chuggy.dev/node-role: builder
+          kubernetes.io/os: linux
+          kubernetes.io/arch: arm64
+        tolerations:
+          - key: chuggy.dev/node-role
+            operator: Equal
+            value: builder
+            effect: NoSchedule
+    - pipelineTaskName: build-console-arm64
+      podTemplate:
+        automountServiceAccountToken: false
+        nodeSelector:
+          chuggy.dev/node-role: builder
+          kubernetes.io/os: linux
+          kubernetes.io/arch: arm64
+        tolerations:
+          - key: chuggy.dev/node-role
+            operator: Equal
+            value: builder
+            effect: NoSchedule
