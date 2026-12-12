@@ -11,10 +11,12 @@
 pkgs.runCommand "chuggy-cutover-postgres" {
   nativeBuildInputs = [ pkgs.python3 pkgs.postgresql_17 ];
 } ''
-  set -eu
+  set -e
   cp -R ${../.} root
   chmod -R u+w root
+  # patchShebangs reads variables it does not set, so it runs before `set -u`.
   patchShebangs root/cutover
+  set -u
   python3 ${./cutover-postgres.py} "$PWD/root" "$PWD/work" ||
     { cat work/*/server.log >&2 || true; exit 1; }
   touch "$out"

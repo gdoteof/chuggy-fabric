@@ -10,10 +10,12 @@ in
 pkgs.runCommand "chuggy-cutover-tools" {
   nativeBuildInputs = [ pkgs.kubectl python ];
 } ''
-  set -eu
+  set -e
   cp -R ${../.} root
   chmod -R u+w root
+  # patchShebangs reads variables it does not set, so it runs before `set -u`.
   patchShebangs root/cutover
+  set -u
   python3 ${./cutover-tools.py} "$PWD/root" "$PWD/work"
   touch "$out"
 ''
