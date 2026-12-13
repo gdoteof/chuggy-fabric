@@ -25,6 +25,21 @@ let
     unzip -q $src
     install -Dm755 rclone-v${rcloneVersion}-linux-amd64/rclone $out/bin/rclone
   '';
+  # Azure's server has two extensions of its own in `postgres`, `azure` and
+  # `pgaadauth`, which a PostgreSQL elsewhere does not. The source server here
+  # has two of those names, which do nothing; the restore's scratch server is
+  # the plain one on PATH, which has neither.
+  azureExtensions = pkgs.runCommand "azure-extensions-stand-in" { } ''
+    dir=$out/share/postgresql/extension
+    mkdir -p "$dir"
+    for name in azure pgaadauth; do
+      printf '%s\n' "comment = 'stands in for Azure extension $name'" "default_version = '1.0'" \
+        "schema = pg_catalog" "relocatable = false" >"$dir/$name.control"
+      echo "CREATE FUNCTION pg_catalog.''${name}_stand_in() RETURNS int LANGUAGE sql AS 'SELECT 1';" \
+        >"$dir/$name--1.0.sql"
+    done
+  '';
+  source = pkgs.postgresql_17.withPackages (_: [ azureExtensions ]);
 in
 pkgs.runCommand "chuggy-postgres-backup" {
   nativeBuildInputs = [
@@ -33,7 +48,8 @@ pkgs.runCommand "chuggy-postgres-backup" {
 } ''
   set -eu
   mkdir work
-  python3 ${./postgres-backup.py} ${../.} ${./aks-tofu-output.json} "$PWD/work" ||
+  SOURCE_POSTGRES=${source}/bin \
+    python3 ${./postgres-backup.py} ${../.} ${./aks-tofu-output.json} "$PWD/work" ||
     { cat work/pods/*/output.log work/server.log work/store.log >&2 || true; exit 1; }
   touch "$out"
 ''

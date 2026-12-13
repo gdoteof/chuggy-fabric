@@ -13,7 +13,8 @@
 # from now and no older than $MAX_AGE_HOURS; it decrypts with the identity
 # given, and age refuses a byte changed after encryption; it holds a finished
 # dump; every role it creates is restored, and each database restores with its
-# owners and grants, in one transaction, stopping at the first error; every
+# owners and grants, in one transaction, stopping at the first error, less
+# Azure's own extensions (below), which it names; every
 # table the archive carries data for is there; and the copy holds at least one
 # row.
 #
@@ -91,12 +92,26 @@ while read -r role; do
   [ "$present" = 1 ] || refuse "$stamp's role $role is not restored"
 done < <(sed -n 's/^CREATE ROLE \([A-Za-z0-9_]*\);$/\1/p' "$plain/globals.sql")
 
+# Azure's own extensions, which Azure installs in `postgres` and a server
+# elsewhere does not have. Nothing of chuggy's or Ory's uses them, so each is
+# left out of the restore with its comment, and named. Any other extension
+# the scratch server lacks fails the run.
+azure_extensions="azure pgaadauth"
+
 rows=0
 for database in "${databases[@]}"; do
   scratch="scratch_$database"
   createdb -- "$scratch"
-  pg_restore --exit-on-error --single-transaction --dbname="$scratch" "$plain/$database.dump"
   toc=$(pg_restore --list "$plain/$database.dump")
+  list="$SCRATCH_DIR/$database.list"
+  : >"$list"
+  left_out=$(awk -v azure="$azure_extensions" -v list="$list" '
+    BEGIN { n = split(azure, names, " "); for (i = 1; i <= n; i++) own[names[i]] = 1 }
+    $4 == "EXTENSION" && $5 == "-" && ($6 in own) { print $6; next }
+    $4 == "COMMENT" && $5 == "-" && $6 == "EXTENSION" && ($7 in own) { next }
+    { print > list }' <<<"$toc" | paste -s -d , - | sed 's/,/, /g')
+  [ -z "$left_out" ] || echo "restore: $database: left out Azure's extensions $left_out"
+  pg_restore --exit-on-error --single-transaction --use-list="$list" --dbname="$scratch" "$plain/$database.dump"
   tables=0
   database_rows=0
   while read -r schema table; do
