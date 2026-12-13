@@ -1043,14 +1043,18 @@ volumes by, and only the endpoints change.
 On each machine, the member, or their coding agent, follows
 [`members/README.md`](members/README.md): it runs
 [`members/switch-to-chug-gy.mjs`](members/switch-to-chug-gy.mjs), first to
-say what it would do, then with `--apply`. That changes a pool file only where
-each of the four keys holds gtr's value or chug.gy's, restarts the service
-chuggy-linux or chuggy-darwin named for each switched file where it was
-running or had failed (a chat host's restart ends its sessions), and checks
-each file with the runner's own `doctor`, which ends `https://pool.chug.gy/
-answered a poll` once the file is on chug.gy. Its output, which holds no
-credential, is sent to the operator. `tests/cutover-members.py` runs it
-against stand-ins for systemctl, launchctl and the runner.
+say what it would do, then with `--apply`, and the member sends its output,
+which holds no credential, to the operator. It finds the pool files in the
+pools directory and by the services chuggy-linux and chuggy-darwin wrote, and
+changes one only where each of the four keys holds its vteng.io value or its
+chug.gy one. It restarts a service running a file it switched, or one
+switched after the service started, or stopped on a failure, and leaves one
+the member stopped; a chat host's restart ends its sessions. Then it checks
+each file: a personal runner's `doctor --pool <file>` ends `https://pool.chug.gy/
+answered a poll`, and a chat host's running service's `status --pool <file>`
+names its image at `registry.chug.gy`, which the pool plane names only to a
+bearer of chug.gy's audience. `tests/cutover-members.py` runs it against
+stand-ins for systemctl, launchctl, ps and the runner.
 
 A switched machine keeps its registration, so the registrations' times no
 longer say who is left. Requests to `chuggy-pool.vteng.io` and to

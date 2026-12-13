@@ -1,79 +1,102 @@
 #!/usr/bin/env node
 /**
- * Moves this machine's chuggy runners and chat hosts from the vteng.io names
- * to chug.gy, in place. Each pool file keeps its credential, owner and name;
- * four of its keys change, from gtr's endpoints to AKS's. A machine still on
- * gtr's after 2026-12-18 stops taking work (cutover/README.md, "After").
+ * Moves this machine's chuggy runners and chat hosts from chuggy's vteng.io
+ * addresses to chug.gy, in place: each pool file keeps its credential, owner
+ * and name, and the four keys naming chuggy's endpoints change. A machine
+ * still on the vteng.io addresses after 2026-12-18 stops taking work.
  *
  *     node switch-to-chug-gy.mjs            says what it would do, changes nothing
  *     node switch-to-chug-gy.mjs --apply    switches, restarts, checks
  *
- * Run it as the user the runner runs as, with Node 18 or later. It reads the
- * pool files in ~/.config/chuggy/pools (on Linux, $XDG_CONFIG_HOME/chuggy/pools
- * where that is set) and changes a file only where each of the four keys holds
- * gtr's value or chug.gy's: any other value leaves the file as it is, and is
- * named. A switched file's service is restarted where it was running or had
- * failed, and left stopped where it was stopped; a chat host's restart ends
- * the sessions it is running. Each file on chug.gy is then checked with the
- * runner's own `doctor`, run as its service runs it, which polls pool.chug.gy
- * with a token from auth.chug.gy.
+ * Run it as the user the runner runs as, with Node 18 or later.
+ *
+ * THE FILES are those in ~/.config/chuggy/pools (on Linux,
+ * $XDG_CONFIG_HOME/chuggy/pools where that is set), and any other a runner's
+ * service runs: each systemd user unit `chuggy-linux*.service`, or launchd
+ * agent ~/Library/LaunchAgents/chuggy-darwin.*.plist, runs `run --pool
+ * <file>`. A file changes only where each of the four keys holds its vteng.io
+ * value or its chug.gy one (`registryHost` may be absent). A file naming
+ * vteng.io in any other way is left as it is and named; one naming neither is
+ * another site's, and left alone.
+ *
+ * THE SERVICES. A runner reads its pool file when it starts, so a service is
+ * restarted where it is running a file this switched, or one switched after
+ * it started; where it stopped on a failure; and, on a Mac, where it is
+ * loaded and not running. One the member stopped is left stopped. A chat
+ * host's restart ends the sessions it is running.
+ *
+ * THE CHECKS, of each file on chug.gy: a personal runner's by its runner's
+ * `doctor --pool <file>`, which polls pool.chug.gy with a token from
+ * auth.chug.gy; a chat host's by its running service's `status --pool
+ * <file>`, since chuggy names a chat image under registry.chug.gy only to a
+ * host that signed in with chug.gy's audience.
  *
  * Nothing it prints holds a credential: a pool file is never printed, a
- * sign-in file is never read, and a doctor's output is printed with the pool's
- * client secret taken out.
+ * sign-in file is never read, and a doctor's output is printed with the
+ * pool's client secret taken out.
  */
 
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
+  openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { homedir, hostname, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-/** Each key that names an endpoint, gtr's value and chug.gy's. */
+/** Each key that names an endpoint: its vteng.io value and its chug.gy one. */
 const moves = {
   tokenUrl: ["https://auth.vteng.io/oauth2/token", "https://auth.chug.gy/oauth2/token"],
   audience: ["https://chuggy.vteng.io/api", "https://app.chug.gy/api"],
   planeUrl: ["https://chuggy-pool.vteng.io/", "https://pool.chug.gy/"],
   registryHost: ["chuggy-registry.vteng.io", "registry.chug.gy"],
 };
+/** A key a pool file may leave out. */
+const optional = new Set(["registryHost"]);
 
 /** What a doctor prints when chug.gy's pool plane answered its poll. */
 const answered = `${moves.planeUrl[1]} answered a poll`;
+const newRegistry = `${moves.registryHost[1]}/`;
+const oldRegistry = `${moves.registryHost[0]}/`;
 
-/** How long one doctor may take, and a restarted service to come up. */
+/** How long one doctor may take. */
 const doctorMsMax = 180_000;
-const startMsMax = 15_000;
-/** How long a restarted service has to stay up, so one that exits at once is seen. */
+/** How long a restarted service has to come up, and then to stay up. */
+const startMsMax = 20_000;
 const settleMs = 3_000;
-
-const usage = "usage: node switch-to-chug-gy.mjs [--apply]";
+/** How long a chat host's service has to hear its image from chuggy. */
+const heardMsMax = 90_000;
 
 function fail(message) {
   console.error(`switch-to-chug-gy: ${message}`);
   process.exit(2);
 }
 
+if (Number(process.versions.node.split(".")[0]) < 18)
+  fail(`this needs Node 18 or later, and this is ${process.version}: run it with the node the runner runs on`);
+
 const args = process.argv.slice(2);
-if (args.some((arg) => arg !== "--apply")) fail(usage);
+if (args.some((arg) => arg !== "--apply")) fail("usage: node switch-to-chug-gy.mjs [--apply]");
 const apply = args.includes("--apply");
 
 // The suite runs the Mac's path on Linux by naming the platform here.
 const platform = process.env.CHUGGY_SWITCH_PLATFORM ?? process.platform;
 if (platform !== "linux" && platform !== "darwin")
-  fail(`chuggy runs on Linux and macOS, and this is ${platform}`);
-if (process.getuid() === 0)
-  fail("run this as the user the runner runs as, not as root: the pool files are that user's");
+  fail(`chuggy's runners run on Linux and macOS, and this is ${platform}`);
+const uid = process.getuid();
+if (uid === 0)
+  fail("run this as the user the runner runs as, not as root: the pool files and services are that user's");
 
 const home = homedir();
-const uid = process.getuid();
 const xdgConfig = process.env.XDG_CONFIG_HOME;
 const configHome =
   platform === "linux" && xdgConfig !== undefined && isAbsolute(xdgConfig)
@@ -85,6 +108,8 @@ const runnerConfig =
   platform === "linux"
     ? join(configHome, "chuggy-linux", "runner.json")
     : join(home, "Library", "Application Support", "chuggy-darwin", "runner.json");
+const agentsDir = join(home, "Library", "LaunchAgents");
+const runnerBinary = platform === "linux" ? "chuggy-linux" : "chuggy-darwin";
 
 function run(command, argv, options = {}) {
   const result = spawnSync(command, argv, { encoding: "utf8", ...options });
@@ -100,137 +125,127 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * A pool file's object, or why it is not one. JSON.parse's own message quotes
- * the text, which holds the pool's credential, so it is not passed on.
- */
-function readPool(file) {
-  let text;
+function say(line) {
+  console.log(line);
+}
+
+/** A name cut to its start and end where long. */
+function shortName(name) {
+  return name.length <= 48 ? name : `${name.slice(0, 26)}…${name.slice(-21)}`;
+}
+
+/** The path a file is known by: its real one where it exists. */
+function canonical(path) {
   try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    return { problem: `cannot be read (${error.code ?? error.name})` };
-  }
-  try {
-    const pool = JSON.parse(text);
-    if (pool === null || typeof pool !== "object" || Array.isArray(pool))
-      return { problem: "is not a JSON object" };
-    return { pool };
+    return realpathSync(path);
   } catch {
-    return { problem: "is not JSON" };
+    return resolve(path);
   }
 }
 
-/** What switching a pool changes, and what keeps it from being switched. */
-function planOf(pool) {
-  const changes = [];
-  const unexpected = [];
-  for (const [key, [from, to]] of Object.entries(moves)) {
-    const value = pool[key];
-    if (value === from) changes.push(key);
-    else if (value !== to)
-      unexpected.push(
-        typeof value === "string" ? `${key} is ${JSON.stringify(value)}` : `${key} is missing`,
-      );
-  }
-  return { changes, unexpected };
+/** When a process started, in milliseconds, or nothing where it cannot be told. */
+function processStartMs(pid) {
+  if (!(pid > 0)) return undefined;
+  const ps = run("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" } });
+  const started = Date.parse(ps.stdout.trim().replace(/\s+/gu, " "));
+  return ps.status === 0 && Number.isFinite(started) ? started : undefined;
 }
 
-/** Writes a pool file whole, keeping its mode, so a reader never sees half of one. */
-function writePool(file, pool) {
-  const mode = statSync(file).mode & 0o777;
-  const temporary = join(dirname(file), `.${basename(file)}.switching`);
-  rmSync(temporary, { force: true });
-  writeFileSync(temporary, `${JSON.stringify(pool, null, 2)}\n`, { mode, flag: "wx" });
-  chmodSync(temporary, mode);
-  renameSync(temporary, file);
+/** The CLI a service runs its pool with, less `run --pool <file>`. */
+function cliOf(argv) {
+  const at = argv.indexOf("run");
+  return at > 0 ? argv.slice(0, at) : [runnerBinary];
 }
 
-// ------------------------------------------------------------------ Linux ---
+// --------------------------------------------------------------- systemd ---
 
-/** The unit chuggy-linux names for a pool file, escaped as it escapes one. */
-function unitNameOf(file) {
-  let escaped = "";
-  for (const byte of Buffer.from(basename(file, ".json"), "utf8")) {
-    const char = String.fromCharCode(byte);
-    escaped += /^[A-Za-z0-9:_.-]$/u.test(char) ? char : `\\x${byte.toString(16).padStart(2, "0")}`;
-  }
-  return `chuggy-linux-${escaped}.service`;
+/** A unit file's ExecStart, where chuggy-linux quoted every argument of it. */
+function quotedExecStart(unitText) {
+  const line = unitText.split("\n").find((each) => /^ExecStart=\s*"/u.test(each));
+  if (line === undefined) return undefined;
+  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/gu)].map(([, each]) =>
+    each.replace(/\\(.)|%%|\$\$/gu, (escape, char) => char ?? escape[0]),
+  );
 }
 
-function unitProperties(unit) {
+function unitShown(unit) {
   const shown = run("systemctl", [
     "--user",
     "show",
     unit,
-    "--property=LoadState,ActiveState,SubState,FragmentPath",
+    "--property=LoadState,ActiveState,SubState,MainPID,FragmentPath,ExecStart",
   ]);
-  if (shown.status !== 0) return undefined;
+  if (shown.error || shown.status !== 0) return undefined;
   const properties = {};
   for (const line of shown.stdout.split("\n")) {
     const at = line.indexOf("=");
-    if (at > 0) properties[line.slice(0, at)] = line.slice(at + 1);
+    if (at > 0 && !(line.slice(0, at) in properties)) properties[line.slice(0, at)] = line.slice(at + 1);
   }
   return properties;
 }
 
-/** A unit file's ExecStart, quoted as chuggy-linux quotes it or split on spaces. */
-function execStartArgv(unitText) {
-  const line = unitText.split("\n").find((each) => each.startsWith("ExecStart="));
-  if (line === undefined) return [];
-  const rest = line.slice("ExecStart=".length);
-  const quoted = [...rest.matchAll(/"((?:[^"\\]|\\.)*)"/gu)];
-  if (quoted.length > 0)
-    return quoted.map(([, each]) =>
-      each.replace(/\\(.)|%%|\$\$/gu, (escape, char) => char ?? escape[0]),
-    );
-  return rest.trim().split(/\s+/u);
+function unitState(properties) {
+  const { ActiveState: active, SubState: sub } = properties;
+  if (active === "active" || active === "reloading") return "running";
+  if (active === "failed" || sub === "auto-restart") return "failed";
+  if (active === "inactive") return "stopped";
+  return active ?? "unknown";
 }
 
-function linuxService(file) {
-  // The unit named for the file, or the one unit 0.1 wrote, where it serves this file.
-  for (const unit of [unitNameOf(file), "chuggy-linux.service"]) {
-    const properties = unitProperties(unit);
-    if (properties === undefined || properties.LoadState !== "loaded") continue;
-    let argv = [];
+/** Each unit of chuggy-linux's, or why systemd could not be asked. */
+function linuxServices() {
+  const listed = run("systemctl", ["--user", "list-unit-files", "--no-legend", "--plain", "chuggy-linux*.service"]);
+  if (listed.error) return { problem: `systemctl could not run (${listed.error.code ?? listed.error.message})` };
+  if (listed.status !== 0) {
+    if (listed.stderr.trim() !== "") return { problem: `systemd could not be asked: ${listed.stderr.trim()}` };
+    return { services: [] };
+  }
+  const services = [];
+  for (const unit of listed.stdout.split("\n").map((line) => line.trim().split(/\s+/u)[0]).filter(Boolean)) {
+    const properties = unitShown(unit);
+    if (properties === undefined) return { problem: `systemd could not be asked about ${unit}` };
+    let argv;
     try {
-      argv = execStartArgv(readFileSync(properties.FragmentPath, "utf8"));
+      argv = quotedExecStart(readFileSync(properties.FragmentPath, "utf8"));
     } catch {
-      // A unit whose file cannot be read is restarted, and its doctor is the one on PATH.
+      // Read from systemd's own account of it below.
+    }
+    if (argv === undefined) {
+      const expanded = /argv\[\]=(.*?) ;/u.exec(properties.ExecStart ?? "")?.[1];
+      argv = expanded === undefined ? [] : expanded.trim().split(/\s+/u);
     }
     const pool = argv.indexOf("--pool");
-    if (unit === "chuggy-linux.service" && (pool < 0 || argv[pool + 1] !== file)) continue;
-    return {
+    services.push({
       name: unit,
-      state: properties.ActiveState,
-      doctor: pool >= 2 ? [argv[0], argv[1]] : ["chuggy-linux"],
-    };
+      pool: pool < 0 ? undefined : argv[pool + 1],
+      cli: cliOf(argv),
+      state: unitState(properties),
+      pid: Number(properties.MainPID),
+    });
   }
-  return undefined;
+  return { services };
 }
 
 function linuxRestart(service) {
-  if (!["active", "activating", "reloading", "deactivating", "failed"].includes(service.state))
-    return `left ${service.state}: it uses chug.gy when next started`;
   const restarted = run("systemctl", ["--user", "restart", service.name]);
-  if (restarted.status !== 0)
-    return `did not restart: ${(restarted.stderr || restarted.stdout).trim()}`;
+  if (restarted.error || restarted.status !== 0)
+    return { ok: false, said: `did not restart: ${(restarted.stderr || restarted.stdout || String(restarted.error)).trim()}` };
   const deadline = Date.now() + startMsMax;
-  let state = unitProperties(service.name)?.ActiveState;
-  while (state !== "active" && Date.now() < deadline) {
+  let state = unitState(unitShown(service.name) ?? {});
+  while (state !== "running" && Date.now() < deadline) {
     sleep(500);
-    state = unitProperties(service.name)?.ActiveState;
+    state = unitState(unitShown(service.name) ?? {});
   }
-  if (state === "active") {
+  if (state === "running") {
     sleep(settleMs);
-    state = unitProperties(service.name)?.ActiveState;
+    state = unitState(unitShown(service.name) ?? {});
   }
-  return state === "active"
-    ? "restarted, running"
-    : `restarted, then ${state ?? "unknown"}: see journalctl --user -u ${service.name}`;
+  return state === "running"
+    ? { ok: true, said: "restarted, running" }
+    : { ok: false, said: `restarted, then ${state}: see journalctl --user -u ${service.name}` };
 }
 
-// ------------------------------------------------------------------ macOS ---
+// --------------------------------------------------------------- launchd ---
 
 function xmlUnescaped(text) {
   return text
@@ -241,85 +256,202 @@ function xmlUnescaped(text) {
     .replaceAll("&amp;", "&");
 }
 
-function launchctlState(target) {
+/** What launchd says of a loaded agent, or nothing where it is not loaded there. */
+function launchdPrinted(target) {
   const printed = run("launchctl", ["print", target]);
-  if (printed.status !== 0) return undefined;
-  return /^\s*state = running$/mu.test(printed.stdout) ? "running" : "not running";
+  if (printed.error || printed.status !== 0) return undefined;
+  const state = /^\s*state = (.+)$/mu.exec(printed.stdout)?.[1]?.trim();
+  const pid = Number(/^\s*pid = (\d+)$/mu.exec(printed.stdout)?.[1]);
+  return { state: state === "running" ? "running" : "not running", pid };
 }
 
-function darwinService(file) {
-  const label = `chuggy-darwin.${basename(file, ".json")}`;
-  const plist = join(home, "Library", "LaunchAgents", `${label}.plist`);
-  let text;
+/** Each agent of chuggy-darwin's, or why launchd could not be asked. */
+function darwinServices() {
+  let names = [];
   try {
-    text = readFileSync(plist, "utf8");
+    names = readdirSync(agentsDir).filter((name) => name.startsWith("chuggy-darwin.") && name.endsWith(".plist"));
   } catch {
-    return undefined;
+    return { services: [] };
   }
-  const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(text)?.[1] ?? "";
-  const argv = [...array.matchAll(/<string>([^<]*)<\/string>/gu)].map(([, each]) => xmlUnescaped(each));
-  const pool = argv.indexOf("--pool");
-  if (pool >= 0 && argv[pool + 1] !== file) return undefined;
-  // chuggy-darwin loads an agent written for the background session in the
-  // user's `user` domain, and any other in their desktop session's `gui`.
-  const background = /<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u.test(text);
-  const domains = background ? [`user/${uid}`] : [`gui/${uid}`, `user/${uid}`];
-  for (const domain of domains) {
-    const state = launchctlState(`${domain}/${label}`);
-    if (state !== undefined)
-      return {
-        name: `${domain}/${label}`,
-        state,
-        doctor: pool >= 2 ? [argv[0], argv[1]] : ["chuggy-darwin"],
-      };
+  if (names.length === 0) return { services: [] };
+  const domain = run("launchctl", ["print", `user/${uid}`]);
+  if (domain.error) return { problem: `launchctl could not run (${domain.error.code ?? domain.error.message})` };
+  if (domain.status !== 0) return { problem: `launchd could not be asked: ${(domain.stderr || domain.stdout).trim()}` };
+  const services = [];
+  for (const name of names.sort()) {
+    const label = name.slice(0, -".plist".length);
+    let text = "";
+    try {
+      text = readFileSync(join(agentsDir, name), "utf8");
+    } catch {
+      // An unreadable property list names no pool.
+    }
+    const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(text)?.[1] ?? "";
+    const argv = [...array.matchAll(/<string>([^<]*)<\/string>/gu)].map(([, each]) => xmlUnescaped(each));
+    const pool = argv.indexOf("--pool");
+    // chuggy-darwin loads an agent written for the background session in the
+    // user's `user` domain, and any other in their desktop session's `gui`;
+    // one written before that distinction may be loaded in either.
+    const background = /<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u.test(text);
+    let found = { name: label, state: "not loaded", pid: NaN };
+    for (const where of background ? [`user/${uid}`] : [`gui/${uid}`, `user/${uid}`]) {
+      const printed = launchdPrinted(`${where}/${label}`);
+      if (printed !== undefined) {
+        found = { name: `${where}/${label}`, ...printed };
+        break;
+      }
+    }
+    services.push({ ...found, pool: pool < 0 ? undefined : argv[pool + 1], cli: cliOf(argv) });
   }
-  return {
-    name: label,
-    state: "not loaded",
-    doctor: pool >= 2 ? [argv[0], argv[1]] : ["chuggy-darwin"],
-  };
+  return { services };
 }
 
 function darwinRestart(service) {
-  if (service.state === "not loaded")
-    return "not loaded: it uses chug.gy when next loaded";
   const kicked = run("launchctl", ["kickstart", "-k", service.name]);
-  if (kicked.status !== 0) return `did not restart: ${(kicked.stderr || kicked.stdout).trim()}`;
+  if (kicked.error || kicked.status !== 0)
+    return { ok: false, said: `did not restart: ${(kicked.stderr || kicked.stdout || String(kicked.error)).trim()}` };
   const deadline = Date.now() + startMsMax;
-  let state = launchctlState(service.name);
+  let state = launchdPrinted(service.name)?.state;
   while (state !== "running" && Date.now() < deadline) {
     sleep(500);
-    state = launchctlState(service.name);
+    state = launchdPrinted(service.name)?.state;
   }
   if (state === "running") {
     sleep(settleMs);
-    state = launchctlState(service.name);
+    state = launchdPrinted(service.name)?.state;
   }
   return state === "running"
-    ? "restarted, running"
-    : `restarted, then ${state ?? "gone"}: see ~/Library/Logs/chuggy-darwin`;
+    ? { ok: true, said: "restarted, running" }
+    : { ok: false, said: `restarted, then ${state ?? "gone"}: see ~/Library/Logs/chuggy-darwin` };
 }
 
-// ---------------------------------------------------------------- checks ---
+// ------------------------------------------------------------- the files ---
 
-/** The runner's doctor for one pool, run by the node and CLI its service runs. */
-function doctor(service, file, pool) {
-  const [command, ...prefix] = service?.doctor ?? [platform === "linux" ? "chuggy-linux" : "chuggy-darwin"];
-  const ran = run(command, [...prefix, "doctor", "--pool", file], { timeout: doctorMsMax });
-  let output = `${ran.stdout}\n${ran.stderr}`;
-  if (typeof pool.clientSecret === "string" && pool.clientSecret.length > 0)
-    output = output.replaceAll(pool.clientSecret, "<client secret>");
-  if (output.split("\n").some((line) => line.includes(answered)))
-    return { passed: true, said: answered };
-  const tail = output
+/**
+ * A pool file's object, or why it is not one. JSON.parse's own message quotes
+ * the text, which holds the pool's credential, so it is not passed on.
+ */
+function readPool(file) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return { problem: error.code === "ENOENT" ? "does not exist" : `cannot be read (${error.code ?? error.name})` };
+  }
+  try {
+    const pool = JSON.parse(text);
+    if (pool === null || typeof pool !== "object" || Array.isArray(pool)) return { problem: "is not a JSON object" };
+    return { pool };
+  } catch {
+    return { problem: "is not JSON" };
+  }
+}
+
+/** What switching a pool changes, and what keeps it from being switched. */
+function planOf(pool) {
+  const changes = [];
+  const unexpected = [];
+  let vteng = false;
+  for (const [key, [from, to]] of Object.entries(moves)) {
+    const value = pool[key];
+    if (typeof value === "string" && value.includes("vteng.io")) vteng = true;
+    if (value === from) changes.push(key);
+    else if (value === to || (value === undefined && optional.has(key))) continue;
+    else unexpected.push(typeof value === "string" ? `${key} is ${JSON.stringify(value)}` : `${key} is missing`);
+  }
+  return { changes, unexpected, vteng };
+}
+
+/** Writes a pool file whole, keeping its mode, so a reader never sees half of one. */
+function writePool(file, pool) {
+  const target = realpathSync(file);
+  const mode = statSync(target).mode & 0o777;
+  const temporary = join(dirname(target), `.${basename(target)}.switching`);
+  rmSync(temporary, { force: true });
+  const fd = openSync(temporary, "wx", mode);
+  try {
+    writeSync(fd, `${JSON.stringify(pool, null, 2)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, target);
+  try {
+    const directory = openSync(dirname(target), "r");
+    fsyncSync(directory);
+    closeSync(directory);
+  } catch {
+    // A directory that cannot be synced is still renamed into.
+  }
+}
+
+/** Why a service is restarted for its file, or nothing where it is left as it is. */
+function restartReason(service, switched, fileMs) {
+  if (service.state === "running") {
+    if (switched) return { why: "it runs the file this switched" };
+    const started = processStartMs(service.pid);
+    if (started === undefined) return { unknown: true };
+    return started < Math.floor(fileMs / 1000) * 1000 ? { why: "it started before its file was switched" } : undefined;
+  }
+  if (service.state === "stopped" || service.state === "not loaded") return undefined;
+  return { why: `it is ${service.state}` };
+}
+
+// --------------------------------------------------------------- checks ---
+
+function redacted(text, pool) {
+  return typeof pool.clientSecret === "string" && pool.clientSecret.length > 0
+    ? text.replaceAll(pool.clientSecret, "<client secret>")
+    : text;
+}
+
+function tailOf(text) {
+  return text
     .split("\n")
     .map((line) => line.trimEnd())
     .filter((line) => line.trim() !== "")
     .slice(-12);
-  const why = ran.error
-    ? `${command} could not run: ${ran.error.code ?? ran.error.message}`
-    : `no "${answered}" in its doctor's output`;
-  return { passed: false, said: why, tail };
+}
+
+/** A personal runner's check: its doctor polls pool.chug.gy. */
+function doctorCheck(cli, file, pool) {
+  const [command, ...prefix] = cli;
+  const ran = run(command, [...prefix, "doctor", "--pool", file], { timeout: doctorMsMax });
+  const output = redacted(`${ran.stdout}\n${ran.stderr}`, pool);
+  if (output.split("\n").some((line) => line.includes(answered))) return { passed: true, said: answered };
+  const why =
+    ran.error?.code === "ETIMEDOUT"
+      ? `its doctor ran past ${doctorMsMax / 60_000} minutes and was stopped`
+      : ran.error
+        ? `${command} could not run (${ran.error.code ?? ran.error.message})`
+        : `its doctor did not say "${answered}"`;
+  return { passed: false, said: why, tail: tailOf(output) };
+}
+
+/** A chat host's check: the image its running service heard chuggy name. */
+function statusCheck(cli, file, pool) {
+  const [command, ...prefix] = cli;
+  const deadline = Date.now() + heardMsMax;
+  let output = "";
+  for (;;) {
+    const ran = run(command, [...prefix, "status", "--pool", file], { timeout: 60_000 });
+    output = redacted(`${ran.stdout}\n${ran.stderr}`, pool);
+    if (ran.error) return { passed: false, said: `${command} could not run (${ran.error.code ?? ran.error.message})` };
+    const named = /^image: chuggy names (\S+?),?(?:\s|$)/mu.exec(output)?.[1];
+    if (named?.startsWith(newRegistry)) return { passed: true, said: `its service runs on chug.gy: chuggy names its image at ${moves.registryHost[1]}` };
+    if (named?.startsWith(oldRegistry))
+      return { passed: false, said: `its running service is still on vteng.io: chuggy names its image at ${moves.registryHost[0]}`, tail: tailOf(output) };
+    // A service just restarted may not answer yet, or not have heard chuggy.
+    const waiting = named !== undefined || /^service: not running$/mu.test(output);
+    if (!waiting) break;
+    if (Date.now() > deadline)
+      return { passed: false, said: `its service named no image from chuggy in ${heardMsMax / 1000} s`, tail: tailOf(output) };
+    sleep(3_000);
+  }
+  // A status that does not say what chuggy names: an older runner's.
+  const doctored = doctorCheck(cli, file, pool);
+  if (doctored.passed) return doctored;
+  return { passed: false, said: "this runner's status does not say what image chuggy names, nor its doctor that pool.chug.gy answered", tail: tailOf(output) };
 }
 
 /** Where a value under `node` names vteng.io, by its path. */
@@ -343,13 +475,13 @@ function otherMentions() {
       found.push(`${runnerConfig} could not be read as JSON, so was not looked through`);
     }
   }
-  let signIns = [];
+  let names = [];
   try {
-    signIns = readdirSync(signInsDir);
+    names = readdirSync(signInsDir);
   } catch {
     // No sign-ins, nothing to say.
   }
-  for (const name of signIns) {
+  for (const name of names) {
     let site;
     try {
       site = decodeURIComponent(name);
@@ -358,110 +490,160 @@ function otherMentions() {
     }
     if (site.includes("vteng.io") && !site.endsWith("+access"))
       found.push(
-        `a sign-in for ${site}: sign in to https://app.chug.gy instead, then this file and its +access can be deleted`,
+        `${join(signInsDir, name)} is a sign-in for ${site}: once signed in to https://app.chug.gy, it and its +access file can be deleted`,
       );
   }
   return found;
 }
 
-// ------------------------------------------------------------------- main ---
+// ------------------------------------------------------------------ main ---
 
-/** A pool file's or service's name, cut to its start and end where long. */
-function shortName(name) {
-  return name.length <= 48 ? name : `${name.slice(0, 26)}…${name.slice(-21)}`;
+say(
+  `chuggy's move to chug.gy on ${hostname()} (${platform}) as ${userInfo().username}, ${new Date().toISOString().slice(0, 16)}Z: ${
+    apply ? "switching" : "what --apply would do, changing nothing"
+  }`,
+);
+
+const found = platform === "linux" ? linuxServices() : darwinServices();
+const services = found.services ?? [];
+const results = [];
+let attention = 0;
+
+if (found.problem !== undefined) {
+  results.push(`- the runner's services could not be read, so none is restarted or checked: ${found.problem}`);
+  attention++;
 }
 
-let files = [];
+const files = new Map();
+let listed = [];
 try {
-  files = readdirSync(poolsDir)
-    .filter((name) => name.endsWith(".json") && !name.startsWith("."))
-    .sort();
+  listed = readdirSync(poolsDir).filter((name) => name.endsWith(".json") && !name.startsWith("."));
 } catch (error) {
   if (error.code !== "ENOENT") fail(`cannot read ${poolsDir}: ${error.code ?? error.message}`);
 }
+for (const name of listed.sort()) files.set(canonical(join(poolsDir, name)), join(poolsDir, name));
+for (const service of services) {
+  if (service.pool === undefined) {
+    results.push(`- ${shortName(service.name)}: names no pool file I can read, so is left as it is`);
+    attention++;
+  } else if (!files.has(canonical(service.pool))) files.set(canonical(service.pool), service.pool);
+}
+say(`pool files: ${files.size} (${poolsDir}${files.size > listed.length ? ", and others its services name" : ""})`);
+say("");
+for (const line of results) say(line);
 
-console.log(
-  `chuggy's move to chug.gy on ${hostname()} (${platform}), ${new Date().toISOString().slice(0, 16)}Z: ${apply ? "switching" : "what --apply would do, changing nothing"}`,
-);
-console.log(`pool files: ${poolsDir}, ${files.length} of them`);
-console.log("");
-
-const lines = [];
-let attention = 0;
-for (const name of files) {
-  const file = join(poolsDir, name);
+for (const [real, file] of files) {
+  const label = shortName(basename(file));
   const read = readPool(file);
   if (read.pool === undefined) {
-    lines.push(`- ${shortName(name)}: left as it is, since it ${read.problem}`);
+    results.push(`- ${label}: left as it is, since it ${read.problem}`);
+    say(results.at(-1));
     attention++;
     continue;
   }
   const { pool } = read;
-  const what = `${pool.kind ?? "pool"} ${pool.tenant ?? "?"} ${shortName(name)}`;
-  const { changes, unexpected } = planOf(pool);
+  const what = `${pool.kind ?? "pool"} ${pool.tenant ?? "?"} ${label}`;
+  const { changes, unexpected, vteng } = planOf(pool);
   if (unexpected.length > 0) {
-    lines.push(`- ${what}: left as it is, since ${unexpected.join(" and ")}`);
-    attention++;
+    if (vteng) {
+      results.push(`- ${what}: left as it is, since ${unexpected.join(" and ")}`);
+      attention++;
+    } else results.push(`- ${what}: names neither vteng.io nor chug.gy (another site's pool), left alone`);
+    say(results.at(-1));
     continue;
   }
-  const service = platform === "linux" ? linuxService(file) : darwinService(file);
-  const serviceSaid = service === undefined ? "no service of the runner's serves it" : `service ${shortName(service.name)} (${service.state})`;
+  const serving = services.filter((service) => service.pool !== undefined && canonical(service.pool) === real);
+  const chat = pool.kind === "ChatHost";
+
   if (!apply) {
-    const chat = pool.kind === "ChatHost" ? ", which ends the chat sessions it is running" : "";
-    lines.push(
-      changes.length === 0
-        ? `- ${what}: already on chug.gy; ${serviceSaid}`
-        : `- ${what}: would switch ${changes.join(", ")} to chug.gy; ${serviceSaid}${
-            service !== undefined && !["inactive", "not loaded"].includes(service.state) ? `, which --apply restarts${chat}` : ""
-          }`,
-    );
+    const parts = [changes.length === 0 ? "already on chug.gy" : `would switch ${changes.join(", ")} to chug.gy`];
+    if (serving.length === 0) parts.push("no service of the runner's runs it");
+    for (const service of serving) {
+      const reason = restartReason(service, changes.length > 0, statSync(real).mtimeMs);
+      parts.push(
+        reason?.why !== undefined
+          ? `would restart ${shortName(service.name)} (${service.state}), since ${reason.why}${chat ? ", which ends the chat sessions it is running" : ""}`
+          : reason?.unknown
+            ? `${shortName(service.name)} is running, and when it started cannot be told`
+            : `${shortName(service.name)} is ${service.state}, left so`,
+      );
+    }
+    results.push(`- ${what}: ${parts.join("; ")}`);
+    say(results.at(-1));
     continue;
   }
-  let said;
-  if (changes.length === 0) said = "already on chug.gy";
+
+  const parts = [];
+  if (changes.length === 0) parts.push("already on chug.gy");
   else {
     for (const key of changes) pool[key] = moves[key][1];
     try {
       writePool(file, pool);
     } catch (error) {
-      lines.push(`- ${what}: NOT switched, the file could not be written (${error.code ?? error.name})`);
+      results.push(`- ${what}: NOT switched, since the file could not be written (${error.code ?? error.name})`);
+      say(results.at(-1));
       attention++;
       continue;
     }
-    said = `switched ${changes.join(", ")}`;
+    parts.push(`switched ${changes.join(", ")}`);
   }
-  let restarted = service === undefined ? "no service of the runner's serves it: start it as you do" : "";
-  if (service !== undefined)
-    restarted = `service ${shortName(service.name)} ${
-      changes.length === 0 ? `${service.state}, not restarted` : platform === "linux" ? linuxRestart(service) : darwinRestart(service)
-    }`;
-  const checked = doctor(service, file, pool);
-  if (!checked.passed || /did not restart|restarted, then/u.test(restarted)) attention++;
-  lines.push(`- ${what}: ${said}; ${restarted}; check: ${checked.passed ? checked.said : `FAILED, ${checked.said}`}`);
-  for (const line of checked.tail ?? []) lines.push(`    | ${line}`);
+  const fileMs = statSync(real).mtimeMs;
+  let needs = false;
+  let running = false;
+  if (serving.length === 0) {
+    parts.push("no service of the runner's runs it: if it runs some other way, restart it, then run this again");
+    needs = true;
+  }
+  for (const service of serving) {
+    const reason = restartReason(service, changes.length > 0, fileMs);
+    if (reason?.why !== undefined) {
+      say(`  restarting ${shortName(service.name)}, since ${reason.why} …`);
+      const restarted = platform === "linux" ? linuxRestart(service) : darwinRestart(service);
+      parts.push(`${shortName(service.name)} ${restarted.said}`);
+      if (!restarted.ok) needs = true;
+      else running = true;
+    } else if (reason?.unknown) {
+      parts.push(`${shortName(service.name)} is running, and when it started cannot be told: restart it, then run this again`);
+      needs = true;
+      running = true;
+    } else {
+      parts.push(`${shortName(service.name)} ${service.state}, not restarted`);
+      if (service.state === "running") running = true;
+    }
+  }
+  const cli = serving[0]?.cli ?? [runnerBinary];
+  let checked;
+  if (chat && !running) checked = { passed: true, said: "not running, so not checked" };
+  else {
+    say(`  checking it with its runner's ${chat ? "status" : "doctor"} …`);
+    checked = chat ? statusCheck(cli, file, pool) : doctorCheck(cli, file, pool);
+  }
+  if (!checked.passed) needs = true;
+  parts.push(`check: ${checked.passed ? checked.said : `FAILED, ${checked.said}`}`);
+  if (needs) attention++;
+  const lines = [`- ${what}: ${parts.join("; ")}`, ...(checked.tail ?? []).map((line) => `    | ${line}`)];
+  results.push(...lines);
+  for (const line of lines) say(line);
 }
-if (files.length === 0) lines.push("- no pool files: no runner or chat host is registered for this user here");
-for (const line of lines) console.log(line);
+
+if (files.size === 0) {
+  results.push(
+    `- no pool file and no service of the runner's for ${userInfo().username} here: if a runner or chat host runs on this machine, it runs as another user, and this is run as that user`,
+  );
+  attention++;
+}
 
 const others = otherMentions();
+say("");
+say("---- send Geoff everything from here down ----");
+say(`chuggy's move to chug.gy on ${hostname()} (${platform}) as ${userInfo().username}: ${apply ? "--apply" : "dry run"}`);
+for (const line of results) say(line);
 if (others.length > 0) {
-  console.log("");
-  console.log("Also naming vteng.io here, which this does not change:");
-  for (const other of others) console.log(`- ${other}`);
+  say("Also naming vteng.io here, which this does not change:");
+  for (const other of others) say(`- ${other}`);
 }
-
-console.log("");
-if (!apply) {
-  console.log(
-    attention > 0
-      ? `Nothing was changed. ${attention} of these is left as it is either way: send this output to Geoff.`
-      : "Nothing was changed. Run again with --apply to do it.",
-  );
-} else {
-  console.log(
-    attention > 0
-      ? `${attention} of these needs Geoff: send him this whole output.`
-      : "Done: every pool here is on chug.gy and answered. Send this output to Geoff.",
-  );
-}
+if (!apply)
+  say(attention > 0 ? `Nothing was changed. ${attention} of these needs Geoff whatever --apply does.` : "Nothing was changed. Run again with --apply to do it.");
+else
+  say(attention > 0 ? `${attention} of these needs Geoff.` : "Done: every pool here is on chug.gy, and its service runs it.");
 process.exit(apply && attention > 0 ? 1 : 0);
