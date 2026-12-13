@@ -120,8 +120,10 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
 ---
-# NOT SUSPENDED: it does nothing until the site or the docs build an image
-# chug.gy does not run, and fails, saying so, until the Secret is there.
+# SUSPENDED since chuggy moved to AKS, which runs this file patched
+# (cluster/aks/build-system/kustomization.yaml). Running, it does nothing
+# until the site or the docs build an image chug.gy does not run, and fails,
+# saying so, until the Secret is there.
 #
 # THE IMAGE is the worker admission's, which has the git, curl, jq, kubectl and
 # python3 the three steps need.
@@ -133,7 +135,8 @@ metadata:
   labels: { app: chug-gy-admit }
 spec:
   schedule: "*/5 * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 1

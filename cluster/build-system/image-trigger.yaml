@@ -328,9 +328,9 @@ spec:
 # release trigger's, for the reasons release-trigger.yaml gives of each value,
 # and tests/release-pipeline.py holds the two to one timing.
 #
-# NOT SUSPENDED: each minute's Job starts a build where the source holds a
-# commit the newest run did not build. Nobody is asked, and nothing is
-# deployed here: cluster/chug-gy/chug-gy.yaml names the image by digest, and
+# SUSPENDED since chuggy moved to AKS (cluster/aks/build-system). While it
+# ran, each minute's Job started a build where the source held a commit the
+# newest run did not build. Nothing is deployed here: cluster/chug-gy/chug-gy.yaml names the image by digest, and
 # chug-gy-admit.yaml writes the digest this build reports into it.
 #
 # THE FIELD IS THE LAYER'S, and README.md's "The site's image" has the
@@ -344,7 +344,8 @@ metadata:
   labels: { app: image-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
@@ -411,7 +412,8 @@ spec:
 # timing is the site's trigger's, and tests/release-pipeline.py holds the
 # triggers to one timing.
 #
-# NOT SUSPENDED, and a build deploys nothing of itself: chug-gy-admit.yaml
+# SUSPENDED since chuggy moved to AKS, as the site's is. A build deploys
+# nothing of itself: chug-gy-admit.yaml
 # admits it, as it does the site's. The field is the layer's, as the site's
 # trigger's is.
 apiVersion: batch/v1
@@ -422,7 +424,8 @@ metadata:
   labels: { app: image-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1

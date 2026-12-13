@@ -500,7 +500,8 @@ spec:
 # commit it failed on: a release that failed for a reason a person has to see
 # is not made faster by a run a minute, and the run is one `npm ci`.
 #
-# NOT SUSPENDED, and nothing is deployed by it: it releases a package other
+# SUSPENDED since chuggy moved to AKS (cluster/aks/build-system). Nothing is
+# deployed by it: it releases a package other
 # repositories install by URL. The field is the layer's, as the image
 # trigger's is.
 apiVersion: batch/v1
@@ -511,7 +512,8 @@ metadata:
   labels: { app: contract-publish-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1

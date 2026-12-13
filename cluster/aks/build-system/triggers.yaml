@@ -22,11 +22,12 @@
 # the inputs its source holds. tests/aks-build-system.py writes the first
 # two from the run files and refuses a difference.
 #
-# SUSPENDED UNTIL CUTOVER. gtr builds, publishes, reports and admits every
-# one of these today; two clusters doing it would make each GitHub release
-# twice, report each action twice, and open two admits of one worker. The
-# operator who moves chuggy to AKS sets `suspend: false` on both, in git,
-# when gtr's triggers stop (README.md, "The build system").
+# RUNNING SINCE THE CUTOVER. gtr built, published, reported and admitted
+# every one of these until chuggy moved to AKS, and its CronJobs in
+# cluster/build-system are suspended by the same commit that set
+# `suspend: false` here: two clusters doing it would make each GitHub release
+# twice, report each action twice, and open two admits of one worker
+# (README.md, "The build system").
 ---
 apiVersion: v1
 kind: Namespace
@@ -195,8 +196,8 @@ metadata:
   labels: { app: build-trigger }
 spec:
   schedule: "* * * * *"
-  # Until cutover: this file's header.
-  suspend: true
+  # Opposite gtr's: this file's header.
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
@@ -263,8 +264,8 @@ metadata:
   labels: { app: publish-trigger }
 spec:
   schedule: "* * * * *"
-  # Until cutover: this file's header.
-  suspend: true
+  # Opposite gtr's: this file's header.
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1

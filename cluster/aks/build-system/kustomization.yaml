@@ -7,7 +7,7 @@
 # patched below where AKS differs: Tekton's release, the sources in
 # cluster/flux/sources.yaml but the release registry's, and the admits. Every
 # other file is this directory's own, because what differs is how an image is
-# built and pushed, and gtr's must stay as gtr renders it until cutover
+# built and pushed, and a change here must leave gtr's render as it is
 # (tests/gtr-render-unchanged.sh).
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. runs/ holds the run files
@@ -106,8 +106,9 @@ patches:
       - op: add
         path: /spec/egress/2/to/0/ipBlock/except/-
         value: 168.63.129.16/32
-  # Suspended until cutover, as the triggers are (triggers.yaml): an admit
-  # here and gtr's would open two pull requests for one image.
+  # Running since the cutover, as the triggers are (triggers.yaml), and
+  # suspended on gtr: an admit here and gtr's would open two pull requests
+  # for one image.
   - patch: |-
       apiVersion: batch/v1
       kind: CronJob
@@ -115,7 +116,7 @@ patches:
         name: worker-admit
         namespace: chuggy-admit
       spec:
-        suspend: true
+        suspend: false
         jobTemplate:
           spec:
             template:
@@ -135,7 +136,7 @@ patches:
         name: chug-gy-admit
         namespace: chuggy-admit
       spec:
-        suspend: true
+        suspend: false
         jobTemplate:
           spec:
             template:

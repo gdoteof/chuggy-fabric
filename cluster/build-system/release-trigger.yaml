@@ -299,15 +299,16 @@ metadata:
   labels: { app: release-trigger }
 spec:
   schedule: "* * * * *"
-  # NOT SUSPENDED: each minute's Job starts a run where the two sources hold
-  # something the newest run did not release, and the two release layers
-  # apply what it publishes. Nobody is asked.
+  # SUSPENDED since chuggy moved to AKS, whose triggers do this now
+  # (cluster/aks/build-system/triggers.yaml). While it ran, each minute's Job
+  # started a run where the two sources held something the newest run did not
+  # release, and the two release layers applied what it published.
   #
   # THE FIELD IS THE LAYER'S. Set with `kubectl`, it is back to what is
   # written here at the layer's next pass, whichever way it was set.
   # README.md's "The release pipeline" has the annotation that takes this
   # object from the layer first, which is how the trigger is stopped.
-  suspend: false
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
