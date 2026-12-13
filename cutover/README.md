@@ -1038,55 +1038,31 @@ whole. Registering again would also make a second file and service beside
 the first: the file and its service are named for the owner's principal,
 which the move changed. So the file keeps its name, its credential and its
 `owner`, which the core keys the machine's containers and a chat host's
-volumes by, and only the endpoints change. On each machine:
+volumes by, and only the endpoints change.
 
-    node -e '
-    const fs = require("fs"), path = require("path"), home = require("os").homedir();
-    const config = process.platform !== "darwin" && process.env.XDG_CONFIG_HOME || path.join(home, ".config");
-    const dir = path.join(config, "chuggy/pools");
-    const moves = {
-      tokenUrl: ["https://auth.vteng.io/oauth2/token", "https://auth.chug.gy/oauth2/token"],
-      audience: ["https://chuggy.vteng.io/api", "https://app.chug.gy/api"],
-      planeUrl: ["https://chuggy-pool.vteng.io/", "https://pool.chug.gy/"],
-      registryHost: ["chuggy-registry.vteng.io", "registry.chug.gy"],
-    };
-    for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
-      const file = path.join(dir, name), pool = JSON.parse(fs.readFileSync(file, "utf8"));
-      let changed = 0;
-      for (const [key, [from, to]] of Object.entries(moves))
-        if (pool[key] === from) { pool[key] = to; changed++; }
-      if (changed) fs.writeFileSync(file, JSON.stringify(pool, null, 2) + "\n");
-      const left = Object.keys(moves).filter((key) => String(pool[key]).includes("vteng.io"));
-      console.log(left.length ? `still vteng.io in ${left.join(", ")}:` : changed ? "switched" : "nothing to change in", name);
-    }'
-
-Then restart what runs it. On Linux:
-
-    systemctl --user restart 'chuggy-linux-*'
-
-On a Mac, whose agents run in `gui/` for a member at the screen and in
-`user/` for one who is not:
-
-    for plist in ~/Library/LaunchAgents/chuggy-darwin.*.plist; do
-      agent=$(basename "$plist" .plist)
-      launchctl kickstart -k "gui/$(id -u)/$agent" 2>/dev/null || launchctl kickstart -k "user/$(id -u)/$agent"
-    done
-
-It writes over each file in place, which keeps its mode, and names any of the
-four it leaves on vteng.io, which is a question. A restarted chat host ends
-the sessions it was running. A personal runner's `doctor --pool <file>` then
-ends `plane: https://pool.chug.gy/ answered a poll`, and a chat host's
-`status --pool <file>` names its supervisor's image at `registry.chug.gy`: the
-pool plane names that host only to a bearer of the new audience. A pool's
-`chuggy-linux.service` from 0.1, not named for its file, is restarted by
-name.
+On each machine, the member, or their coding agent, follows
+[`members/README.md`](members/README.md): it runs
+[`members/switch-to-chug-gy.mjs`](members/switch-to-chug-gy.mjs), first to
+say what it would do, then with `--apply`, and the member sends its output,
+which holds no credential, to the operator. It finds the pool files in the
+pools directory and by the services chuggy-linux and chuggy-darwin wrote, and
+changes one only where each of the four keys holds its vteng.io value or its
+chug.gy one. It restarts a service running a file it switched, or one
+switched after the service started, or stopped on a failure, or on a Mac
+loaded and not running, and leaves one the member stopped; a chat host's
+restart ends its sessions. Then it checks
+each file: a personal runner's `doctor --pool <file>` ends `https://pool.chug.gy/
+answered a poll`, and a chat host's running service's `status --pool <file>`
+names its image at `registry.chug.gy`, which the pool plane names only to a
+bearer of chug.gy's audience. `tests/cutover-members.py` runs it against
+stand-ins for systemctl, launchctl, ps and the runner.
 
 A switched machine keeps its registration, so the registrations' times no
 longer say who is left. Requests to `chuggy-pool.vteng.io` and to
 `auth.vteng.io/oauth2/token` in Cloudflare's analytics per host say how many
 are, though not whose. A machine still on them at the date stops at step 1
-below, its service down for good, and the same commands start it again. If the bridge was turned off in [Ory's domain](#data-orys-domain),
-skip step 2. Then, in this order:
+below, its service down for good, and the same script starts it again. If
+the bridge was turned off in [Ory's domain](#data-orys-domain), skip step 2. Then, in this order:
 
 1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` and
    `CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS` from the pool plane's patch in
