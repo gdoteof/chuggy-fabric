@@ -14,6 +14,8 @@ what it would do, and acts only with `--apply`. Each is tested
 | `azure-postgres.sh`, `counts.sql` | the part of it that runs beside the Azure server |
 | `secrets.sh` | copies into the Key Vault each gtr value that guards moved data |
 | `hydra-clients.py` | moves the restored Hydra clients' URLs to chug.gy |
+| `principals.sh`, `principals.sql` | moves every principal in `chuggy` from gtr's issuer to AKS's |
+| `keto-principals.py` | moves every principal in Keto's relation tuples likewise |
 | `images.py`, `copy-images.sh` | list production's image digests, copy them into the Container Registry |
 | `claims.sh` | copies a volume from gtr to AKS and compares every file by sha256 |
 | `cloudflare.py` | points the names at a tunnel and redirects gtr's, by Cloudflare's API |
@@ -327,6 +329,49 @@ run on this database:
 `chuggy-migrate` is resumed in [Switch](#switch). Ory's `migrate` init
 containers run when Ory resumes below.
 
+### Data: principals
+
+chuggy names a person or an OAuth client by its issuer and subject,
+`<length of issuer>:<issuer><subject>`, for example
+`21:https://auth.vteng.io<Kratos identity>` or
+`21:https://auth.vteng.iochuggy-selector`. The issuer moves to
+`https://auth.chug.gy` ([Ory's domain](#data-orys-domain)), so every member
+signing in is `20:https://auth.chug.gy<the same identity>`. To every row
+written under the old issuer, that is a stranger: an empty workspace in
+chuggy and a refusal at the site's `/admin`. The rehearsal of 2026-12-12
+showed exactly this. Every stored principal moves, once, here. Nothing keeps
+the old issuer's name.
+
+    stamp principals
+    cutover/principals.sh aks --check     # everything, rolled back: the report
+    cutover/principals.sh aks --apply
+
+`principals.sql` (its header has the whole of it) runs in one transaction as
+`chuggy_owner`. It does the following:
+
+1. It reads every table, and every column of those naming a principal.
+2. It moves each principal that is a column's whole value: owners,
+   authorities, actors and pools, about 60,000 rows in 27 columns on
+   gtr's data of 2026-12-13. It also moves each one inside a thread's system
+   prompt.
+3. It moves the member partition (`@member-<sha256 of the principal>`) of
+   each member whose own sessions are kept in one.
+4. It leaves history as written: briefs, reports, transcripts, finished
+   invocations, and ticket definitions, whose fields are digested. Each is
+   counted in the report.
+5. It refuses, before changing anything:
+   - a column it has no rule for;
+   - both issuers' principals at once;
+   - a member partition it cannot account for;
+   - a definition naming an approver on a ticket that is not Done or Revoked.
+
+Triggers that refuse updates are held off for the transaction, and the
+foreign keys it changes are added again, which checks every row.
+
+**Whole means** it ends `every principal moved whole` and `committed`. On
+gtr's data it took 30 seconds. A second `--check` says `already moved`. Keto's
+tuples move with Ory, [below](#data-orys-domain).
+
 ### Data: secrets
 
 These are the values that guard stored data. Each must be the value the data
@@ -415,6 +460,21 @@ before anything changes. Each patch tests every field against what was read,
 and leaves the secret alone.
 
 **Whole means** it reads every client back and finds none of gtr's hosts.
+
+Then Keto's tuples ([principals](#data-principals)): chuggy's roles, and the
+site's admins, are tuples whose subject is a principal, 46 of 370 on gtr.
+
+    kubectl --context aks -n ory port-forward svc/keto-read 4466:4466 &
+    kubectl --context aks -n ory port-forward svc/keto-write 4467:4467 &
+    cutover/keto-principals.py --read http://127.0.0.1:4466 --write http://127.0.0.1:4467          # every change
+    cutover/keto-principals.py --read http://127.0.0.1:4466 --write http://127.0.0.1:4467 --apply
+
+Keto stores each string as a UUID it derives, so the tuples move through its
+API: each is deleted and inserted again with the new issuer's principal, all
+in one transactional PATCH.
+
+**Whole means** it ends `every principal moved`: none names the old issuer,
+each moved tuple is there, and the count is unchanged.
 
 What members see after the switch:
 
@@ -632,8 +692,9 @@ Every check runs at the chug.gy names, in a fresh browser profile:
 
 1. **Sign in at `https://app.chug.gy`.** You go to `id.chug.gy`, then GitHub,
    then back, signed in as your existing identity, with your existing
-   workspaces. A new identity means the `github:` credential was not found,
-   so stop.
+   workspaces and their projects. A new identity means the `github:`
+   credential was not found, so stop. An empty workspace means the principals
+   did not move ([Data: principals](#data-principals)), so stop.
 2. **An old ticket opens with its history.** Open one from before the freeze,
    with its attempts, comments and artifacts. An artifact's link tests
    `chuggy-artifacts`.
