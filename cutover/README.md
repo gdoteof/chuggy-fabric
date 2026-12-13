@@ -545,7 +545,9 @@ Copy from gtr's two registries, by port-forward, into the Container Registry:
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 <"$DIR/images.txt"
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 --apply <"$DIR/images.txt"
 
-Run it a day before as well. It leaves what is already there, so the freeze
+Run it a day before as well, `--apply` included, as late that day as the
+operator can: the cutover ran only the dry run beforehand, and copied four
+images in the freeze for it. It leaves what is already there, so the freeze
 copies only what changed since. Include the digests the database pins:
 images.py reads any text for image references, so a read-only dump of
 `chuggy`'s rows, taken without stopping anything, stands in for the freeze's.
@@ -992,8 +994,10 @@ before thawing gtr. This is not scripted, and has not been rehearsed:
 
 ## After
 
-Once AKS has run a week and a daily copy has restored in a rehearsal
-([Restoring](../README.md#restoring)):
+gtr is not kept as a fallback: from 2026-12-13 there is no going back to
+it, and nothing below waits on it. What becomes of the box is its operator's
+call. The daily copy is the way back now, so rehearse its restore
+([Restoring](../README.md#restoring)) soon after the cutover, then:
 
 - **Stop on gtr:**
   - the layers suspended at the freeze stay suspended, and their Deployments
@@ -1003,12 +1007,6 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
   - its tunnel's routes for the moved names can go from
     `chuggy.tunnel.hostnames` in `hosts/gtr/default.nix` (a host change, by
     its own approval).
-- **Keep on gtr, as the fallback, for at least 30 days** (the daily copies'
-  retention):
-  - `postgres-0` and its data;
-  - the claims, including `chuggy-dumps`;
-  - both registries;
-  - every Secret.
 - **Then:**
   - remove `https://id.vteng.io/...` and the other vteng.io callbacks from the
     Apps;
@@ -1017,31 +1015,55 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
     bridge below is removed: its last step runs `cloudflare.py switch`, which
     writes them all again. AKS's tunnel routes for them go with
     `hosts.SERVED`, and `aks-entry-point` follows;
-  - delete `$DIR` and `$DIR.times` once the downtime figures are recorded.
-    First keep, for the bridge below, the time `$DIR.times` gives `dns`.
+  - delete `$DIR` and `$DIR.times` once the downtime figures are recorded
+    ([Downtime](#downtime)).
 
 **Then remove the bridge for runners and chat hosts registered on gtr**
 ([Switch](#switch), step 5). It is temporary. It keeps an old audience valid
 at the pool plane and an issuer path served under a name that otherwise only
-redirects. Remove it once no registration made before the cutover still
-polls. As AKS's Postgres administrator, as in [Verify](#verify):
+redirects. Remove it on 2026-12-18, the date its members were given.
 
-    cutover/aks-psql.sh aks <<'SQL'
-    SET default_transaction_read_only = on;
-    SET ROLE chuggy_owner;
-    SELECT 'runner', owner, client_id, registered_at, last_polled_at FROM personal_runner
-     WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
-    UNION ALL
-    SELECT 'chat host', owner, client_id, registered_at, last_polled_at FROM chat_host
-     WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
-    ORDER BY 5 DESC;
-    SQL
+**Members switch their machines in place**, not by registering again. A
+machine's pool file holds the four endpoints the bridge serves, and its
+client's credential is good on AKS as it stands, since Hydra's database moved
+whole. Registering again would also make a second file and service beside
+the first: the file and its service are named for the owner's principal,
+which the move changed. So the file keeps its name, its credential and its
+`owner`, which the core keys the machine's containers and a chat host's
+volumes by, and only the endpoints change. On each machine:
 
-Ask the owner of each row listed to re-register, and wait until the query
-lists none. A machine that polled less often than that stops when it next
-starts, and its member re-registers then. If the bridge was turned off in
-[Ory's domain](#data-orys-domain), skip the query and step 2. Then, in this
-order:
+    node -e '
+    const fs = require("fs"), path = require("path");
+    const dir = path.join(require("os").homedir(), ".config/chuggy/pools");
+    const moves = {
+      tokenUrl: ["https://auth.vteng.io/oauth2/token", "https://auth.chug.gy/oauth2/token"],
+      audience: ["https://chuggy.vteng.io/api", "https://app.chug.gy/api"],
+      planeUrl: ["https://chuggy-pool.vteng.io/", "https://pool.chug.gy/"],
+      registryHost: ["chuggy-registry.vteng.io", "registry.chug.gy"],
+    };
+    for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+      const file = path.join(dir, name), pool = JSON.parse(fs.readFileSync(file, "utf8"));
+      let changed = 0;
+      for (const [key, [from, to]] of Object.entries(moves))
+        if (pool[key] === from) { pool[key] = to; changed++; }
+      if (changed) fs.writeFileSync(file, JSON.stringify(pool, null, 2) + "\n");
+      console.log(changed ? "switched" : "nothing to change in", name);
+    }'
+    systemctl --user try-restart 'chuggy-linux-*'                       # Linux
+    launchctl list | awk '/chuggy-darwin\./{print $3}' |
+      while read -r agent; do launchctl kickstart -k "gui/$(id -u)/$agent"; done   # Mac
+
+It writes over each file in place, which keeps its mode. `doctor --pool <file>`
+then ends `plane: https://pool.chug.gy/ answered a poll`, and a chat host's
+`status` names its supervisor's image at `registry.chug.gy`: the pool plane
+names that host only to a bearer of the new audience.
+
+A switched machine keeps its registration, so the registrations' times no
+longer say who is left. Requests to `chuggy-pool.vteng.io` and to
+`auth.vteng.io/oauth2/token` in Cloudflare's analytics per host do. A machine
+still on them at the date stops at step 1 below, and the same commands start
+it again. If the bridge was turned off in [Ory's domain](#data-orys-domain),
+skip step 2. Then, in this order:
 
 1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` and
    `CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS` from the pool plane's patch in
@@ -1073,25 +1095,30 @@ Only then can `auth.vteng.io`'s redirect rule go with the other five.
 ## Downtime
 
 The window runs from `stamp freeze` to the last check in Verify. The
-rehearsal of 2026-12-12 measured the middle column from `$DIR.times`. It
-froze gtr for 1 h 34 min in all. That includes the return, and the
-investigation that found the principals ([Data: principals](#data-principals)).
+rehearsal of 2026-12-12 and the cutover of 2026-12-13 measured their columns
+from `$DIR.times`, each step from its stamp to the next. The rehearsal froze
+gtr for 1 h 34 min in all. That includes the return, and the investigation
+that found the principals ([Data: principals](#data-principals)). The
+cutover froze gtr at 02:38:57 and had AKS serving at about 03:26.
 
-| Step | Expected | Rehearsal | What it depends on |
-|---|---|---|---|
-| Freeze | 5–20 min | 1 min | running attempts ending, bounded by the operator; none were running |
-| Postgres dump | 5–10 min | 3.5 min | `chuggy`'s size (1.7 GB); the counts run twice |
-| Empty, setup Jobs | 3–5 min | 0.5 min | the three Jobs |
-| Restore | 5–15 min | 5.4 min | `chuggy`'s size, one transaction each |
-| Secrets, External Secrets | 2–5 min | 1.8 min | |
-| Ory, clients, Keto | 2–5 min | 2.1 min | |
-| Images | 1–10 min | within 41 min, with volumes | only what changed since the day-before copy, which the rehearsal had not made ([Data: images](#data-images)) |
-| Volumes | 15–30 min | within 41 min, with images | 7.3 GB of artifacts staged on the operator's disk, hashed on both sides. In the rehearsal `chuggy-artifacts` ran beside the restore and the steps after it, for 25 min. Two of the other three were cut short and copied again, which is what led to staging |
-| Principals | 1–3 min | not run then | one transaction over `chuggy` (30 s on a copy), and one member's directory renamed |
-| Switch commit, resume, migrate | 10–15 min | 14 min | Flux's interval; the migration. The rehearsal made no commit, and its servers waited on `auth.chug.gy` |
-| DNS, servers start | 5–10 min | 4 min | Cloudflare's propagation, proxied; the restart and every layer Ready |
-| Verify | 15 min | stopped at check 1 | a worker node from none |
-| **Total** | **70–145 min** | 74 min to Verify | about 90 min with the principals and a full Verify, if images and volumes again overlap the steps before them |
+| Step | Expected | Rehearsal | Cutover | What it depends on |
+|---|---|---|---|---|
+| Freeze | 5–20 min | 1 min | 0.8 min | running attempts ending, bounded by the operator; none were running |
+| Postgres dump | 5–10 min | 3.5 min | 1.5 min | `chuggy`'s size (1.7 GB); the counts run twice |
+| Empty, setup Jobs | 3–5 min | 0.5 min | 2.8 min | the three Jobs |
+| Restore | 5–15 min | 5.4 min | 4.1 min | `chuggy`'s size, one transaction each |
+| Secrets, External Secrets | 2–5 min | 1.8 min | 2.1 min | |
+| Ory, clients, Keto | 2–5 min | 2.1 min | 1.8 min | |
+| Images | 1–10 min | within 41 min, with volumes | within 24.5 min, with volumes | only what changed since the day-before copy, which the rehearsal had not made and the cutover had not applied ([Data: images](#data-images)) |
+| Volumes | 15–30 min | within 41 min, with images | began beside the restore, done within the images' 24.5 min | 7.3 GB of artifacts staged on the operator's disk, hashed on both sides. In the rehearsal `chuggy-artifacts` ran beside the restore and the steps after it, for 25 min. Two of the other three were cut short and copied again, which is what led to staging |
+| Principals | 1–3 min | not run then | 4.2 min | one transaction over `chuggy` (30 s on a copy), and one member's directory renamed |
+| Switch commit, resume, migrate | 10–15 min | 14 min | 2.1 min | Flux's interval; the migration. The rehearsal made no commit, and its servers waited on `auth.chug.gy`. The cutover's commit merged at 03:22:26, inside this step |
+| DNS, servers start | 5–10 min | 4 min | about 3 min | Cloudflare's propagation, proxied; the restart and every layer Ready |
+| Verify | 15 min | stopped at check 1 | about an hour, ticket 1205 merging at 03:33 | a worker node from none; the cutover left check 4 for later |
+| **Total** | **70–145 min** | 74 min to Verify | 47 min to servers ready | about 90 min with the principals and a full Verify, if images and volumes again overlap the steps before them |
+
+About 10 of the cutover's 24.5 minutes of images were four images the
+day-before copy had listed and not copied.
 
 The rehearsal's 41 minutes run from `stamp images` to `stamp resume`, and
 also hold the re-run copies. The two steps are not timed apart.
