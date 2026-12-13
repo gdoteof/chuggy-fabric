@@ -56,6 +56,9 @@ import hosts  # noqa: E402
 API = "https://api.cloudflare.com/client/v4"
 PHASE = "http_request_dynamic_redirect"
 REF = "chuggy-cutover-"
+# A write that failed may have left some names changed: every run reads each
+# name and the rules afresh and makes only what differs.
+RERUN = "; whether it applied is unknown, and what came before it stands: run again, which makes what is left"
 
 
 class Cloudflare:
@@ -73,7 +76,10 @@ class Cloudflare:
         except urllib.error.HTTPError as error:
             if error.code == 404 and method == "GET":
                 return None
-            sys.exit(f"cloudflare.py: {method} {path}: {error.code} {error.read().decode()[:500]}")
+            sys.exit(f"cloudflare.py: {method} {path}: {error.code} {error.read().decode()[:500]}"
+                     + RERUN * (method != "GET"))
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"cloudflare.py: {method} {path}: no answer ({error})" + RERUN * (method != "GET"))
 
     def zone(self, name):
         found = self.call("GET", f"/zones?name={urllib.parse.quote(name)}")
@@ -94,7 +100,12 @@ def target(uuid):
 
 
 def desired(mode, aks, gtr):
-    """{name: tunnel target or None to delete}, and whether the redirects are wanted."""
+    """{name: tunnel target or None to delete}, and whether the redirects are wanted.
+
+    Rollback returns each redirected name to gtr's tunnel only where it is on
+    AKS's (main() skips the rest unread for refusal): the switch moves those
+    with served paths, and one whose served path has since been removed from
+    hosts.py keeps its record on AKS's tunnel."""
     chug = [n for n in hosts.CHUG_GY if n not in hosts.SITE]
     if mode == "rehearse":
         return {n: aks for n in hosts.CHUG_GY}, None
@@ -160,6 +171,10 @@ def main():
     for name, want in sorted(names.items()):
         zone = zones[zone_of(name)]
         found = cf.records(zone, name)
+        if (args.mode == "rollback" and name in hosts.REDIRECTED and name not in hosts.SERVED
+                and not any(r["type"] == "CNAME" and r["content"] == aks for r in found)):
+            names.pop(name)
+            continue
         others = [r for r in found if r["type"] in ("A", "AAAA")
                   or (r["type"] == "CNAME" and r["content"] not in (aks, gtr))]
         if others:

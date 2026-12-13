@@ -609,6 +609,14 @@ for repository in RELEASE_IMAGES:
     for image in sorted(set(named) - {wanted}):
         refuse(f"the release layers run {image}, not {wanted}")
 
+def served_names():
+    """cutover/hosts.py's SERVED: the vteng.io names AKS goes on serving."""
+    spec = importlib.util.spec_from_file_location("served_hosts", ROOT / "cutover" / "hosts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.SERVED
+
+
 WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node-role": "worker"})
 # The pool plane also accepts a token for gtr's audience, which a runner or
 # chat host registered on gtr goes on asking for through the cutover's bridge
@@ -655,15 +663,26 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                         refuse(f"{where} is not given {WORKER_NODE_SELECTOR[0]} {json.dumps(WORKER_NODE_SELECTOR[1])}")
                     given = [e for e in given if e.get("name") != WORKER_NODE_SELECTOR[0]]
                 if workload == ("Deployment", "chuggy-pool-plane") and field == "containers":
-                    for variable, gtrs in ((FORMER_AUDIENCES, "CHUG_POOL_PLANE_OIDC_AUDIENCE"),
-                                           (FORMER_IMAGE_HOSTS, "CHUG_POOL_PLANE_IMAGE_HOSTS")):
-                        former = [
-                            {"name": variable, "value": e.get("value")}
-                            for e in container.get("env") or []
-                            if e.get("name") == gtrs
-                        ]
-                        if not former or [e for e in given if e.get("name") == variable] != former:
-                            refuse(f"{where} is not given {variable}, gtr's {gtrs}")
+                    # What a registration made on gtr holds is what gtr's
+                    # API answered it: its audience and its registry host.
+                    gtr_api = {
+                        e["name"]: e.get("value")
+                        for d in gtr_release("chuggy")
+                        if d.get("kind") == "Deployment" and d["metadata"]["name"] == "chuggy-api"
+                        for e in pod_spec(d)["containers"][0].get("env") or []
+                    }
+                    registry = gtr_api.get("CHUG_API_POOL_REGISTRY_HOST")
+                    if registry not in served_names():
+                        refuse(f"gtr's pool registry host {registry} is not one AKS serves (cutover/hosts.py SERVED)")
+                    for variable, value in (
+                        (FORMER_AUDIENCES, gtr_api.get("CHUG_API_OIDC_AUDIENCE")),
+                        (FORMER_IMAGE_HOSTS, json.dumps({"registry.chuggy.internal": registry}, separators=(",", ":"))),
+                    ):
+                        named = [e for e in given if e.get("name") == variable]
+                        if len(named) != 1 or (json.loads(named[0].get("value") or "null")
+                                               if variable == FORMER_IMAGE_HOSTS else named[0].get("value")) != (
+                                json.loads(value) if variable == FORMER_IMAGE_HOSTS else value):
+                            refuse(f"{where} is not given {variable} for what gtr's API registered: {value}")
                         given = [e for e in given if e.get("name") != variable]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"

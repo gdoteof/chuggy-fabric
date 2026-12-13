@@ -46,7 +46,8 @@ THE CASES:
   hosts.py says, read back, the rehearsal every chug.gy name, the site's
   included, and no vteng.io one; the switch's redirects are 308s keeping path and
   query, but for the paths hosts.SERVED_PATHS names, whose name the switch
-  points at AKS's tunnel; the rollback returns every redirected name to gtr's;
+  points at AKS's tunnel; the rollback returns each redirected name on AKS's
+  tunnel to gtr's, and neither refuses nor changes one that is not;
   the rules are written before any name, so a refused rule changes none; a
   rule that is not the cutover's is kept through both; each is a
   no-op run twice; a name holding an A record is refused before anything
@@ -648,8 +649,16 @@ def cloudflare_cases():
     # A redirected name on AKS's tunnel goes back to gtr's too, whether or not
     # hosts.SERVED_PATHS names it (now: it may not, once the bridge is gone).
     next(r for r in Cloudflare.records if r["name"] == "grafana.vteng.io")["content"] = A
+    # One the switch never moved, holding what the cutover would refuse, is
+    # left as it is: a rollback in a hurry is not stopped by a name it need
+    # not touch.
+    headlamp = next(r for r in Cloudflare.records if r["name"] == "headlamp.vteng.io")
+    headlamp.update(type="A", content="192.0.2.50")
     done = cf("rollback", "--apply")
     check(done.returncode == 0, f"rollback: {done.stderr}")
+    check(headlamp["type"] == "A" and headlamp["content"] == "192.0.2.50",
+          "rollback leaves a redirected name that is not on AKS's tunnel as it is")
+    headlamp.update(type="CNAME", content=G)
     for name in hosts.CHUG_GY:
         check(cname(name) == (G if name in hosts.SITE else None), f"rollback: {name} -> {cname(name)}")
     for name in hosts.MOVED:

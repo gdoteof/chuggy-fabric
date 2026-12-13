@@ -20,6 +20,7 @@ what it would do, and acts only with `--apply`. Each is tested
 | `claims.sh` | copies a volume from gtr to AKS and compares every file by sha256 |
 | `cloudflare.py` | points the names at a tunnel and redirects gtr's, by Cloudflare's API |
 | `trigger-once.sh` | runs one line of AKS's suspended triggers, for the first release |
+| `aks-psql.sh` | runs SQL against AKS's Postgres as its administrator, from a pod |
 | `hosts.py` | the names: gtr's, AKS's, and what each vteng.io name becomes |
 
 Throughout, `gtr` and `aks` are kubectl contexts for the two clusters,
@@ -440,6 +441,12 @@ stays beside `https://app.chug.gy/api`.
 **Whole means** it reads every client back and finds none of gtr's hosts but
 those former audiences, and ends saying how many machines keep one.
 
+**If AKS's release lacks ticket 1204** ([Before](#before), item 2), turn the
+bridge off here, before DNS lets any old registration ask for a token
+([Switch](#switch), step 5):
+
+    cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences --apply
+
 Then Keto's tuples ([principals](#data-principals), below): chuggy's
 roles, and the site's admins, are tuples whose subject is a principal, 46 of
 370 on gtr.
@@ -689,8 +696,10 @@ with `fetch failed` and the `chuggy` layer stayed unready until the DNS step.
 Every chug.gy name, `chug.gy` and `www.chug.gy` included, becomes a proxied
 CNAME to `<chuggy-production UUID>.cfargotunnel.com` (the UUID, not the name:
 ["Ingress"](../README.md#ingress)). It refuses an A/AAAA record or a foreign
-CNAME on any of them, and reads each back. Then, with `auth.chug.gy`
-resolving, the servers start:
+CNAME on any of them, and reads each back. It writes the redirect rules
+first, so a refused rule changes nothing; if it stops after that, part-way
+through the records, run it again: it reads every name afresh and makes what
+is left. Then, with `auth.chug.gy` resolving, the servers start:
 
     kubectl --context aks -n chuggy rollout restart deploy  # those that read discovery at start-up
     kubectl --context aks -n chuggy rollout status deploy --timeout=15m
@@ -790,13 +799,14 @@ registration made on gtr working on AKS:
 - A release without either ticket ignores its variable.
 
 **With both changes in AKS's release** ([Before](#before), item 2), nobody has
-to re-register at the switch. **Without both**, turn the bridge off at the
-switch, so a registration made on gtr is refused a token and takes no job.
-With Hydra's admin port forwarded as in [Ory's domain](#data-orys-domain):
-
-    cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences --apply
-
-Then every member re-registers at the switch.
+to re-register at the switch. **Without both**, the bridge was turned off in
+[Ory's domain](#data-orys-domain), before DNS, so a registration made on gtr
+is refused a token and takes no job, and every member re-registers at the
+switch. Turning it off later is slower to bite: a token Hydra has already
+issued stays good for its 15 minutes, since the pool plane checks it offline.
+The immediate lever then is removing both of the pool plane's `FORMER_*`
+variables ([After](#after), step 1), which refuses every such token as soon
+as the pool plane rolls.
 
 A member re-registers with their runner package's own register command, as it
 was first registered, giving `--api https://app.chug.gy` and a token minted
@@ -875,12 +885,14 @@ step 5), unless step 5 turned it off:
   header names, and has none by that name. Any other path there, such as
   `/.well-known/openid-configuration`, still answers 308.
 - It polls: its `personal_runner.last_polled_at` advances past the switch.
-  Read it as AKS's Postgres administrator, in the pod `postgres.sh restore`
-  starts in `postgres-setup` (its dry run prints the `kubectl run`):
+  Read it as AKS's Postgres administrator:
 
-      psql -XA -v ON_ERROR_STOP=1 --dbname=chuggy --command='SET ROLE chuggy_owner' --command="
-        SELECT client_id, registered_at, last_polled_at FROM personal_runner
-         WHERE registered_at < '<stamp dns>' AND last_polled_at > '<stamp dns>'"
+      cutover/aks-psql.sh aks <<'SQL'
+      SET default_transaction_read_only = on;
+      SET ROLE chuggy_owner;
+      SELECT client_id, registered_at, last_polled_at FROM personal_runner
+       WHERE registered_at < '<stamp dns>' AND last_polled_at > '<stamp dns>';
+      SQL
 
   `<stamp dns>` is the time `$DIR.times` gives `dns`. Each runner registered
   on gtr and left running is listed. An empty list, while such a runner is
@@ -889,8 +901,8 @@ step 5), unless step 5 turned it off:
   redirected.
 - It takes a job and pulls the job's image, and a chat host registered on gtr
   starts a session. A pull refused for want of a token means the release
-  lacks ticket 1204 (step 5). Then turn the bridge off as step 5 says, and
-  have members re-register now.
+  lacks ticket 1204 (step 5). Then turn the bridge off as step 5 says, by
+  the pool plane's variables first, and have members re-register now.
 
 ## Rollback
 
@@ -987,23 +999,24 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
     writes them all again. AKS's tunnel routes for them go with
     `hosts.SERVED`, and `aks-entry-point` follows;
   - delete `$DIR` and `$DIR.times` once the downtime figures are recorded.
-    First keep, for the bridge below, the time `$DIR.times` gives `dns` and
-    the `kubectl run` that `postgres.sh restore`'s dry run prints.
+    First keep, for the bridge below, the time `$DIR.times` gives `dns`.
 
 **Then remove the bridge for runners and chat hosts registered on gtr**
 ([Switch](#switch), step 5). It is temporary. It keeps an old audience valid
 at the pool plane and an issuer path served under a name that otherwise only
 redirects. Remove it once no registration made before the cutover still
-polls. As AKS's Postgres administrator, in the pod from the `kubectl run`
-kept above, as in [Verify](#verify):
+polls. As AKS's Postgres administrator, as in [Verify](#verify):
 
-    psql -XA -v ON_ERROR_STOP=1 --dbname=chuggy --command='SET ROLE chuggy_owner' --command="
-      SELECT 'runner', owner, client_id, registered_at, last_polled_at FROM personal_runner
-       WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
-      UNION ALL
-      SELECT 'chat host', owner, client_id, registered_at, last_polled_at FROM chat_host
-       WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
-      ORDER BY 5 DESC"
+    cutover/aks-psql.sh aks <<'SQL'
+    SET default_transaction_read_only = on;
+    SET ROLE chuggy_owner;
+    SELECT 'runner', owner, client_id, registered_at, last_polled_at FROM personal_runner
+     WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
+    UNION ALL
+    SELECT 'chat host', owner, client_id, registered_at, last_polled_at FROM chat_host
+     WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
+    ORDER BY 5 DESC;
+    SQL
 
 Ask the owner of each row listed to re-register, and wait until the query
 lists none. A machine that polled less often than that stops when it next
@@ -1022,16 +1035,18 @@ the switch, skip the query and step 2. Then, in this order:
        cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences --apply
 
    It ends `and no machine its former audience`.
-3. Remove the served path. Delete `SERVED_PATHS`' entry in
+3. Remove the served path. On a branch, delete `SERVED_PATHS`' entry in
    `cutover/hosts.py`, and the two `auth.vteng.io` rules in
-   `cluster/aks/tunnel/config.yaml` with their comments, and merge. Then
-   rewrite `auth.vteng.io`'s redirect rule without its exception:
+   `cluster/aks/tunnel/config.yaml` with their comments. From that branch,
+   before merging it, rewrite `auth.vteng.io`'s redirect rule without its
+   exception, so `/oauth2/token` answers 308 before the tunnel stops routing
+   it:
 
        cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>          # the one rule
        cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
 
-   `/oauth2/token` there then answers 308 too. The name's record stays on
-   AKS's tunnel, which no longer routes it.
+   Then merge. The name's record stays on AKS's tunnel, which no longer
+   routes it.
 
 Only then can `auth.vteng.io`'s redirect rule go with the other five.
 

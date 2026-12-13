@@ -213,6 +213,10 @@ def main():
               " until --drop-former-audiences")
     else:
         print("# every client names chug.gy hosts" + ("" if keep else ", and no machine its former audience"))
+        if keep:
+            machines = sum(1 for c in after if machine(c))
+            print(f"hydra-clients: warning: none of the {machines} machine clients keeps a former audience, so no"
+                  " runner or chat host registered on gtr will be issued a token", file=sys.stderr)
 
 
 if __name__ == "__main__":
