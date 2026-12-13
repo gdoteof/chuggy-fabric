@@ -27,13 +27,14 @@ let
   '';
   # Azure's server has two extensions of its own in `postgres`, `azure` and
   # `pgaadauth`, which a PostgreSQL elsewhere does not. The source server here
-  # has two of those names, which do nothing; the restore's scratch server is
-  # the plain one on PATH, which has neither.
+  # has extensions of those names, each making one function, and a third,
+  # `not_azure`; the restore's scratch server is the plain one on PATH, which
+  # has none of them.
   azureExtensions = pkgs.runCommand "azure-extensions-stand-in" { } ''
     dir=$out/share/postgresql/extension
     mkdir -p "$dir"
-    for name in azure pgaadauth; do
-      printf '%s\n' "comment = 'stands in for Azure extension $name'" "default_version = '1.0'" \
+    for name in azure pgaadauth not_azure; do
+      printf '%s\n' "comment = 'a stand-in extension, $name'" "default_version = '1.0'" \
         "schema = pg_catalog" "relocatable = false" >"$dir/$name.control"
       echo "CREATE FUNCTION pg_catalog.''${name}_stand_in() RETURNS int LANGUAGE sql AS 'SELECT 1';" \
         >"$dir/$name--1.0.sql"

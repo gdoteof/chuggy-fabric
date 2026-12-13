@@ -14,9 +14,8 @@
 # given, and age refuses a byte changed after encryption; it holds a finished
 # dump; every role it creates is restored, and each database restores with its
 # owners and grants, in one transaction, stopping at the first error, less
-# Azure's own extensions (below), which it names; every
-# table the archive carries data for is there; and the copy holds at least one
-# row.
+# Azure's own extensions and their comments (below); every table the archive
+# carries data for is there; and the copy holds at least one row.
 #
 # NONE OF THIS SAYS WHO WROTE THE COPY. age does not authenticate its sender,
 # the recipients are public, and the R2 credential can upload: a copy planted
@@ -93,9 +92,9 @@ while read -r role; do
 done < <(sed -n 's/^CREATE ROLE \([A-Za-z0-9_]*\);$/\1/p' "$plain/globals.sql")
 
 # Azure's own extensions, which Azure installs in `postgres` and a server
-# elsewhere does not have. Nothing of chuggy's or Ory's uses them, so each is
-# left out of the restore with its comment, and named. Any other extension
-# the scratch server lacks fails the run.
+# elsewhere does not have. Nothing of chuggy's or Ory's uses them, so either,
+# in any database, is left out of the restore with its comment, and named.
+# Any other extension the scratch server lacks fails the run.
 azure_extensions="azure pgaadauth"
 
 rows=0
@@ -104,7 +103,6 @@ for database in "${databases[@]}"; do
   createdb -- "$scratch"
   toc=$(pg_restore --list "$plain/$database.dump")
   list="$SCRATCH_DIR/$database.list"
-  : >"$list"
   left_out=$(awk -v azure="$azure_extensions" -v list="$list" '
     BEGIN { n = split(azure, names, " "); for (i = 1; i <= n; i++) own[names[i]] = 1 }
     $4 == "EXTENSION" && $5 == "-" && ($6 in own) { print $6; next }

@@ -37,8 +37,9 @@ holds two databases owned by other roles, one with a grant to a third, and
 shaped as kasofsk/chuggy makes it: its three columns, under row-level
 security with policies for two other roles, and rows. `postgres` holds
 extensions named as Azure's own are, `azure` and `pgaadauth`, from
-$SOURCE_POSTGRES, the source server's binaries; the scratch server the
-restore starts is the PostgreSQL on PATH, which has neither.
+$SOURCE_POSTGRES, the source server's binaries, which also have a third,
+`not_azure`; the scratch server the restore starts is the PostgreSQL on PATH,
+which has none of them.
 
 THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID
@@ -79,6 +80,8 @@ THE CASES:
 - a whole, decryptable copy planted under a name for a time to come, or
   under a past day's, fails the rehearsal at the download, and one named for
   a time to come fails it at the restore as well, when the download lets it by;
+- an extension the scratch server lacks that is not one of Azure's two fails
+  the rehearsal, naming it;
 - a report the Logs Ingestion API answers 503, and then drops the connection
   on without an answer, is sent a third time and the run holds; one it
   refuses with 403 fails the run.
@@ -952,6 +955,19 @@ def cases(endpoint):
     ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
     if ok or "cannot report the copy" not in output or len(Azure.sends) != 1:
         report(case, f"a report refused with 403 did not fail the run once ({len(Azure.sends)} sends):\n{output}")
+
+    case = "another missing extension"
+    time.sleep(1.1)
+    reset_azure()
+    postgres("CREATE EXTENSION not_azure;", database="kratos")
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+    if not ok:
+        report(case, f"the backup failed:\n{output}")
+    else:
+        ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+        if ok or 'extension "not_azure" is not available' not in output:
+            report(case, f"an extension the scratch server lacks, not Azure's, did not fail the rehearsal:\n{output}")
+    postgres("DROP EXTENSION not_azure;", database="kratos")
 
 
 main()
