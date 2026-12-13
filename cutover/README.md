@@ -101,10 +101,10 @@ Each of these holds before the cutover is scheduled:
    AKS the same way and compare again.
 
    **For the bridge in [Switch](#switch) step 5, the release also carries
-   both chuggy changes that step names.** For ticket 1203's, merged as
-   `32acdd33bbb11fca69431e15444b666ba76b9322`:
+   both chuggy changes that step names**, tickets 1203 and 1204. The second
+   merged as `276d11c18db723ddb782b865a9881a822a96e9e3`, after the first:
 
-       git -C <a clone of kasofsk/chuggy> merge-base --is-ancestor 32acdd33bbb11fca69431e15444b666ba76b9322 "$(commit aks)"
+       git -C <a clone of kasofsk/chuggy> merge-base --is-ancestor 276d11c18db723ddb782b865a9881a822a96e9e3 "$(commit aks)"
 
    Without both, step 5 says what to do instead.
 3. **The 1176 daily off-Azure copy has run.** `kubectl --context aks -n
