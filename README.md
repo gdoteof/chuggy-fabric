@@ -2562,7 +2562,14 @@ the account. The `postgres-backup` layer keeps a copy outside it, daily at
    without their passwords, which are the vault's. `postgres_backup` is a
    role of its own, which [`postgres-setup`](#what-differs-from-k3s) makes: a
    member of `pg_read_all_data` with CONNECT on every database, and no
-   superuser. A table it cannot read fails the run, naming it.
+   superuser. A table it cannot read fails the run, naming it, and one under
+   row-level security is such a table: `pg_read_all_data` does not bypass a
+   policy, and `--enable-row-security`, which would dump only the rows a
+   policy shows it, is not passed. `chuggy`'s `service_lease` is the one
+   exception, dumped without its rows: they say which process of the
+   scheduler and of the finalizer may act, for seconds, and the processes a
+   restore starts take the leases again. A column beyond the lease's three
+   fails the run instead (`dump.sh` says more).
 2. `encrypt` tars them and encrypts the tar with age to every key in
    `cluster/aks/postgres-backup/recipients.txt`, and removes the plaintext.
 3. `upload` writes it to the R2 bucket `chuggy-postgres-backups` as
