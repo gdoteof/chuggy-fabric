@@ -35,7 +35,11 @@ superuser, so a table it could not read on Azure fails here too. The server
 holds two databases owned by other roles, one with a grant to a third, and
 `azure_sys`, which the backup must not dump. `chuggy` holds `service_lease`
 shaped as kasofsk/chuggy makes it: its three columns, under row-level
-security with policies for two other roles, and rows.
+security with policies for two other roles, and rows. `postgres` holds
+extensions named as Azure's own are, `azure` and `pgaadauth`, from
+$SOURCE_POSTGRES, the source server's binaries, which also have a third,
+`not_azure`; the scratch server the restore starts is the PostgreSQL on PATH,
+which has none of them.
 
 THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID
@@ -66,8 +70,8 @@ THE CASES:
   scope in exchange for the service account's: the object's key and its size
   in bytes;
 - the rehearsal restores it, waiting for an identity that arrives late,
-  restores every database but Azure's with every row, removes the identity,
-  and says it held;
+  restores every database but Azure's with every row, leaving out Azure's
+  own two extensions and saying so, removes the identity, and says it held;
 - an identity that is not a recipient's, no identity, a newest copy that has
   been tampered with, and a newest copy older than the manifest allows each
   fail the rehearsal;
@@ -76,6 +80,8 @@ THE CASES:
 - a whole, decryptable copy planted under a name for a time to come, or
   under a past day's, fails the rehearsal at the download, and one named for
   a time to come fails it at the restore as well, when the download lets it by;
+- an extension the scratch server lacks that is not one of Azure's two fails
+  the rehearsal, naming it;
 - a report the Logs Ingestion API answers 503, and then drops the connection
   on without an answer, is sent a third time and the run holds; one it
   refuses with 403 fails the run.
@@ -122,6 +128,7 @@ import yaml
 ROOT = Path(sys.argv[1]).resolve()
 SAMPLE = Path(sys.argv[2]).resolve()
 WORK = Path(sys.argv[3]).resolve()
+SOURCE_POSTGRES = Path(os.environ["SOURCE_POSTGRES"])
 LAYER = ROOT / "cluster" / "aks" / "postgres-backup"
 DISABLED = "kustomize.toolkit.fluxcd.io/substitute"
 RETENTION_SECONDS = 30 * 24 * 3600
@@ -395,12 +402,12 @@ def start_server():
     pwfile = WORK / "pwfile"
     pwfile.write_text(BOOTSTRAP_PASSWORD + "\n")
     subprocess.run(
-        ["initdb", "--pgdata", str(data), "--username", BOOTSTRAP, "--pwfile", str(pwfile),
+        [str(SOURCE_POSTGRES / "initdb"), "--pgdata", str(data), "--username", BOOTSTRAP, "--pwfile", str(pwfile),
          "--auth", "scram-sha-256", "--no-locale", "--encoding", "UTF8"],
         check=True, stdout=subprocess.DEVNULL,
     )
     subprocess.run(
-        ["pg_ctl", "--pgdata", str(data), "--log", str(WORK / "server.log"), "--wait",
+        [str(SOURCE_POSTGRES / "pg_ctl"), "--pgdata", str(data), "--log", str(WORK / "server.log"), "--wait",
          "-o", f"-c listen_addresses= -c unix_socket_directories={SOCKET} -c port={PORT}", "start"],
         check=True, stdout=subprocess.DEVNULL,
     )
@@ -415,6 +422,8 @@ def start_server():
         CREATE DATABASE chuggy OWNER chuggy_owner;
         CREATE DATABASE kratos OWNER kratos;
         CREATE DATABASE azure_sys;
+        CREATE EXTENSION azure;
+        CREATE EXTENSION pgaadauth;
     """)
     postgres("""
         SET ROLE chuggy_owner;
@@ -436,7 +445,7 @@ def start_server():
 
 def stop_server():
     subprocess.run(
-        ["pg_ctl", "--pgdata", str(WORK / "server"), "--mode", "immediate", "stop"],
+        [str(SOURCE_POSTGRES / "pg_ctl"), "--pgdata", str(WORK / "server"), "--mode", "immediate", "stop"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 
@@ -852,7 +861,8 @@ def cases(endpoint):
     ok, output, volumes = run_pod(case, "postgres-restore", identity=identity, identity_delay=3)
     if not ok or not re.search(r"^restore: \d{8}T\d{6}Z restored 3 databases, 1011 rows, and held$", output, re.M):
         report(case, f"the rehearsal did not hold:\n{output}")
-    for line in ("chuggy: 2 tables, 1001 rows", "kratos: 1 tables, 10 rows", "postgres: 0 tables, 0 rows"):
+    for line in ("chuggy: 2 tables, 1001 rows", "kratos: 1 tables, 10 rows", "postgres: 0 tables, 0 rows",
+                 "postgres: left out Azure's extensions azure, pgaadauth"):
         if f"restore: {line}" not in output:
             report(case, f"it does not report `{line}`:\n{output}")
     if "azure_sys" in output:
@@ -945,6 +955,19 @@ def cases(endpoint):
     ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
     if ok or "cannot report the copy" not in output or len(Azure.sends) != 1:
         report(case, f"a report refused with 403 did not fail the run once ({len(Azure.sends)} sends):\n{output}")
+
+    case = "another missing extension"
+    time.sleep(1.1)
+    reset_azure()
+    postgres("CREATE EXTENSION not_azure;", database="kratos")
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+    if not ok:
+        report(case, f"the backup failed:\n{output}")
+    else:
+        ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+        if ok or 'extension "not_azure" is not available' not in output:
+            report(case, f"an extension the scratch server lacks, not Azure's, did not fail the rehearsal:\n{output}")
+    postgres("DROP EXTENSION not_azure;", database="kratos")
 
 
 main()
