@@ -687,10 +687,16 @@ def claims_cases(env):
     done, _ = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage, "--apply")
     check(done.returncode != 0 and "already there" in done.stderr, f"an earlier copy's staged tar is refused: {done.stderr}")
     staged.unlink()
+    def log_after_upload():
+        return (STATE / "log").read_text()
     done, _ = run({**env, "FAKE_CUT_LAST": "1"}, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data",
                   "--stage", stage, "--apply")
-    check(done.returncode != 0 and "differs" in done.stderr,
-          f"a stream that lost its last member, which tar extracts without error, fails: {done.stderr}")
+    check(done.returncode != 0 and "cut short" in done.stderr and not writes(log_after_upload(), ["-xf"]),
+          f"a stream that lost its last member, which tar extracts without error, is caught before the upload: {done.stderr}")
+    staged.unlink()
+    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", WORK / "no-such", "--apply")
+    check(done.returncode != 0 and "not a directory" in done.stderr and not writes(log, ["run"]),
+          f"a stage that is no directory is refused before any pod: {done.stderr}")
 
 
 # ---------------------------------------------------------- trigger-once ---

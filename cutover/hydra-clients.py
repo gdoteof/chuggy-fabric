@@ -148,6 +148,9 @@ def main():
             request("PATCH", url, patch)
         except urllib.error.HTTPError as error:
             sys.exit(f"hydra-clients: {client_id} refused the patch ({error.code}): {error.read().decode()}")
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"hydra-clients: {client_id}'s patch got no answer ({error}); whether it applied is unknown: "
+                     "run again, which reads every client afresh")
         print(f"+ patched {client_id}")
     left = [c["client_id"] for c in clients(admin) if plan(c)[0]]
     if left:

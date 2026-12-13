@@ -110,6 +110,11 @@ listing='set -o pipefail && cd /claim && find . -path ./lost+found -prune -o -pr
 contents="find /claim -mindepth 1 -maxdepth 1 ! -name lost+found"
 
 [ -n "$apply" ] || echo "# dry run: --apply runs it"
+staged="$stage/$ns.$claim.tar"
+if [ -n "$apply" ] && [ "$mode" = copy ]; then
+  [ -d "$stage" ] || refuse "--stage $stage is not a directory"
+  [ ! -e "$staged" ] || refuse "$staged is already there: an earlier copy's; delete it first"
+fi
 if [ -n "$apply" ]; then
   unmounted "$to"
   [ -z "$from" ] || unmounted "$from"
@@ -138,12 +143,11 @@ fi
 # last bytes are sent can lose them (at the rehearsal, track-record-data
 # arrived 0.7 MB short, as `tar: short read`, by both of kubectl's
 # transports), and held open it arrived whole each time.
-staged="$stage/$ns.$claim.tar"
-if [ -n "$apply" ]; then
-  [ -d "$stage" ] || refuse "--stage $stage is not a directory"
-  [ ! -e "$staged" ] || refuse "$staged is already there: an earlier copy's; delete it first"
-fi
 step "$(k "$from") exec $POD -- sh -c 'tar -C /claim -cf - --exclude=./lost+found . && sleep 5' >$(q "$staged")"
+# kubectl only logs a failed write to its stdout, a full disk say, and exits
+# with the remote command's 0; a tar cut short is caught here, before the
+# upload, by the two zero blocks every whole archive ends with.
+step "[ \$((\$(stat -c %s $(q "$staged")) % 512)) = 0 ] && [ -z \"\$(tail -c 1024 $(q "$staged") | tr -d '\\000')\" ] || { echo 'claims.sh: the staged tar is cut short: no end-of-archive' >&2; exit 1; }"
 step "$(k "$to") exec -i $POD -- tar -C /claim -xf - <$(q "$staged")"
 work=$(mktemp -d)
 step "$(k "$from") exec $POD -- sh -c '$listing' >$work/from"
