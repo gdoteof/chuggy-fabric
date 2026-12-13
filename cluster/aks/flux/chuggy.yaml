@@ -16,12 +16,13 @@
 #     registry host name it.
 #   - The pool plane also accepts a token for gtr's audience,
 #     https://chuggy.vteng.io/api, by CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES:
-#     a runner or chat host registered on gtr asks for that one until it is
-#     registered again; and names such a caller's images under gtr's
+#     a runner or chat host registered on gtr asks for that one until its
+#     member switches it to chug.gy's endpoints; and names such a caller's images under gtr's
 #     registry host, chuggy-registry.vteng.io, by
 #     CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS, since its registration presents its
-#     token there alone. It is the cutover's temporary bridge, removed once no
-#     such registration polls (cutover/README.md, "After"). A release from
+#     token there alone. It is the cutover's temporary bridge, removed after
+#     2026-12-18, the date members were given to switch (cutover/README.md,
+#     "After"). A release from
 #     before kasofsk/chuggy tickets 1203 and 1204 ignores the variables.
 #   - Hosted workers run on the worker pool: the scheduler places them by
 #     CHUG_SCHEDULER_WORKER_NODE_SELECTOR. Its image settings are gtr's;

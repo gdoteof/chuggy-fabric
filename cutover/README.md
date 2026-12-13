@@ -591,7 +591,7 @@ These are left behind on gtr:
 | `git-repos` | `chuggy-git` | yes, as 65532 | `rig.git` and every repository the finalizer pushes to |
 | `chug-gy-data` | `chug-gy` | yes, as 65532 | the site's `requests.jsonl` and `events.db` |
 | `track-record-data` | `track-record` | yes, as 65532 | `track-record.db`, holding every report and both tokens |
-| `chuggy-dumps` | `chuggy` | **no** | gtr's migrate Job's dumps, taken before each migration. AKS's migration takes none (the server's backups and the daily copy stand in), and `$DIR` is this cutover's own. It stays on gtr until ["After"](#after). |
+| `chuggy-dumps` | `chuggy` | **no** | gtr's migrate Job's dumps, taken before each migration. AKS's migration takes none (the server's backups and the daily copy stand in), and `$DIR` is this cutover's own. It stays on gtr, which is not kept as a fallback ([After](#after)). |
 
     stamp claims
     cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --stage "$DIR" --uid 1000 --apply
@@ -822,20 +822,24 @@ registration made on gtr working on AKS:
 **With both changes in AKS's release** ([Before](#before), item 2), nobody has
 to re-register at the switch. **Without both**, the bridge was turned off in
 [Ory's domain](#data-orys-domain), before DNS, so a registration made on gtr
-is refused a token and takes no job, and every member re-registers at the
-switch. Turning it off later is slower to bite: a token Hydra has already
+is refused a token and takes no job, and every member switches their
+machines at the switch, as [After](#after) says. Turning it off later is slower to bite: a token Hydra has already
 issued stays good for its 15 minutes, since the pool plane checks it offline.
 The immediate lever then is removing both of the pool plane's `FORMER_*`
 variables ([After](#after), step 1), which refuses every such token as soon
 as the pool plane rolls.
 
-A member re-registers with their runner package's own register command, as it
-was first registered, giving `--api https://app.chug.gy` and a token minted
-there. The API answers a new registration with chug.gy's token URL, audience,
-pool plane and registry (`CHUG_API_POOL_TOKEN_URL`, `CHUG_API_OIDC_AUDIENCE`,
-`CHUG_API_POOL_PLANE_URL`, `CHUG_API_POOL_REGISTRY_HOST`). A registration made
-on gtr stops working when the bridge is removed ([After](#after)). The
-rehearsal checks a re-registered runner ([Verify](#verify), item 5). It cannot
+A member moves a machine registered on gtr by switching it in place, as
+[After](#after) says: its pool file's four endpoints change, and its
+credential, owner and name stay. Registering it again instead makes a second
+file and service beside the first, since both are named for the owner's
+principal, which the move changed. A new machine registers with its runner
+package's own register command, giving `--api https://app.chug.gy` and a token
+minted there, and the API answers it with chug.gy's token URL, audience, pool
+plane and registry (`CHUG_API_POOL_TOKEN_URL`, `CHUG_API_OIDC_AUDIENCE`,
+`CHUG_API_POOL_PLANE_URL`, `CHUG_API_POOL_REGISTRY_HOST`). A machine left on
+gtr's endpoints stops when the bridge is removed. The rehearsal checks a newly
+registered runner ([Verify](#verify), item 5). It cannot
 check the bridge, which needs the vteng.io names; Verify checks that at the
 switch.
 
@@ -923,9 +927,13 @@ step 5), unless it was turned off in [Ory's domain](#data-orys-domain):
 - It takes a job and pulls the job's image, and a chat host registered on gtr
   starts a session. A pull refused for want of a token means the release
   lacks ticket 1204 (step 5). Then turn the bridge off as step 5 says, by
-  the pool plane's variables first, and have members re-register now.
+  the pool plane's variables first, and have members switch their machines now
+([After](#after)).
 
 ## Rollback
+
+**Closed since 2026-12-13**: there is no going back to gtr ([After](#after)).
+This is how it would have been done, kept as the record.
 
 gtr is never changed by the move, only stopped. Its database, volumes,
 registries and secrets are as the freeze left them, so going back is starting
@@ -1033,8 +1041,9 @@ which the move changed. So the file keeps its name, its credential and its
 volumes by, and only the endpoints change. On each machine:
 
     node -e '
-    const fs = require("fs"), path = require("path");
-    const dir = path.join(require("os").homedir(), ".config/chuggy/pools");
+    const fs = require("fs"), path = require("path"), home = require("os").homedir();
+    const config = process.platform !== "darwin" && process.env.XDG_CONFIG_HOME || path.join(home, ".config");
+    const dir = path.join(config, "chuggy/pools");
     const moves = {
       tokenUrl: ["https://auth.vteng.io/oauth2/token", "https://auth.chug.gy/oauth2/token"],
       audience: ["https://chuggy.vteng.io/api", "https://app.chug.gy/api"],
@@ -1047,22 +1056,36 @@ volumes by, and only the endpoints change. On each machine:
       for (const [key, [from, to]] of Object.entries(moves))
         if (pool[key] === from) { pool[key] = to; changed++; }
       if (changed) fs.writeFileSync(file, JSON.stringify(pool, null, 2) + "\n");
-      console.log(changed ? "switched" : "nothing to change in", name);
+      const left = Object.keys(moves).filter((key) => String(pool[key]).includes("vteng.io"));
+      console.log(left.length ? `still vteng.io in ${left.join(", ")}:` : changed ? "switched" : "nothing to change in", name);
     }'
-    systemctl --user try-restart 'chuggy-linux-*'                       # Linux
-    launchctl list | awk '/chuggy-darwin\./{print $3}' |
-      while read -r agent; do launchctl kickstart -k "gui/$(id -u)/$agent"; done   # Mac
 
-It writes over each file in place, which keeps its mode. `doctor --pool <file>`
-then ends `plane: https://pool.chug.gy/ answered a poll`, and a chat host's
-`status` names its supervisor's image at `registry.chug.gy`: the pool plane
-names that host only to a bearer of the new audience.
+Then restart what runs it. On Linux:
+
+    systemctl --user restart 'chuggy-linux-*'
+
+On a Mac, whose agents run in `gui/` for a member at the screen and in
+`user/` for one who is not:
+
+    for plist in ~/Library/LaunchAgents/chuggy-darwin.*.plist; do
+      agent=$(basename "$plist" .plist)
+      launchctl kickstart -k "gui/$(id -u)/$agent" 2>/dev/null || launchctl kickstart -k "user/$(id -u)/$agent"
+    done
+
+It writes over each file in place, which keeps its mode, and names any of the
+four it leaves on vteng.io, which is a question. A restarted chat host ends
+the sessions it was running. A personal runner's `doctor --pool <file>` then
+ends `plane: https://pool.chug.gy/ answered a poll`, and a chat host's
+`status --pool <file>` names its supervisor's image at `registry.chug.gy`: the
+pool plane names that host only to a bearer of the new audience. A pool's
+`chuggy-linux.service` from 0.1, not named for its file, is restarted by
+name.
 
 A switched machine keeps its registration, so the registrations' times no
 longer say who is left. Requests to `chuggy-pool.vteng.io` and to
-`auth.vteng.io/oauth2/token` in Cloudflare's analytics per host do. A machine
-still on them at the date stops at step 1 below, and the same commands start
-it again. If the bridge was turned off in [Ory's domain](#data-orys-domain),
+`auth.vteng.io/oauth2/token` in Cloudflare's analytics per host say how many
+are, though not whose. A machine still on them at the date stops at step 1
+below, its service down for good, and the same commands start it again. If the bridge was turned off in [Ory's domain](#data-orys-domain),
 skip step 2. Then, in this order:
 
 1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` and
@@ -1096,7 +1119,8 @@ Only then can `auth.vteng.io`'s redirect rule go with the other five.
 
 The window runs from `stamp freeze` to the last check in Verify. The
 rehearsal of 2026-12-12 and the cutover of 2026-12-13 measured their columns
-from `$DIR.times`, each step from its stamp to the next. The rehearsal froze
+from `$DIR.times`, each step from its stamp to the next step's; the volumes,
+stamped `claims`, ran beside the steps after them. The rehearsal froze
 gtr for 1 h 34 min in all. That includes the return, and the investigation
 that found the principals ([Data: principals](#data-principals)). The
 cutover froze gtr at 02:38:57 and had AKS serving at about 03:26.
@@ -1110,12 +1134,12 @@ cutover froze gtr at 02:38:57 and had AKS serving at about 03:26.
 | Secrets, External Secrets | 2–5 min | 1.8 min | 2.1 min | |
 | Ory, clients, Keto | 2–5 min | 2.1 min | 1.8 min | |
 | Images | 1–10 min | within 41 min, with volumes | within 24.5 min, with volumes | only what changed since the day-before copy, which the rehearsal had not made and the cutover had not applied ([Data: images](#data-images)) |
-| Volumes | 15–30 min | within 41 min, with images | began beside the restore, done within the images' 24.5 min | 7.3 GB of artifacts staged on the operator's disk, hashed on both sides. In the rehearsal `chuggy-artifacts` ran beside the restore and the steps after it, for 25 min. Two of the other three were cut short and copied again, which is what led to staging |
+| Volumes | 15–30 min | within 41 min, with images | began at 02:41:24, before the restore, done within the images' 24.5 min | 7.3 GB of artifacts staged on the operator's disk, hashed on both sides. In the rehearsal `chuggy-artifacts` ran beside the restore and the steps after it, for 25 min. Two of the other three were cut short and copied again, which is what led to staging |
 | Principals | 1–3 min | not run then | 4.2 min | one transaction over `chuggy` (30 s on a copy), and one member's directory renamed |
 | Switch commit, resume, migrate | 10–15 min | 14 min | 2.1 min | Flux's interval; the migration. The rehearsal made no commit, and its servers waited on `auth.chug.gy`. The cutover's commit merged at 03:22:26, inside this step |
 | DNS, servers start | 5–10 min | 4 min | about 3 min | Cloudflare's propagation, proxied; the restart and every layer Ready |
-| Verify | 15 min | stopped at check 1 | about an hour, ticket 1205 merging at 03:33 | a worker node from none; the cutover left check 4 for later |
-| **Total** | **70–145 min** | 74 min to Verify | 47 min to servers ready | about 90 min with the principals and a full Verify, if images and volumes again overlap the steps before them |
+| Verify | 15 min | stopped at check 1 | not stamped; check 4 left for later | a worker node from none; the cutover left check 4 for later |
+| **Total** | **70–145 min** | 74 min to Verify | 47 min to servers ready, Verify not timed | about 90 min with the principals and a full Verify, if images and volumes again overlap the steps before them |
 
 About 10 of the cutover's 24.5 minutes of images were four images the
 day-before copy had listed and not copied.
