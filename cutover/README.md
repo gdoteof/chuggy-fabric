@@ -419,9 +419,16 @@ restored clients still name gtr's hosts. Resume Ory, then move them:
     stamp ory
     flux --context aks resume kustomization ory
     kubectl --context aks -n ory rollout status deploy/hydra deploy/kratos deploy/keto
-    kubectl --context aks -n ory port-forward svc/hydra-admin 4445:4445 &
+    kubectl --context aks -n ory port-forward --address 127.0.0.1 svc/hydra-admin 4445:4445 &
     cutover/hydra-clients.py --admin http://127.0.0.1:4445            # every change it would make
     cutover/hydra-clients.py --admin http://127.0.0.1:4445 --apply
+
+Every port-forward here names `--address 127.0.0.1`. Without it kubectl
+binds whichever of `127.0.0.1` and `[::1]` is free and says nothing of the
+other, and the tools, which ask `127.0.0.1`, reach whatever else listens
+there: in the rehearsal of 2026-12-13 another Keto held `127.0.0.1:4466`,
+and `keto-principals.py` refused it for naming neither issuer. With it, a
+taken port fails the forward.
 
 For every client, it rewrites each URL whose host `hosts.py` maps, keeping
 scheme, port, path and query. That covers `redirect_uris`,
@@ -451,8 +458,8 @@ Then Keto's tuples ([principals](#data-principals), below): chuggy's
 roles, and the site's admins, are tuples whose subject is a principal, 46 of
 370 on gtr.
 
-    kubectl --context aks -n ory port-forward svc/keto-read 4466:4466 &
-    kubectl --context aks -n ory port-forward svc/keto-write 4467:4467 &
+    kubectl --context aks -n ory port-forward --address 127.0.0.1 svc/keto-read 4466:4466 &
+    kubectl --context aks -n ory port-forward --address 127.0.0.1 svc/keto-write 4467:4467 &
     cutover/keto-principals.py --read http://127.0.0.1:4466 --write http://127.0.0.1:4467          # every change
     cutover/keto-principals.py --read http://127.0.0.1:4466 --write http://127.0.0.1:4467 --apply
 
@@ -533,8 +540,8 @@ A tag, another repository, another file, or another table is a question.
 
 Copy from gtr's two registries, by port-forward, into the Container Registry:
 
-    kubectl --context gtr -n chuggy-registry port-forward svc/registry 5000:5000 &
-    kubectl --context gtr -n chuggy-registry port-forward svc/release-registry 5001:5000 &
+    kubectl --context gtr -n chuggy-registry port-forward --address 127.0.0.1 svc/registry 5000:5000 &
+    kubectl --context gtr -n chuggy-registry port-forward --address 127.0.0.1 svc/release-registry 5001:5000 &
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 <"$DIR/images.txt"
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 --apply <"$DIR/images.txt"
 
@@ -1043,7 +1050,7 @@ order:
    Merge it, and wait for the pool plane to roll.
 2. Drop each machine client's former audience:
 
-       kubectl --context aks -n ory port-forward svc/hydra-admin 4445:4445 &
+       kubectl --context aks -n ory port-forward --address 127.0.0.1 svc/hydra-admin 4445:4445 &
        cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences          # every change
        cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences --apply
 
