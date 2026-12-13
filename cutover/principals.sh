@@ -131,8 +131,9 @@ done
 [ "$missing" = 0 ] || exit 1
 echo "# every batch a member stored is where chuggy reads it: $files files"'
 
-pods=()
+pods=() plan=''
 cleanup() {
+  [ -z "$plan" ] || rm -f "$plan"
   for pod in "${pods[@]}"; do
     eval "$pod --wait=true --timeout=2m" >/dev/null 2>&1 || true
   done
@@ -144,15 +145,14 @@ case $commit in
   *) if [ -n "$run" ]; then note "--check: everything runs, then rolls back; the directories are only read"
      else note "dry run: --check reports, --apply commits"; fi ;;
 esac
-plan=$(mktemp)
+[ -z "$run" ] || plan=$(mktemp)
 pods+=("$ns delete pod $POD")
 step "$ns run $POD --restart=Never --image=$IMAGE --overrides=$(q "$overrides")"
 step "$ns wait --for=condition=Ready pod/$POD --timeout=5m"
 step "tar -C $(q "$HERE") -cf - principals.sql principals-directories.sql | $ns exec -i $POD -- tar -C /work -xf -"
 step "$ns exec $POD -- psql -X -v ON_ERROR_STOP=1 -v old_issuer=$OLD_ISSUER -v new_issuer=$NEW_ISSUER -v commit=$commit -f /work/principals.sql 2>&1 | sed 's/^psql:[^ ]* //'"
-step "$ns exec $POD -- psql -X -At -v old_issuer=$OLD_ISSUER -v new_issuer=$NEW_ISSUER -f /work/principals-directories.sql >$plan"
+step "$ns exec $POD -- psql -X -At -v old_issuer=$OLD_ISSUER -v new_issuer=$NEW_ISSUER -f /work/principals-directories.sql >\$plan"
 pods+=("$cns delete pod $CLAIM_POD")
 step "$cns run $CLAIM_POD --restart=Never --image=$CLAIM_IMAGE --overrides=$(q "$claim_overrides")"
 step "$cns wait --for=condition=Ready pod/$CLAIM_POD --timeout=10m"
-step "$cns exec -i $CLAIM_POD -- sh -c $(q "$directories") sh $commit <$plan"
-rm -f "$plan"
+step "$cns exec -i $CLAIM_POD -- sh -c $(q "$directories") sh $commit <\$plan"

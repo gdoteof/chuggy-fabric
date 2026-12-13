@@ -595,19 +595,22 @@ the old issuer's name.
 Triggers that refuse updates are held off for the transaction, and the
 foreign keys it changes are added again, which checks every row.
 
-6. Then it renames each member's directory on `chuggy-artifacts`. A member's
-   own threads keep their transcripts under `<sha256 of tenant>/<sha256 of
-   the member partition>/`, so moving the partition moves where chuggy reads
-   them; left, a member's thread resumes with no history, and writes its next
-   batches beside the old ones. On gtr's data that is one member and 8
-   batches. `principals-directories.sql` names the renames and every batch's
-   file, from the database as it stands; `--check` mounts the claim
-   read-only and only reports. Every batch a member stored must then be a
-   file where chuggy reads it. This is why principals move after the
-   volumes are copied.
+Then `principals.sh` renames each member's directory on `chuggy-artifacts`. A
+member's own threads keep their transcripts under `<sha256 of tenant>/<sha256
+of the member partition>/`, so moving the partition moves where chuggy reads
+them; left, a member's thread resumes with no history, and writes its next
+batches beside the old ones. On gtr's data that is one member and 8 batches.
+`principals-directories.sql` names the renames and every batch's file, from
+the database as it stands; `--check` mounts the claim read-only and only
+reports. Every batch a member stored must then be a file where chuggy reads
+it. This is why principals move after the volumes are copied.
 
 **Whole means** it ends `every principal moved whole`, `committed`, and
-`every batch a member stored is where chuggy reads it`. On gtr's data the
+`every batch a member stored is where chuggy reads it`. An `--apply` that
+stopped part-way is finished by running `--apply` again: the database answers
+`already moved`, and the directories left are renamed. A `--check` in
+between reports every member batch missing, since it looks for them under
+the names the database already holds. On gtr's data the
 database took 30 seconds. A second `--check` says `already moved` and
 `already renamed`. Keto's tuples moved with Ory, [above](#data-orys-domain).
 
