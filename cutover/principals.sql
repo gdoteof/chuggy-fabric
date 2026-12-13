@@ -24,17 +24,24 @@
 --            each row to its owner. Every value that is the partition of a
 --            principal that moves becomes the partition of its new principal.
 --   LEAVE    History written as it was, which names a principal among other
---            words: briefs, reports, transcripts, a finished attempt's
---            invocation, and ticket definitions, whose fields are digested
---            (ticketDefinition.ts, `materialDigest`). Left, and counted.
+--            words: briefs, reports, transcripts, an attempt's invocation
+--            (its briefing's prose), and ticket definitions, whose fields
+--            are digested (ticketDefinition.ts, `materialDigest`). Left, and
+--            counted.
+--
+-- A member's directory on `chuggy-artifacts` is named for their partition
+-- too; principals-directories.sql names the renames, which principals.sh
+-- makes.
 --
 -- It refuses, before changing anything:
 --   - a column naming the old issuer's principal that is none of the above;
 --   - binary data naming it, which no rule can rewrite;
 --   - principals of both issuers at once (someone wrote under the new one first);
 --   - a member partition no principal in the database hashes to;
---   - a member partition in a table chained by `prev_digest`, whose digests
---     cover the partition (adapters/postgres/digest.ts);
+--   - a member partition named inside a value outside LEAVE;
+--   - a member partition in a table that digests over it: chained by
+--     `prev_digest` (adapters/postgres/digest.ts), or keyed by `key_digest`,
+--     an operation's idempotency (adapters/postgres/keying.ts);
 --   - a ticket definition or draft revision naming the old issuer's principal
 --     for a ticket that is neither Done nor Revoked, since its approvers could
 --     no longer approve.
@@ -234,14 +241,20 @@ BEGIN
   FOR i IN 1 .. array_length(s_rel, 1) LOOP
     CONTINUE WHEN s_key[i] = ANY (leave);
     EXECUTE format('SELECT count(*) FILTER (WHERE %1$I::text = ANY (%2$L)), count(*) FILTER (WHERE %1$I::text LIKE ''@member-%%''),
-                           coalesce(array_agg(DISTINCT %1$I::text) FILTER (WHERE %1$I::text LIKE ''@member-%%'' AND NOT %1$I::text = ANY (%2$L)), ''{}'')
-                    FROM %3$s', s_col[i], old_m, s_rel[i]) INTO n, m, unknown;
+                           coalesce(array_agg(DISTINCT %1$I::text) FILTER (WHERE %1$I::text LIKE ''@member-%%'' AND NOT %1$I::text = ANY (%2$L)), ''{}''),
+                           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(%2$L::text[]) x WHERE strpos(%1$I::text, x) > 0))
+                    FROM %3$s', s_col[i], old_m, s_rel[i]) INTO n, m, unknown, k;
     IF m > n THEN
       RAISE EXCEPTION 'principals: % holds % member partitions no principal here hashes to, e.g. %', s_key[i], m - n, unknown[1];
     END IF;
+    IF k > n THEN
+      RAISE EXCEPTION 'principals: % names a member partition that moves inside % values, which no rule rewrites: declare it LEAVE', s_key[i], k - n;
+    END IF;
     CONTINUE WHEN n = 0;
-    IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = s_rel[i] AND attname = 'prev_digest' AND NOT attisdropped) THEN
-      RAISE EXCEPTION 'principals: % is chained by prev_digest over its partition, and holds % rows in a member partition that would move', s_key[i], n;
+    -- Digests over the partition: a journal's chain (digest.ts), and an
+    -- operation's idempotency keys (keying.ts), which a retry would no longer find.
+    IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = s_rel[i] AND attname IN ('prev_digest', 'key_digest') AND NOT attisdropped) THEN
+      RAISE EXCEPTION 'principals: % holds % rows in a member partition that would move, and digests over the partition (prev_digest or key_digest)', s_key[i], n;
     END IF;
     EXECUTE format('SELECT count(DISTINCT %1$I) FROM %3$s WHERE %1$I::text = ANY (%2$L)', s_col[i], old_m, s_rel[i]) INTO d;
     c_rel := c_rel || s_rel[i]; c_col := c_col || s_col[i]; c_kind := c_kind || 'member'::text;
@@ -336,8 +349,9 @@ BEGIN
   END LOOP;
   FOR i IN 1 .. array_length(s_rel, 1) LOOP
     CONTINUE WHEN s_key[i] = ANY (leave);
-    EXECUTE format('SELECT count(*) FILTER (WHERE strpos(%1$I::text, %2$L) > 0), count(*) FILTER (WHERE %1$I::text = ANY (%3$L)) FROM %4$s',
-                   s_col[i], old_p, old_m, s_rel[i]) INTO n, m;
+    EXECUTE format('SELECT count(*) FILTER (WHERE strpos(%1$I::text, %2$L) > 0),
+                           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM unnest(%3$L::text[]) x WHERE strpos(%1$I::text, x) > 0))
+                    FROM %4$s', s_col[i], old_p, old_m, s_rel[i]) INTO n, m;
     IF n > 0 OR m > 0 THEN
       RAISE EXCEPTION 'principals: % still names the old issuer: % principals, % partitions', s_key[i], n, m;
     END IF;

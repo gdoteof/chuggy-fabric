@@ -158,12 +158,18 @@ def main():
         request("PATCH", f"{write}/admin/relation-tuples", patch)
     except urllib.error.HTTPError as error:
         refuse(f"Keto refused the patch, and applied none of it: {error.code} {error.read().decode(errors='replace')[:400]}")
+    except (urllib.error.URLError, OSError) as error:
+        refuse(f"the patch got no answer ({error}); Keto applies it whole or not at all, so run again, "
+               "which reads every tuple afresh and moves what is left")
+    print("# Keto applied the patch, in one transaction; reading every tuple back")
 
     after = tuples(read)
     keys = {key(t) for t in after}
     left = [t for t in after if any(isinstance(v, str) and old_p in v for _, v in strings(t))]
     if left:
-        refuse(f"{len(left)} tuples still name the old issuer's principal, e.g. {describe(left[0])}")
+        refuse(f"the patch was applied, yet {len(left)} tuples still name the old issuer's principal, "
+               f"e.g. {describe(left[0])}: a delete matched no tuple. Each must be moved by hand "
+               "(a run now refuses both issuers at once)")
     missing = [new for _, new in changes if key(new) not in keys]
     if missing:
         refuse(f"{len(missing)} moved tuples are not there, e.g. {describe(missing[0])}")

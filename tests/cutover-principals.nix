@@ -1,8 +1,9 @@
 # The cutover's move of principals from gtr's issuer to AKS's:
 # cutover/principals.sql against a server made to answer as Azure's does,
-# cutover/keto-principals.py against a stand-in for Keto, and principals.sh's
-# dry run. What it holds is cutover-principals.py's header. The repository is
-# copied so the scripts' `#!/usr/bin/env` lines can be pointed into the store.
+# cutover/keto-principals.py against a stand-in for Keto, and principals.sh
+# with kubectl stood in for. What it holds is cutover-principals.py's
+# header. The repository is copied so the scripts' `#!/usr/bin/env` lines can
+# be pointed into the store.
 #
 # `postgresql_17`, as cutover-postgres.nix argues.
 { pkgs }:

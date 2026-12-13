@@ -32,11 +32,18 @@ THE CASES:
 - refused before any change: a principal inside a column it has no rule
   for, both issuers at once, an approver on a ticket still Pending, a member
   partition no principal hashes to, a member partition in a chained table,
-  and a principal in binary data;
+  under idempotency keys or inside an undeclared value, and a principal in
+  binary data;
 - keto-principals.py: a dry run changes nothing; --apply moves the tuples in
   one PATCH; a second run says `already moved`; a principal inside an object
   and both issuers at once are refused before any change;
-- principals.sh without --check or --apply calls kubectl for nothing.
+- principals.sh, with kubectl stood in for by the test server and a folder
+  for `chuggy-artifacts`: without --check or --apply it calls kubectl for
+  nothing; a claim a server mounts is refused; --check changes nothing and
+  finds every batch's file; --apply moves the principals, renames the
+  member's directory whole and finds every file; a second --apply finds
+  both done; a directory held under both names, and a batch with no file,
+  fail the run.
 """
 import hashlib
 import http.server
@@ -144,7 +151,7 @@ CREATE TRIGGER agent_session_is_written_once BEFORE UPDATE ON agent_session FOR 
 CREATE TABLE session_turn (tenant text, project text, session text, turn text, result text,
   PRIMARY KEY (tenant, project, session, turn),
   FOREIGN KEY (tenant, project, session) REFERENCES agent_session (tenant, project, session));
-CREATE TABLE session_store_batch (tenant text, project text, session text, data text);
+CREATE TABLE session_store_batch (tenant text, project text, session text, stream text, batch bigint);
 CREATE TABLE journal_entry (tenant text, project text, prev_digest text, entry text);
 CREATE TABLE ticket_projection (tenant text, project text, ticket int, phase text);
 CREATE TABLE ticket_definition (tenant text, project text, ticket int, definition jsonb, overrides jsonb, brief jsonb);
@@ -161,7 +168,7 @@ INSERT INTO agent_session VALUES
   ('vteng', 'chuggy', 's1', 'Project', '{P1}', 'You are {P1}''s thread on vteng/chuggy.'),
   ('vteng', '{member(P1)}', 's2', 'Member', '{P1}', 'You are {P1}''s thread, your own.');
 INSERT INTO session_turn VALUES ('vteng', '{member(P1)}', 's2', 't1', 'the creator is {P1}');
-INSERT INTO session_store_batch VALUES ('vteng', '{member(P1)}', 's2', 'x');
+INSERT INTO session_store_batch VALUES ('vteng', '{member(P1)}', 's2', 'st', 1), ('vteng', '{member(P1)}', 's2', 'st', 2);
 INSERT INTO journal_entry VALUES ('vteng', 'chuggy', 'd0', 'e1');
 INSERT INTO ticket_projection VALUES ('vteng', 'chuggy', 634, 'Done'), ('vteng', 'chuggy', 700, 'Pending');
 INSERT INTO ticket_definition VALUES ('vteng', 'chuggy', 634,
@@ -220,7 +227,7 @@ def sql_cases():
     check(code == 0 and "every principal moved whole" in out and "rolled back" in out, f"commit=0 runs whole: {out}")
     for line in ("execution.owner: 2 rows, whole", "operation.authority_subject: 2 rows, whole",
                  "agent_session.system_prompt: 2 rows, inside", "agent_session.project: 1 rows, member",
-                 "session_turn.project: 1 rows, member", "session_store_batch.project: 1 rows, member",
+                 "session_turn.project: 1 rows, member", "session_store_batch.project: 2 rows, member",
                  "service_lease.holder: 1 rows, whole", "public.session_turn.result left as written",
                  "ticket 634's ticket_definition names a principal and is left: the ticket is Done"):
         check(line in out, f"commit=0 reports {line!r}")
@@ -265,11 +272,16 @@ def sql_cases():
         ("an approver on an open ticket",
          f"UPDATE ticket_definition SET overrides = '[\"{P1}\"]' WHERE ticket = 700;", "ticket 700's ticket_definition"),
         ("an unknown member partition",
-         f"INSERT INTO session_store_batch VALUES ('vteng', '{member('nobody')}', 's9', 'x');",
+         f"INSERT INTO session_store_batch VALUES ('vteng', '{member('nobody')}', 's9', 'st', 1);",
          "member partitions no principal here hashes to"),
         ("a member partition in a chained table",
-         f"INSERT INTO journal_entry VALUES ('vteng', '{member(P1)}', 'd1', 'e2');", "is chained by prev_digest"),
+         f"INSERT INTO journal_entry VALUES ('vteng', '{member(P1)}', 'd1', 'e2');", "digests over the partition"),
         ("a principal in binary data", f"INSERT INTO blob VALUES (2, convert_to('x {P1}', 'UTF8'));", "binary values"),
+        ("a member partition inside an undeclared value",
+         f"UPDATE execution SET note = 'see {member(P1)} too' WHERE id = 1;", "names a member partition that moves inside"),
+        ("a member partition under idempotency keys",
+         f"CREATE TABLE idempotent (tenant text, project text, key_digest text); "
+         f"INSERT INTO idempotent VALUES ('vteng', '{member(P1)}', 'k');", "digests over the partition"),
     ):
         fresh(extra)
         before = sql(SNAPSHOT, database="chuggy")
@@ -366,19 +378,99 @@ def keto_cases():
     httpd.shutdown()
 
 
+FAKE_KUBECTL = r"""#!PYTHON
+import json, os, pathlib, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\n")
+ns = args[args.index("-n") + 1] if "-n" in args else None
+if "configmap" in args:
+    print("azure.postgres.example", end=""); sys.exit(0)
+if "get" in args and "pods" in args:
+    print(pathlib.Path(os.environ["FAKE_PODS"]).read_text() if os.path.exists(os.environ["FAKE_PODS"]) else "", end="")
+    sys.exit(0)
+if "exec" in args:
+    command = args[args.index("--") + 1:]
+    if ns == "postgres-setup":
+        command = [c.replace("/work", os.environ["FAKE_WORK"]) for c in command]
+        env = {**os.environ, "PGHOST": os.environ["FAKE_PGHOST"], "PGPORT": os.environ["FAKE_PGPORT"],
+               "PGUSER": "chuggyadmin", "PGPASSWORD": "admin-password", "PGDATABASE": "chuggy", "PGSSLMODE": "disable"}
+    else:
+        command = [c.replace("/claim", os.environ["FAKE_CLAIM"]) for c in command]
+        env = os.environ
+    sys.exit(subprocess.run(command, env=env).returncode)
+sys.exit(0)
+"""
+
+
 def wrapper_cases():
     bin_dir = WORK / "bin"
     bin_dir.mkdir()
-    calls = WORK / "kubectl-calls"
-    (bin_dir / "kubectl").write_text(f"#!/bin/sh\necho \"$*\" >>{calls}\n")
+    log = WORK / "kubectl.log"
+    (bin_dir / "kubectl").write_text(FAKE_KUBECTL.replace("#!PYTHON", f"#!{sys.executable}", 1))
     (bin_dir / "kubectl").chmod(0o755)
-    done = subprocess.run([str(CUTOVER / "principals.sh"), "aks"], capture_output=True, text=True,
-                          env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
-    check(done.returncode == 0 and "+ kubectl --context aks -n postgres-setup run cutover-principals" in done.stdout
-          and "commit=0" in done.stdout and not calls.exists(),
-          f"principals.sh's dry run prints its steps and calls nothing: {done.stdout} {done.stderr}")
-    done = subprocess.run([str(CUTOVER / "principals.sh"), "aks", "--force"], capture_output=True, text=True)
+    claim, work, pods_file = WORK / "claim", WORK / "pod-work", WORK / "pods"
+    work.mkdir()
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_WORK": str(work),
+           "FAKE_CLAIM": str(claim), "FAKE_PODS": str(pods_file), "FAKE_PGHOST": str(WORK / "run"), "FAKE_PGPORT": PORT}
+
+    def h(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    n1 = NEW + P1[len(OLD):]
+    old_dir = claim / h("vteng") / h(member(P1))
+    new_dir = claim / h("vteng") / h(member(n1))
+
+    def run(*argv):
+        log.write_text("")
+        done = subprocess.run([str(CUTOVER / "principals.sh"), "aks", *argv], capture_output=True, text=True, env=env)
+        return done, done.stdout + done.stderr, log.read_text()
+
+    done, out, calls = run()
+    check(done.returncode == 0 and "+ kubectl --context aks -n postgres-setup run cutover-principals" in out
+          and "commit=0" in out and calls == "", f"principals.sh's dry run prints its steps and calls nothing: {out}")
+    done, _, _ = run("--force")
     check(done.returncode == 2, "principals.sh refuses an unknown flag")
+
+    fresh()
+    batches = old_dir / "session" / h("s2") / h("st")
+    batches.mkdir(parents=True)
+    for n in (1, 2):
+        (batches / f"{n}.jsonl").write_text(f"batch {n}\n")
+    before = sql(SNAPSHOT, database="chuggy")
+
+    pods_file.write_text("chuggy-api-7d4 chuggy-artifacts \n")
+    done, out, calls = run("--check")
+    check(done.returncode != 0 and "mounted by chuggy-api-7d4" in out and " run " not in calls,
+          f"a claim a server mounts is refused before any pod: {out}")
+    pods_file.write_text("")
+
+    done, out, calls = run("--check")
+    check(done.returncode == 0 and "rolled back" in out and "# would rename" in out
+          and "where chuggy reads it: 2 files" in out, f"--check reports and finds every file: {out}")
+    check(sql(SNAPSHOT, database="chuggy") == before and old_dir.is_dir() and not new_dir.exists(),
+          "--check changes neither the database nor the claim")
+    check('"readOnly":true' in calls.replace(" ", ""), "--check mounts the claim read-only")
+
+    done, out, calls = run("--apply")
+    check(done.returncode == 0 and "every principal moved whole" in out and "committed" in out
+          and "# renamed" in out and "where chuggy reads it: 2 files" in out, f"--apply moves both: {out}")
+    check(not old_dir.exists() and (new_dir / "session" / h("s2") / h("st") / "2.jsonl").read_text() == "batch 2\n",
+          "the member's directory is renamed whole")
+    check('"terminationGracePeriodSeconds":0' in calls.replace(" ", ""), "the pods go at once when deleted")
+
+    done, out, _ = run("--apply")
+    check(done.returncode == 0 and "already moved" in out and "already renamed" in out,
+          f"a second --apply finds both done: {out}")
+
+    old_dir.mkdir(parents=True)
+    done, out, _ = run("--apply")
+    check(done.returncode != 0 and "are both there" in out, f"a name held on both sides is refused: {out}")
+    old_dir.rmdir()
+
+    (new_dir / "session" / h("s2") / h("st") / "1.jsonl").unlink()
+    done, out, _ = run("--check")
+    check(done.returncode != 0 and "no file at" in out, f"a batch with no file fails the run: {out}")
 
 
 server()
