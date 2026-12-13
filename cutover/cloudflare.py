@@ -30,14 +30,17 @@ routes serve those paths under its chug.gy name, and its rule excepts them:
 `not` binds tighter than `and` in Cloudflare's Rules language, and applies to
 the comparison after it; a set's members are separated by spaces.
 
-ROLLBACK undoes the switch: the site's names, hosts.SERVED and the names
-hosts.SERVED_PATHS names back to gtr's tunnel, the other chug.gy names
-deleted, and the redirect rules removed.
+ROLLBACK undoes the switch: the site's names, hosts.SERVED and every name
+hosts.REDIRECTED back to gtr's tunnel, the other chug.gy names deleted, and
+the redirect rules removed. Every redirected name, and not only those
+hosts.SERVED_PATHS names now, so a rollback after a served path has gone from
+hosts.py still returns its name to gtr.
 
 A name holding an A or AAAA record, or a CNAME to anything but one of the
 two tunnels, is refused before anything is changed. Without --apply this
-prints each change and makes none; with it, it makes them and reads every
-name back.
+prints each change and makes none; with it, it writes the redirect rules
+first, the change Cloudflare is likeliest to refuse, so that a refusal leaves
+every name as it was; then each name, and reads every name back.
 """
 import argparse
 import json
@@ -95,10 +98,10 @@ def desired(mode, aks, gtr):
     chug = [n for n in hosts.CHUG_GY if n not in hosts.SITE]
     if mode == "rehearse":
         return {n: aks for n in hosts.CHUG_GY}, None
-    served = hosts.SERVED + sorted(hosts.SERVED_PATHS)
     if mode == "switch":
+        served = hosts.SERVED + sorted(hosts.SERVED_PATHS)
         return {**{n: aks for n in hosts.CHUG_GY}, **{n: aks for n in served}}, True
-    return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE}, **{n: gtr for n in served}}, False
+    return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE + hosts.SERVED + hosts.REDIRECTED}}, False
 
 
 def redirect_expression(old):
@@ -198,6 +201,9 @@ def main():
         print("# dry run: --apply makes these changes")
         return
 
+    if rules_change:
+        cf.call("PUT", f"/zones/{zones['vteng.io']}/rulesets/phases/{PHASE}/entrypoint", {"rules": kept + ours})
+        print("+ redirect rules written")
     for verb, name, zone, record, want in changes:
         body = {"type": "CNAME", "name": name, "content": want, "proxied": True, "ttl": 1,
                 "comment": "chuggy cutover"}
@@ -208,9 +214,6 @@ def main():
         else:
             cf.call("DELETE", f"/zones/{zone}/dns_records/{record['id']}")
         print(f"+ {verb} {name}")
-    if rules_change:
-        cf.call("PUT", f"/zones/{zones['vteng.io']}/rulesets/phases/{PHASE}/entrypoint", {"rules": kept + ours})
-        print("+ redirect rules written")
 
     wrong = []
     for name, want in names.items():

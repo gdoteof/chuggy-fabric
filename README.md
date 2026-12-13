@@ -1873,9 +1873,11 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
   `chuggy.tunnel.hostnames` is. It routes the nine chug.gy hosts
   [chuggy on AKS](#chuggy-on-aks) lists and the four
-  [gtr's services on AKS](#gtrs-services-on-aks) lists, and none of gtr's.
-  `aks-entry-point` refuses a host there that no layer's Ingress names, and
-  one an Ingress names that it does not route.
+  [gtr's services on AKS](#gtrs-services-on-aks) lists. Of gtr's names, it
+  routes only those the cutover keeps serving, and `auth.vteng.io`'s token
+  endpoint alone (`cutover/hosts.py`, `SERVED` and `SERVED_PATHS`), each sent
+  as its chug.gy name. `aks-entry-point` refuses a host there that no layer's
+  Ingress names, but those, and one an Ingress names that it does not route.
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
   Key Vault, as the mapping lists, but the GitHub App tokens, which the
@@ -2323,7 +2325,8 @@ missing from the registry leaves its worker unable to pull.
 
 **Hostnames.** Everything public here is on chug.gy, through this cluster's
 tunnel (`cluster/aks/tunnel/config.yaml`), and `aks-entry-point` holds the
-tunnel's routes equal to the hosts the Ingresses name:
+tunnel's routes equal to the hosts the Ingresses name, beside the vteng.io
+names and paths the cutover keeps serving (`cutover/hosts.py`):
 
 | Host | Serves | gtr's |
 |---|---|---|

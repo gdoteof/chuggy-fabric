@@ -46,8 +46,9 @@ THE CASES:
   hosts.py says, read back, the rehearsal every chug.gy name, the site's
   included, and no vteng.io one; the switch's redirects are 308s keeping path and
   query, but for the paths hosts.SERVED_PATHS names, whose name the switch
-  points at AKS's tunnel and the rollback at gtr's again; a rule that is not
-  the cutover's is kept through both; each is a
+  points at AKS's tunnel; the rollback returns every redirected name to gtr's;
+  the rules are written before any name, so a refused rule changes none; a
+  rule that is not the cutover's is kept through both; each is a
   no-op run twice; a name holding an A record is refused before anything
   changes; the token is never printed;
 - trigger-once.sh: the Job is the CronJob's own but for its one line, which
@@ -504,6 +505,8 @@ class Cloudflare(http.server.BaseHTTPRequestHandler):
     rules = {}
     writes = []
     auth = []
+    # Answer a ruleset's write 400, as Cloudflare answers an expression it cannot parse.
+    refuse_rules = False
 
     def log_message(self, *_):
         pass
@@ -547,6 +550,8 @@ class Cloudflare(http.server.BaseHTTPRequestHandler):
                 if zone not in self.rules:
                     return self.reply(404, None)
                 return self.reply(200, {"rules": self.rules[zone]})
+            if Cloudflare.refuse_rules:
+                return self.reply(400, {"errors": [{"message": "filter parsing error"}]})
             self.rules[zone] = self.body()["rules"]
             return self.reply(200, {"rules": self.rules[zone]})
 
@@ -640,16 +645,29 @@ def cloudflare_cases():
     done = cf("switch", "--apply")
     check(done.returncode == 0 and not Cloudflare.writes, f"a second switch writes nothing: {Cloudflare.writes}")
 
+    # A redirected name on AKS's tunnel goes back to gtr's too, whether or not
+    # hosts.SERVED_PATHS names it (now: it may not, once the bridge is gone).
+    next(r for r in Cloudflare.records if r["name"] == "grafana.vteng.io")["content"] = A
     done = cf("rollback", "--apply")
     check(done.returncode == 0, f"rollback: {done.stderr}")
     for name in hosts.CHUG_GY:
         check(cname(name) == (G if name in hosts.SITE else None), f"rollback: {name} -> {cname(name)}")
     for name in hosts.MOVED:
         check(cname(name) == G, f"rollback: {name} on gtr")
-    check(all(cname(name) == G for name in hosts.SERVED_PATHS), "rollback returns a served path's name to gtr")
+    check(all(cname(name) == G for name in hosts.REDIRECTED), "rollback returns every redirected name to gtr")
     check(Cloudflare.rules["zone-vteng"] == [other_rule], "rollback removes the redirects and keeps the other rule")
     check(cname("mail.chug.gy") is None and any(r["name"] == "mail.chug.gy" for r in Cloudflare.records),
           "a name the cutover does not move is untouched")
+
+    # The rules are written first: Cloudflare refusing them leaves every name as it was.
+    before = json.dumps(Cloudflare.records)
+    Cloudflare.refuse_rules = True
+    done = cf("switch", "--apply")
+    Cloudflare.refuse_rules = False
+    check(done.returncode != 0 and Cloudflare.writes == [("PUT", "/zones/zone-vteng/rulesets/phases/"
+                                                          "http_request_dynamic_redirect/entrypoint")]
+          and json.dumps(Cloudflare.records) == before,
+          f"a refused rule write changes no name: {Cloudflare.writes} {done.stderr}")
 
     record("www.chug.gy", "192.0.2.9", "A")
     before = json.dumps(Cloudflare.records)
