@@ -20,8 +20,11 @@ kept. A vteng.io host hosts.py does not map, or one anywhere else in a client
 cannot be moved by a rule.
 
 Without --apply this prints each change and makes none. With it, each client
-is changed by one JSON Patch whose `test` operations hold every field to the
-value read, so a client changed since is refused rather than overwritten; a
+is read again just before it is changed, and refused if any field it changes
+holds other than what was read, rather than overwritten; then it is changed by
+one JSON Patch of `replace` operations. Hydra's patch takes no `test`
+operation (it answers 500, "unsupported operation: test"), so the read stands
+in for one; during the freeze nothing else writes a client between the two. A
 patch does not touch the client's secret. Every client is then read again and
 must name none of gtr's hosts.
 """
@@ -130,14 +133,24 @@ def main():
         print("# dry run: --apply patches each client")
         return
     for client_id, changes in plans:
-        patch = []
-        for field, old, new in changes:
-            patch += [{"op": "test", "path": f"/{field}", "value": old},
-                      {"op": "replace", "path": f"/{field}", "value": new}]
+        url = f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}"
         try:
-            request("PATCH", f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}", patch)
+            now, _ = request("GET", url)
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"hydra-clients: {client_id} could not be read again before its patch: {error}")
+        if not isinstance(now, dict) or now.get("client_id") != client_id:
+            sys.exit(f"hydra-clients: {client_id} refused: reading it again answered no such client")
+        moved_since = [field for field, old, _ in changes if now.get(field) != old]
+        if moved_since:
+            sys.exit(f"hydra-clients: {client_id} refused: {' '.join(moved_since)} changed since it was read")
+        patch = [{"op": "replace", "path": f"/{field}", "value": new} for field, _, new in changes]
+        try:
+            request("PATCH", url, patch)
         except urllib.error.HTTPError as error:
             sys.exit(f"hydra-clients: {client_id} refused the patch ({error.code}): {error.read().decode()}")
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"hydra-clients: {client_id}'s patch got no answer ({error}); whether it applied is unknown: "
+                     "run again, which reads every client afresh")
         print(f"+ patched {client_id}")
     left = [c["client_id"] for c in clients(admin) if plan(c)[0]]
     if left:

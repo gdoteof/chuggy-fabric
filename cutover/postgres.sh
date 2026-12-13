@@ -12,7 +12,7 @@
 # DUMP, on gtr, with writes stopped: for each database, counts.sql's answer,
 # `pg_dump -Fc`, counts.sql's answer again, which must be the same (else
 # something wrote during the dump and the freeze is not whole), and a read of
-# the archive back by gtr's own pg_restore. They are run in gtr's Postgres pod
+# the whole archive back by gtr's own pg_restore. They are run in gtr's Postgres pod
 # as `postgres` over its local socket, so no password is read. <directory> is
 # made and must be empty; it ends with `<db>.dump`, `<db>.counts` and
 # SHA256SUMS. It holds every row of production: keep it on an encrypted disk,
@@ -95,7 +95,9 @@ if [ "$mode" = dump ]; then
     step "$gtr pg_dump -U postgres --format=custom --dbname=$db >$d/$db.dump"
     step "$gtr psql -X -At -U postgres -d $db -v ON_ERROR_STOP=1 -f - <$(q "$HERE/counts.sql") >$d/$db.counts.after"
     step "cmp $d/$db.counts $d/$db.counts.after || { echo '$db changed during its dump: writes are not stopped' >&2; exit 1; }"
-    step "$gtr pg_restore --list >/dev/null <$d/$db.dump"
+    # Every block, not only the table of contents: --list stops reading at its
+    # end, and the rest of the archive, still being sent, breaks the exec.
+    step "$gtr pg_restore --file=/dev/null <$d/$db.dump"
     step "rm $d/$db.counts.after"
     if [ -n "$apply" ]; then
       note "$db: $(stat -c %s "$dir/$db.dump") bytes, $(grep -c '^table ' "$dir/$db.counts") tables, $(grep -c '^sequence ' "$dir/$db.counts") sequences"

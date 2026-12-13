@@ -287,7 +287,7 @@ For each database it does the following:
 2. runs `pg_dump -Fc`;
 3. takes the counts again, and refuses a difference ("writes are not
    stopped");
-4. has gtr's own `pg_restore` read the archive.
+4. has gtr's own `pg_restore` read the whole archive.
 
 Last it writes `SHA256SUMS`.
 
@@ -411,8 +411,9 @@ scheme, port, path and query. That covers `redirect_uris`,
 `post_logout_redirect_uris`, `audience`, `allowed_cors_origins` and the
 `*_uri` fields: `chuggy-ui`, `chuggy-claude`, Grafana's, Headlamp's, and every
 MCP client a member registered. A vteng.io host it cannot map is refused
-before anything changes. Each patch tests every field against what was read,
-and leaves the secret alone.
+before anything changes. Each client is read again just before its patch,
+and refused if a field it changes moved since; Hydra's patch takes no `test`
+operation. A patch leaves the secret alone.
 
 **Whole means** it reads every client back and finds none of gtr's hosts.
 
@@ -510,18 +511,23 @@ These are left behind on gtr:
 | `chuggy-dumps` | `chuggy` | **no** | gtr's migrate Job's dumps, taken before each migration. AKS's migration takes none (the server's backups and the daily copy stand in), and `$DIR` is this cutover's own. It stays on gtr until ["After"](#after). |
 
     stamp claims
-    cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --uid 1000 --apply
-    cutover/claims.sh copy gtr aks chuggy-git   git-repos                    --apply
-    cutover/claims.sh copy gtr aks chug-gy      chug-gy-data                 --apply
-    cutover/claims.sh copy gtr aks track-record track-record-data            --apply
+    cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --stage "$DIR" --uid 1000 --apply
+    cutover/claims.sh copy gtr aks chuggy-git   git-repos         --stage "$DIR"            --apply
+    cutover/claims.sh copy gtr aks chug-gy      chug-gy-data      --stage "$DIR"            --apply
+    cutover/claims.sh copy gtr aks track-record track-record-data --stage "$DIR"            --apply
 
 Each run does the following:
 
 1. It refuses a claim another pod mounts, and a target holding anything but
    `lost+found`.
 2. It mounts gtr's side read-only.
-3. It streams one tar, so the files written are the `--uid`'s.
-4. It lists every path and every file's sha256 on both sides.
+3. It writes one tar from gtr's side into `$DIR`, then sends it to AKS's,
+   so the files written are the `--uid`'s. Staged, gtr's stream drains at
+   disk speed whatever the upload does; the tar is deleted once the copy is
+   proven. chuggy-artifacts needs 7.3 GB free there.
+4. It lists every path and every file's sha256 on both sides. This, not
+   tar's exit, is the proof: a tar cut between two members extracts without
+   error.
 
 **Whole means** each ends `files by sha256, the same on both`.
 
@@ -732,7 +738,7 @@ before thawing gtr. This is not scripted, and has not been rehearsed:
    AKS's. Use `--no-owner --role=sirdocalot` for `sirdocalot`, whose
    AKS-side owner gtr lacks.
 4. For each claim: `claims.sh empty gtr <ns> <claim>`, then `claims.sh copy aks
-   gtr <ns> <claim> --uid <gtr's user> --from-uid <AKS's user>`.
+   gtr <ns> <claim> --stage <dir> --uid <gtr's user> --from-uid <AKS's user>`.
 5. Then roll back as above. The vault's Ory values are gtr's, so gtr reads
    what AKS wrote.
 
