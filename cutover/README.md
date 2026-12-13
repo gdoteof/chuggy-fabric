@@ -875,7 +875,7 @@ as `registry.chug.gy/v2/` does.
 
 At the switch alone, like that check, also check that **a runner registered
 before the cutover keeps working**, through the bridge ([Switch](#switch),
-step 5), unless step 5 turned it off:
+step 5), unless it was turned off in [Ory's domain](#data-orys-domain):
 
 - `auth.vteng.io/oauth2/token` reaches Hydra with its `Authorization` header:
 
@@ -1020,8 +1020,9 @@ polls. As AKS's Postgres administrator, as in [Verify](#verify):
 
 Ask the owner of each row listed to re-register, and wait until the query
 lists none. A machine that polled less often than that stops when it next
-starts, and its member re-registers then. If step 5 turned the bridge off at
-the switch, skip the query and step 2. Then, in this order:
+starts, and its member re-registers then. If the bridge was turned off in
+[Ory's domain](#data-orys-domain), skip the query and step 2. Then, in this
+order:
 
 1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` and
    `CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS` from the pool plane's patch in

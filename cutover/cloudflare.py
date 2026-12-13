@@ -30,14 +30,15 @@ routes serve those paths under its chug.gy name, and its rule excepts them:
 `not` binds tighter than `and` in Cloudflare's Rules language, and applies to
 the comparison after it; a set's members are separated by spaces.
 
-ROLLBACK undoes the switch: the site's names, hosts.SERVED and every name
-hosts.REDIRECTED back to gtr's tunnel, the other chug.gy names deleted, and
-the redirect rules removed. Every redirected name, and not only those
-hosts.SERVED_PATHS names now, so a rollback after a served path has gone from
-hosts.py still returns its name to gtr.
+ROLLBACK undoes the switch: the site's names and hosts.SERVED back to gtr's
+tunnel, the other chug.gy names deleted, and the redirect rules removed. A
+name in hosts.REDIRECTED goes back to gtr's tunnel where it is on AKS's,
+whether or not hosts.SERVED_PATHS still names it, so a rollback after a
+served path has gone from hosts.py still returns its name; one that is not on
+AKS's tunnel is left as it is, unread for refusal.
 
-A name holding an A or AAAA record, or a CNAME to anything but one of the
-two tunnels, is refused before anything is changed. Without --apply this
+A name the mode changes holding an A or AAAA record, or a CNAME to anything
+but one of the two tunnels, is refused before anything is changed. Without --apply this
 prints each change and makes none; with it, it writes the redirect rules
 first, the change Cloudflare is likeliest to refuse, so that a refusal leaves
 every name as it was; then each name, and reads every name back.

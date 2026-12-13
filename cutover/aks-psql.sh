@@ -50,7 +50,7 @@ overrides=$(cat <<JSON
 JSON
 )
 
-trap '"${k[@]}" delete pod "$POD" --wait=true --timeout=2m >/dev/null 2>&1 || true' EXIT
 "${k[@]}" run "$POD" --restart=Never --image="$IMAGE" --overrides="$overrides" >/dev/null
+trap '"${k[@]}" delete pod "$POD" --wait=true --timeout=2m >/dev/null 2>&1 || true' EXIT
 "${k[@]}" wait --for=condition=Ready "pod/$POD" --timeout=5m >/dev/null
 printf '%s\n' "$sql" | "${k[@]}" exec -i "$POD" -- psql -XA -v ON_ERROR_STOP=1 -f -
