@@ -612,9 +612,11 @@ for repository in RELEASE_IMAGES:
 WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node-role": "worker"})
 # The pool plane also accepts a token for gtr's audience, which a runner or
 # chat host registered on gtr goes on asking for through the cutover's bridge
-# (cutover/README.md, "Switch", step 5); a release that predates it ignores
-# the variable.
+# (cutover/README.md, "Switch", step 5), and names such a caller's images
+# under gtr's public registry host, the one its registration presents its
+# token to. A release that predates them ignores the variables.
 FORMER_AUDIENCES = "CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES"
+FORMER_IMAGE_HOSTS = "CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS"
 for directory in release_layer.RELEASE_DIRECTORIES:
     gtr_workloads = {
         (d["kind"], d["metadata"]["name"]): d
@@ -653,14 +655,16 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                         refuse(f"{where} is not given {WORKER_NODE_SELECTOR[0]} {json.dumps(WORKER_NODE_SELECTOR[1])}")
                     given = [e for e in given if e.get("name") != WORKER_NODE_SELECTOR[0]]
                 if workload == ("Deployment", "chuggy-pool-plane") and field == "containers":
-                    former = [
-                        {"name": FORMER_AUDIENCES, "value": e.get("value")}
-                        for e in container.get("env") or []
-                        if e.get("name") == "CHUG_POOL_PLANE_OIDC_AUDIENCE"
-                    ]
-                    if not former or [e for e in given if e.get("name") == FORMER_AUDIENCES] != former:
-                        refuse(f"{where} is not given {FORMER_AUDIENCES}, gtr's audience")
-                    given = [e for e in given if e.get("name") != FORMER_AUDIENCES]
+                    for variable, gtrs in ((FORMER_AUDIENCES, "CHUG_POOL_PLANE_OIDC_AUDIENCE"),
+                                           (FORMER_IMAGE_HOSTS, "CHUG_POOL_PLANE_IMAGE_HOSTS")):
+                        former = [
+                            {"name": variable, "value": e.get("value")}
+                            for e in container.get("env") or []
+                            if e.get("name") == gtrs
+                        ]
+                        if not former or [e for e in given if e.get("name") == variable] != former:
+                            refuse(f"{where} is not given {variable}, gtr's {gtrs}")
+                        given = [e for e in given if e.get("name") != variable]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
                     refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")

@@ -780,16 +780,14 @@ registration made on gtr working on AKS:
 - AKS's pool plane, the one server that verifies a runner's or a chat host's
   token, accepts that audience beside its own:
   `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` in `cluster/aks/flux/chuggy.yaml`,
-  which kasofsk/chuggy ticket 1203 reads. A release without it ignores the
-  variable.
-- **Its image pulls need a second chuggy change.** A runner or chat host
-  presents its token only to the registry its registration named,
-  `chuggy-registry.vteng.io`, and pulls an image on any other host with none.
-  AKS's pool plane names every image under `registry.chug.gy`
-  (`CHUG_POOL_PLANE_IMAGE_HOSTS`), and the registry front refuses a pull with
-  no token. Such a runner would poll, and take jobs whose images it cannot
-  pull. The pool plane has to name images under `chuggy-registry.vteng.io`
-  for a token of the former audience, which ticket 1203 does not do.
+  which kasofsk/chuggy ticket 1203 reads.
+- It names that caller's images under `chuggy-registry.vteng.io`, by
+  `CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS`, which ticket 1204 reads. A runner or
+  chat host presents its token only to the registry its registration named,
+  and pulls an image on any other host with none, which the registry front
+  refuses. Without this it would poll, and take jobs whose images it cannot
+  pull. Both names reach the same front, which asks the pool plane.
+- A release without either ticket ignores its variable.
 
 **With both changes in AKS's release** ([Before](#before), item 2), nobody has
 to re-register at the switch. **Without both**, turn the bridge off at the
@@ -891,7 +889,7 @@ step 5), unless step 5 turned it off:
   redirected.
 - It takes a job and pulls the job's image, and a chat host registered on gtr
   starts a session. A pull refused for want of a token means the release
-  lacks step 5's image change. Then turn the bridge off as step 5 says, and
+  lacks ticket 1204 (step 5). Then turn the bridge off as step 5 says, and
   have members re-register now.
 
 ## Rollback
@@ -1012,10 +1010,10 @@ lists none. A machine that polled less often than that stops when it next
 starts, and its member re-registers then. If step 5 turned the bridge off at
 the switch, skip the query and step 2. Then, in this order:
 
-1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` from the pool plane's patch
-   in `cluster/aks/flux/chuggy.yaml`, with its paragraph in that file's
-   header, and the pool plane's `FORMER_AUDIENCES` check in
-   `tests/aks-entry-point.py`, and whatever step 5's image change added.
+1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` and
+   `CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS` from the pool plane's patch in
+   `cluster/aks/flux/chuggy.yaml`, with their paragraph in that file's header,
+   and the pool plane's `FORMER_*` checks in `tests/aks-entry-point.py`.
    Merge it, and wait for the pool plane to roll.
 2. Drop each machine client's former audience:
 

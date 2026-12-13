@@ -17,9 +17,12 @@
 #   - The pool plane also accepts a token for gtr's audience,
 #     https://chuggy.vteng.io/api, by CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES:
 #     a runner or chat host registered on gtr asks for that one until it is
-#     registered again. It is the cutover's temporary bridge, removed once no
+#     registered again; and names such a caller's images under gtr's
+#     registry host, chuggy-registry.vteng.io, by
+#     CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS, since its registration presents its
+#     token there alone. It is the cutover's temporary bridge, removed once no
 #     such registration polls (cutover/README.md, "After"). A release from
-#     before kasofsk/chuggy ticket 1203 ignores the variable.
+#     before kasofsk/chuggy tickets 1203 and 1204 ignores the variables.
 #   - Hosted workers run on the worker pool: the scheduler places them by
 #     CHUG_SCHEDULER_WORKER_NODE_SELECTOR. Its image settings are gtr's;
 #     ../chuggy-apps/workers.yaml adds the pool's toleration to its pods and
@@ -258,6 +261,11 @@ spec:
         value:
           name: CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES
           value: https://chuggy.vteng.io/api
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS
+          value: '{"registry.chuggy.internal":"chuggy-registry.vteng.io"}'
       - op: test
         path: /spec/replicas
         value: 1
