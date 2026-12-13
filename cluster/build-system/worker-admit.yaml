@@ -213,8 +213,9 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
 ---
-# NOT SUSPENDED: it does nothing until a pair is built, and fails, saying so,
-# until the Secret is there. The field is the layer's, as the triggers' are.
+# SUSPENDED since chuggy moved to AKS, which runs this file patched
+# (cluster/aks/build-system/kustomization.yaml). Running, it does nothing
+# until a pair is built, and fails, saying so, until the Secret is there. The field is the layer's, as the triggers' are.
 #
 # THE IMAGE has git, curl, jq, kubectl and a python3 with PyYAML, which the
 # three steps between them need, and is pinned by the digest of its index.

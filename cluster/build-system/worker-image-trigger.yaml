@@ -57,7 +57,8 @@
 # IT READS A RUN AS THE API SERVER WILL STORE IT, as image-trigger.yaml
 # argues: `taskRef.kind` and the timeout are written as stored.
 #
-# NOT SUSPENDED: nothing is deployed by a build. cluster/chuggy/chuggy-scheduler.yaml
+# SUSPENDED since chuggy moved to AKS (cluster/aks/build-system). Nothing is
+# deployed by a build. cluster/chuggy/chuggy-scheduler.yaml
 # names the images by digest, and a change writing the digests two runs
 # report is what admits a worker, and it moves CHUG_POOL_PLANE_CHAT_IMAGE in
 # cluster/chuggy/chuggy-pool-plane.yaml to the chat image's. The field is the

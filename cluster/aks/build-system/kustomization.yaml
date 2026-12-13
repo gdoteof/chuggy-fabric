@@ -7,7 +7,7 @@
 # patched below where AKS differs: Tekton's release, the sources in
 # cluster/flux/sources.yaml but the release registry's, and the admits. Every
 # other file is this directory's own, because what differs is how an image is
-# built and pushed, and gtr's must stay as gtr renders it until cutover
+# built and pushed, and a change here must leave gtr's render as it is
 # (tests/gtr-render-unchanged.sh).
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. runs/ holds the run files
