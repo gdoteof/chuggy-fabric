@@ -27,22 +27,24 @@ THE CASES:
   not JSON, another site's pool, a sign-in for chuggy.vteng.io and runner.json
   naming vteng.io;
 - `--apply` switches exactly the four keys, or three where `registryHost` is
-  absent, keeping every other key, their order and the mode, through a
-  symlink to its target; restarts a service running a file it switched, a
-  failed one, and one running a file already switched that it started
-  before, and no other; leaves a stopped one stopped; finds a file outside the
-  pools directory by the service that runs it; checks a personal runner by
-  its doctor and a chat host by its status; exits 1 for the files it leaves;
-  and a second run restarts nothing;
+  absent, keeping every other key, their order and the mode, under a umask
+  that would narrow it, and through a symlink to its target; restarts a
+  service running a file it switched, a failed one, and one running a file
+  already switched that it started before, and no other; leaves a stopped
+  one stopped; finds a file outside the pools directory by the service that
+  runs it, as systemd runs it where a drop-in overrides the unit file, and
+  passes over a template unit; checks a personal runner by its doctor and a
+  chat host by its status; exits 1 for the files it leaves; and a second run
+  restarts nothing;
 - on Linux it reads $XDG_CONFIG_HOME's pools where that is set, restarts the
   unit 0.1 wrote, and says so of a unit that comes back failed, a file no
   service runs, and a doctor that does not see the poll, whose output it
   prints without the client secret;
 - a systemd or launchd it cannot ask, and no pool file at all, each end in
   "needs Geoff" and exit 1, never "Done";
-- on a Mac it kickstarts an agent in `gui/<uid>` where loaded there, in
-  `user/<uid>` where it is the background session's or loaded only there,
-  one loaded and not running too, and none loaded nowhere; does not read
+- on a Mac it kickstarts an agent in each domain it is loaded in, `gui/<uid>`
+  or `user/<uid>`, whichever session its plist was written for, one loaded
+  and not running too, and none loaded nowhere; does not read
   $XDG_CONFIG_HOME; and fails a chat host whose running service still names
   vteng.io's registry;
 - no case's output holds a client secret, a sign-in's contents, or a file
@@ -123,6 +125,9 @@ if argv[1] == "list-unit-files":
         print(f"{name} enabled enabled")
     sys.exit(0 if names else 1)
 if argv[1] == "show":
+    if argv[2].endswith("@.service"):
+        print(f"Failed to get properties: Unit name {argv[2]} is neither a valid invocation ID nor unit name.", file=sys.stderr)
+        sys.exit(1)
     unit = units.get(argv[2])
     if unit is None:
         print("LoadState=not-found\\nActiveState=inactive\\nSubState=dead\\nMainPID=0\\nFragmentPath=\\nExecStart=")
@@ -252,7 +257,7 @@ class Home:
             on_path.chmod(0o755)
         self.secrets = 0
 
-    def pool(self, name, kind="Personal", tenant="vteng", values=None, directory=None, drop=()):
+    def pool(self, name, kind="Personal", tenant="vteng", values=None, directory=None, drop=(), mode=0o600):
         self.secrets += 1
         pool = {
             "tenant": tenant,
@@ -270,7 +275,7 @@ class Home:
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / name
         path.write_text(json.dumps(pool, indent=2) + "\n")
-        path.chmod(0o600)
+        path.chmod(mode)
         os.utime(path, (time.time() - 1000, time.time() - 1000))
         return path
 
@@ -283,14 +288,17 @@ class Home:
             record["Heard"] = heard
         return record
 
-    def unit(self, name, pool_file, state, fresh=False, heard=None, after_restart=None, quoted=True):
+    def unit(self, name, pool_file, state, fresh=False, heard=None, after_restart=None, quoted=True, fragment_pool=None):
+        """A unit running `pool_file`; its file's own ExecStart names
+        `fragment_pool` where a drop-in overrides it."""
         units = self.home / ".config" / "systemd" / "user"
         units.mkdir(parents=True, exist_ok=True)
         fragment = units / name
         argv = [str(NODE), str(self.cli), "run", "--pool", str(pool_file)]
+        written = argv[:4] + [str(fragment_pool or pool_file)]
         fragment.write_text(
             "[Service]\n"
-            + ("ExecStart=" + " ".join(f'"{each}"' for each in argv) if quoted else "ExecStart=%h/unquoted") + "\n"
+            + ("ExecStart=" + " ".join(f'"{each}"' for each in written) if quoted else "ExecStart=%h/unquoted") + "\n"
         )
         record = self._process(pool_file, state == "active", fresh, heard)
         record.update({"ActiveState": state, "FragmentPath": str(fragment), "Expanded": " ".join(argv)})
@@ -362,14 +370,14 @@ def wants(case, output, name, *texts):
             report(case, f"{name}'s line lacks `{text}`:\n{line or output}")
 
 
-def switched_as_wanted(case, path, before, keys=tuple(NEW)):
+def switched_as_wanted(case, path, before, keys=tuple(NEW), mode=0o600):
     old = json.loads(before)
     new = json.loads(path.read_text())
     wanted = {key: NEW[key] if key in keys and key in old else value for key, value in old.items()}
     if new != wanted or list(new) != list(old):
         report(case, f"{path.name} is {new}, not {wanted}")
-    if stat.S_IMODE(path.stat().st_mode) != 0o600:
-        report(case, f"{path.name} is mode {oct(stat.S_IMODE(path.stat().st_mode))}, not 0o600")
+    if stat.S_IMODE(path.stat().st_mode) != mode:
+        report(case, f"{path.name} is mode {oct(stat.S_IMODE(path.stat().st_mode))}, not {oct(mode)}")
 
 
 def restarted(member):
@@ -390,6 +398,8 @@ def linux_member(case):
         "other-site": member.pool("other-site.json", values={key: "http://localhost:8080/" for key in OLD}),
         "elsewhere": member.pool("elsewhere.json", directory=member.home / "elsewhere"),
         "target": member.pool("target.json", directory=member.home / "real"),
+        "group": member.pool("group.json", mode=0o640),
+        "dropin": member.pool("dropin.json"),
     }
     f["link"] = member.pools / "link.json"
     f["link"].symlink_to(f["target"])
@@ -404,6 +414,9 @@ def linux_member(case):
     member.unit("chuggy-linux-no-registry.service", f["no-registry"], "active")
     member.unit("chuggy-linux-elsewhere.service", f["elsewhere"], "active", quoted=False)
     member.unit("chuggy-linux-link.service", f["link"], "active")
+    member.unit("chuggy-linux-group.service", f["group"], "active")
+    member.unit("chuggy-linux-dropin.service", f["dropin"], "active", fragment_pool=member.home / "overridden.json")
+    member.state["units"]["chuggy-linux@.service"] = {"Pool": str(f["running"]), "ActiveState": "inactive", "FragmentPath": ""}
     sign_ins = member.home / ".config" / "chuggy" / "sign-ins"
     sign_ins.mkdir(parents=True)
     (sign_ins / "https%3A%2F%2Fchuggy.vteng.io").write_text(f"ory_rt_{SECRET}sign-in\n")
@@ -459,18 +472,21 @@ def cases():
     for name in ("running", "chat", "stopped", "elsewhere", "target"):
         switched_as_wanted(case, f[name], before[f[name]])
     switched_as_wanted(case, f["no-registry"], before[f["no-registry"]], keys=("tokenUrl", "audience", "planeUrl"))
+    switched_as_wanted(case, f["group"], before[f["group"]], mode=0o640)
+    switched_as_wanted(case, f["dropin"], before[f["dropin"]])
     if not f["link"].is_symlink():
         report(case, "the symlinked pool file is no longer a symlink")
     for name in ("done", "missed", "missed-chat", "odd", "raw", "other-site"):
         if f[name].read_bytes() != before[f[name]]:
             report(case, f"it changed {f[name].name}")
     wanted = sorted(f"chuggy-linux-{name}.service" for name in (
-        "running", "chat.chat.host", "missed", "missed-chat.chat.host", "no-registry", "elsewhere", "link"))
+        "running", "chat.chat.host", "missed", "missed-chat.chat.host", "no-registry", "elsewhere", "link", "group", "dropin"))
     if restarted(member) != wanted:
         report(case, f"it restarted {restarted(member)}, not {wanted}")
     checks = sorted((line.split()[0], Path(line.split()[2]).name) for line in member.log("doctor") + member.log("status"))
     wanted_checks = sorted([("doctor", name) for name in (
-        "running.json", "done.json", "missed.json", "stopped.json", "no-registry.json", "elsewhere.json", "link.json")]
+        "running.json", "done.json", "missed.json", "stopped.json", "no-registry.json", "elsewhere.json", "link.json",
+        "group.json", "dropin.json")]
         + [("status", "chat.chat.host.json"), ("status", "missed-chat.chat.host.json")])
     if checks != wanted_checks:
         report(case, f"it checked {checks}, not {wanted_checks}")
@@ -541,20 +557,22 @@ def cases():
     ssh_only = member.pool("ssh-only.json")
     unloaded = member.pool("unloaded.json")
     idle = member.pool("idle.json", values=NEW)
+    both = member.pool("both.json")
     labels = {
         "desktop": member.agent(desktop, background=False, domain="gui", heard="x"),
         "background": member.agent(background, background=True, domain="user", heard="chuggy-registry.vteng.io"),
         "ssh-only": member.agent(ssh_only, background=False, domain="user"),
         "unloaded": member.agent(unloaded, background=False),
         "idle": member.agent(idle, background=False, domain="gui", state="not running"),
+        "both": member.agent(both, background=True, domain="gui"),
     }
     xdg = member.root / "xdg"
     ignored = member.pool("ignored.json", directory=xdg / "chuggy" / "pools")
-    before = snapshot(desktop, background, ssh_only, unloaded, idle, ignored)
+    before = snapshot(desktop, background, ssh_only, unloaded, idle, both, ignored)
     status, output = member.run("--apply", env={"CHUGGY_SWITCH_PLATFORM": "darwin", "XDG_CONFIG_HOME": str(xdg)})
     if status != 0 or "Done: every pool here is on chug.gy" not in output:
         report(case, f"exited {status}:\n{output}")
-    for path in (desktop, background, ssh_only, unloaded):
+    for path in (desktop, background, ssh_only, unloaded, both):
         switched_as_wanted(case, path, before[path])
     if ignored.read_bytes() != before[ignored] or idle.read_bytes() != before[idle]:
         report(case, "it read XDG_CONFIG_HOME on a Mac, or changed a file already switched")
@@ -563,14 +581,15 @@ def cases():
         f"user/{UID}/{labels['background']}",
         f"user/{UID}/{labels['ssh-only']}",
         f"gui/{UID}/{labels['idle']}",
+        f"gui/{UID}/{labels['both']}",
     ])
     if restarted(member) != wanted:
         report(case, f"it kickstarted {restarted(member)}, not {wanted}")
     wants(case, output, "background.chat.host.json", "restarted, running", "check: its service runs on chug.gy")
     wants(case, output, "idle.json", "restarted, running")
     wants(case, output, "unloaded.json", "not loaded, not restarted")
-    if len(member.log("doctor")) != 4 or len(member.log("status")) != 1:
-        report(case, f"it did not check four runners by doctor and the chat host by status: {member.log()}")
+    if len(member.log("doctor")) != 5 or len(member.log("status")) != 1:
+        report(case, f"it did not check five runners by doctor and the chat host by status: {member.log()}")
 
     case = "mac chat host still on vteng.io"
     member = Home(case)
@@ -593,6 +612,8 @@ def cases():
 
 
 WORK.mkdir(parents=True, exist_ok=True)
+# A member's umask, which a file's own mode is kept through.
+os.umask(0o077)
 cases()
 if FAILURES:
     sys.exit(1)

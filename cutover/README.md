@@ -1048,8 +1048,9 @@ which holds no credential, to the operator. It finds the pool files in the
 pools directory and by the services chuggy-linux and chuggy-darwin wrote, and
 changes one only where each of the four keys holds its vteng.io value or its
 chug.gy one. It restarts a service running a file it switched, or one
-switched after the service started, or stopped on a failure, and leaves one
-the member stopped; a chat host's restart ends its sessions. Then it checks
+switched after the service started, or stopped on a failure, or on a Mac
+loaded and not running, and leaves one the member stopped; a chat host's
+restart ends its sessions. Then it checks
 each file: a personal runner's `doctor --pool <file>` ends `https://pool.chug.gy/
 answered a poll`, and a chat host's running service's `status --pool <file>`
 names its image at `registry.chug.gy`, which the pool plane names only to a

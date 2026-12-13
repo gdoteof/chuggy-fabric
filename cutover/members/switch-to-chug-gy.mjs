@@ -25,11 +25,15 @@
  * loaded and not running. One the member stopped is left stopped. A chat
  * host's restart ends the sessions it is running.
  *
+ * A process's start is known to the second, so one that started in the
+ * second its file was written is taken to have read it.
+ *
  * THE CHECKS, of each file on chug.gy: a personal runner's by its runner's
  * `doctor --pool <file>`, which polls pool.chug.gy with a token from
  * auth.chug.gy; a chat host's by its running service's `status --pool
  * <file>`, since chuggy names a chat image under registry.chug.gy only to a
- * host that signed in with chug.gy's audience.
+ * host that signed in with chug.gy's audience, or by its doctor where an
+ * older runner's status does not say.
  *
  * Nothing it prints holds a credential: a pool file is never printed, a
  * sign-in file is never read, and a doctor's output is printed with the
@@ -40,6 +44,7 @@ import { spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  fchmodSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -109,6 +114,12 @@ const runnerConfig =
     ? join(configHome, "chuggy-linux", "runner.json")
     : join(home, "Library", "Application Support", "chuggy-darwin", "runner.json");
 const agentsDir = join(home, "Library", "LaunchAgents");
+let user;
+try {
+  user = userInfo().username;
+} catch {
+  user = process.env.USER ?? `uid ${uid}`;
+}
 const runnerBinary = platform === "linux" ? "chuggy-linux" : "chuggy-darwin";
 
 function run(command, argv, options = {}) {
@@ -189,6 +200,7 @@ function unitState(properties) {
   if (active === "active" || active === "reloading") return "running";
   if (active === "failed" || sub === "auto-restart") return "failed";
   if (active === "inactive") return "stopped";
+  if (active === "deactivating") return "stopping";
   return active ?? "unknown";
 }
 
@@ -201,19 +213,27 @@ function linuxServices() {
     return { services: [] };
   }
   const services = [];
-  for (const unit of listed.stdout.split("\n").map((line) => line.trim().split(/\s+/u)[0]).filter(Boolean)) {
+  const units = listed.stdout.split("\n").map((line) => line.trim().split(/\s+/u)[0]).filter(Boolean);
+  // A template runs nothing itself; chuggy-linux writes none.
+  for (const unit of units.filter((name) => !name.endsWith("@.service"))) {
     const properties = unitShown(unit);
     if (properties === undefined) return { problem: `systemd could not be asked about ${unit}` };
-    let argv;
+    // systemd's own account, drop-ins and specifiers applied, split on spaces;
+    // the unit file's quoted line where it says the same, since a path may
+    // hold a space.
+    const expanded = /argv\[\]=(.*?) ;/u.exec(properties.ExecStart ?? "")?.[1]?.trim();
+    let quoted;
     try {
-      argv = quotedExecStart(readFileSync(properties.FragmentPath, "utf8"));
+      quoted = quotedExecStart(readFileSync(properties.FragmentPath, "utf8"));
     } catch {
-      // Read from systemd's own account of it below.
+      // systemd's account stands alone.
     }
-    if (argv === undefined) {
-      const expanded = /argv\[\]=(.*?) ;/u.exec(properties.ExecStart ?? "")?.[1];
-      argv = expanded === undefined ? [] : expanded.trim().split(/\s+/u);
-    }
+    const argv =
+      quoted !== undefined && (expanded === undefined || expanded === quoted.join(" "))
+        ? quoted
+        : expanded === undefined
+          ? []
+          : expanded.split(/\s+/u);
     const pool = argv.indexOf("--pool");
     services.push({
       name: unit,
@@ -289,19 +309,19 @@ function darwinServices() {
     const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(text)?.[1] ?? "";
     const argv = [...array.matchAll(/<string>([^<]*)<\/string>/gu)].map(([, each]) => xmlUnescaped(each));
     const pool = argv.indexOf("--pool");
-    // chuggy-darwin loads an agent written for the background session in the
-    // user's `user` domain, and any other in their desktop session's `gui`;
-    // one written before that distinction may be loaded in either.
-    const background = /<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u.test(text);
-    let found = { name: label, state: "not loaded", pid: NaN };
-    for (const where of background ? [`user/${uid}`] : [`gui/${uid}`, `user/${uid}`]) {
+    // chuggy-darwin loads an agent in the user's desktop session's `gui`
+    // domain, or, written for the background session, in their `user` one;
+    // an agent loaded before its plist was written again may be in the
+    // other, or in both, and each is restarted.
+    const common = { pool: pool < 0 ? undefined : argv[pool + 1], cli: cliOf(argv) };
+    let loaded = 0;
+    for (const where of [`gui/${uid}`, `user/${uid}`]) {
       const printed = launchdPrinted(`${where}/${label}`);
-      if (printed !== undefined) {
-        found = { name: `${where}/${label}`, ...printed };
-        break;
-      }
+      if (printed === undefined) continue;
+      services.push({ name: `${where}/${label}`, ...printed, ...common });
+      loaded++;
     }
-    services.push({ ...found, pool: pool < 0 ? undefined : argv[pool + 1], cli: cliOf(argv) });
+    if (loaded === 0) services.push({ name: label, state: "not loaded", pid: NaN, ...common });
   }
   return { services };
 }
@@ -370,6 +390,7 @@ function writePool(file, pool) {
   rmSync(temporary, { force: true });
   const fd = openSync(temporary, "wx", mode);
   try {
+    fchmodSync(fd, mode);
     writeSync(fd, `${JSON.stringify(pool, null, 2)}\n`);
     fsyncSync(fd);
   } finally {
@@ -393,7 +414,7 @@ function restartReason(service, switched, fileMs) {
     if (started === undefined) return { unknown: true };
     return started < Math.floor(fileMs / 1000) * 1000 ? { why: "it started before its file was switched" } : undefined;
   }
-  if (service.state === "stopped" || service.state === "not loaded") return undefined;
+  if (["stopped", "stopping", "not loaded"].includes(service.state)) return undefined;
   return { why: `it is ${service.state}` };
 }
 
@@ -499,7 +520,7 @@ function otherMentions() {
 // ------------------------------------------------------------------ main ---
 
 say(
-  `chuggy's move to chug.gy on ${hostname()} (${platform}) as ${userInfo().username}, ${new Date().toISOString().slice(0, 16)}Z: ${
+  `chuggy's move to chug.gy on ${hostname()} (${platform}) as ${user}, ${new Date().toISOString().slice(0, 16)}Z: ${
     apply ? "switching" : "what --apply would do, changing nothing"
   }`,
 );
@@ -628,7 +649,7 @@ for (const [real, file] of files) {
 
 if (files.size === 0) {
   results.push(
-    `- no pool file and no service of the runner's for ${userInfo().username} here: if a runner or chat host runs on this machine, it runs as another user, and this is run as that user`,
+    `- no pool file and no service of the runner's for ${user} here: if a runner or chat host runs on this machine, it runs as another user, and this is run as that user`,
   );
   attention++;
 }
@@ -636,7 +657,7 @@ if (files.size === 0) {
 const others = otherMentions();
 say("");
 say("---- send Geoff everything from here down ----");
-say(`chuggy's move to chug.gy on ${hostname()} (${platform}) as ${userInfo().username}: ${apply ? "--apply" : "dry run"}`);
+say(`chuggy's move to chug.gy on ${hostname()} (${platform}) as ${user}: ${apply ? "--apply" : "dry run"}`);
 for (const line of results) say(line);
 if (others.length > 0) {
   say("Also naming vteng.io here, which this does not change:");

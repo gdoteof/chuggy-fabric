@@ -53,9 +53,9 @@ tell the person, and stop.
        node "$dir/switch-to-chug-gy.mjs" --apply 2>&1 | tee "$dir/output.txt"
 
    It can take several minutes: each service it restarts gets up to half a
-   minute to come up, a runner's check up to three minutes, and a chat host's
-   up to a minute and a half. Give the command a timeout of 20 minutes, or
-   run it where it can finish. It prints each file's result as it goes, and
+   minute to come up, and each file's check up to three minutes, or five for
+   a chat host on an older runner. Give the command a timeout of 30 minutes,
+   or run it where it can finish. It prints each file's result as it goes, and
    running it again is safe: it changes no file already switched, and
    restarts a service only where it still runs the old addresses or has
    stopped on a failure.
@@ -65,13 +65,12 @@ tell the person, and stop.
    credential. Its last line says whether anything needs him.
 
 6. If you reach chuggy through its MCP server (`chuggy-linux mcp` or
-   `chuggy-darwin mcp`) and its `--site` is `https://chuggy.vteng.io`, ask the
-   person whether to change it to `https://app.chug.gy`. In Claude Code,
-   `claude mcp list` shows each server's command and arguments; do not run
-   `claude mcp get`, which prints the server's environment, where a token can
-   be. To change it, remove the server and add it again under the same name
-   and scope (`-s`), with the same arguments but `--site`. The person then
-   signs in again when the server asks.
+   `chuggy-darwin mcp`) and its `--site` is `https://chuggy.vteng.io`, tell
+   the person: it needs `--site https://app.chug.gy`, and then a sign-in when
+   the server asks. Change it only if they ask you to, keeping the server's
+   name, scope and other arguments, and never print the server's environment
+   or the file that holds it (`claude mcp get`, `~/.claude.json`,
+   `.mcp.json`): a token can be there.
 
 Do not:
 
