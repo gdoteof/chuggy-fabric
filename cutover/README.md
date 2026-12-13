@@ -312,8 +312,13 @@ unless the three Jobs succeeded. Then `azure-postgres.sh` does the rest:
    `chuggy_boundary_owner`'s, and everything elsewhere is its owner's.
 4. It checks the grants: each Ory `<db>_app` may SELECT, INSERT, UPDATE and
    DELETE every table.
-5. It reads the counts back as `postgres_backup` and compares them with
-   gtr's, line for line.
+5. It checks that `postgres_backup` may connect to each, so the daily copy
+   takes all six.
+6. It reads the counts back as each database's owner and compares them with
+   gtr's, line for line. gtr's are read as `postgres`, which sees every row.
+   An owner does too, of a table whose row-level security is not FORCEd;
+   `postgres_backup` would not: it sees no row of `chuggy`'s
+   `service_lease`, which has row-level security.
 
 **Whole means** it ends with `every database restored whole`, and
 `$DIR/<db>.aks-counts` equals `$DIR/<db>.counts` for all six.
@@ -730,8 +735,16 @@ before thawing gtr. This is not scripted, and has not been rehearsed:
 1. Freeze AKS: the AKS half of [Freeze](#freeze).
 2. Dump each of the six on AKS, from a pod in `postgres-setup`. Use the pod
    `postgres.sh restore` starts (its dry run prints the `kubectl run`). In it,
-   as `postgres_backup`, run `pg_dump -Fc` and `counts.sql` for each database.
-   Copy both out with `kubectl cp`.
+   for each database `<db>` and the owner `azure-postgres.sh` restored it as:
+
+       pg_dump -Fc --role=<owner> --dbname=<db> --file=/work/<db>.dump
+       psql -XqAt -v ON_ERROR_STOP=1 --dbname=<db> --command='SET ROLE <owner>' \
+         --file=/work/counts.sql >/work/<db>.counts
+
+   Copy `counts.sql` into `/work` first, as `postgres.sh` does. Not as
+   `postgres_backup`, which cannot dump `chuggy`'s `service_lease`, a table
+   under row-level security, and counts none of its rows. Copy both out with
+   `kubectl cp`.
 3. On gtr, as `postgres`, in `postgres-0`, for each of the six: `DROP
    DATABASE`, `CREATE DATABASE … OWNER` as on gtr, `pg_restore
    --single-transaction --exit-on-error`, and `counts.sql` compared with

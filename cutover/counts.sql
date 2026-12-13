@@ -6,8 +6,9 @@
 --
 -- Every relation outside the system schemas is counted: tables, partitioned
 -- tables and materialized views. postgres.sh runs it on gtr as `postgres`,
--- before and after each dump, and restore.sh runs it on Azure as
--- `postgres_backup`, which reads every table through `pg_read_all_data`.
+-- before and after each dump, and azure-postgres.sh runs it on Azure as each
+-- database's owner, which sees every row of a table under row-level security
+-- that does not FORCE it, as `postgres` does.
 -- Run with `psql -XAt -v ON_ERROR_STOP=1`.
 \set ON_ERROR_STOP on
 SELECT format('SELECT %L || '' '' || count(*) FROM %I.%I',
