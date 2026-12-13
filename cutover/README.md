@@ -289,7 +289,7 @@ For each database it does the following:
 2. runs `pg_dump -Fc`;
 3. takes the counts again, and refuses a difference ("writes are not
    stopped");
-4. has gtr's own `pg_restore` read the archive.
+4. has gtr's own `pg_restore` read the whole archive.
 
 Last it writes `SHA256SUMS`.
 
@@ -314,8 +314,13 @@ unless the three Jobs succeeded. Then `azure-postgres.sh` does the rest:
    `chuggy_boundary_owner`'s, and everything elsewhere is its owner's.
 4. It checks the grants: each Ory `<db>_app` may SELECT, INSERT, UPDATE and
    DELETE every table.
-5. It reads the counts back as `postgres_backup` and compares them with
-   gtr's, line for line.
+5. It checks that `postgres_backup` may connect to each, so the daily copy
+   takes all six.
+6. It reads the counts back as each database's owner and compares them with
+   gtr's, line for line. gtr's are read as `postgres`, which sees every row.
+   An owner does too, of a table whose row-level security is not FORCEd;
+   `postgres_backup` would not: it sees no row of `chuggy`'s
+   `service_lease`, which has row-level security.
 
 **Whole means** it ends with `every database restored whole`, and
 `$DIR/<db>.aks-counts` equals `$DIR/<db>.counts` for all six.
@@ -456,8 +461,9 @@ scheme, port, path and query. That covers `redirect_uris`,
 `post_logout_redirect_uris`, `audience`, `allowed_cors_origins` and the
 `*_uri` fields: `chuggy-ui`, `chuggy-claude`, Grafana's, Headlamp's, and every
 MCP client a member registered. A vteng.io host it cannot map is refused
-before anything changes. Each patch tests every field against what was read,
-and leaves the secret alone.
+before anything changes. Each client is read again just before its patch,
+and refused if a field it changes moved since; Hydra's patch takes no `test`
+operation. A patch leaves the secret alone.
 
 **Whole means** it reads every client back and finds none of gtr's hosts.
 
@@ -570,18 +576,23 @@ These are left behind on gtr:
 | `chuggy-dumps` | `chuggy` | **no** | gtr's migrate Job's dumps, taken before each migration. AKS's migration takes none (the server's backups and the daily copy stand in), and `$DIR` is this cutover's own. It stays on gtr until ["After"](#after). |
 
     stamp claims
-    cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --uid 1000 --apply
-    cutover/claims.sh copy gtr aks chuggy-git   git-repos                    --apply
-    cutover/claims.sh copy gtr aks chug-gy      chug-gy-data                 --apply
-    cutover/claims.sh copy gtr aks track-record track-record-data            --apply
+    cutover/claims.sh copy gtr aks chuggy       chuggy-artifacts  --stage "$DIR" --uid 1000 --apply
+    cutover/claims.sh copy gtr aks chuggy-git   git-repos         --stage "$DIR"            --apply
+    cutover/claims.sh copy gtr aks chug-gy      chug-gy-data      --stage "$DIR"            --apply
+    cutover/claims.sh copy gtr aks track-record track-record-data --stage "$DIR"            --apply
 
 Each run does the following:
 
 1. It refuses a claim another pod mounts, and a target holding anything but
    `lost+found`.
 2. It mounts gtr's side read-only.
-3. It streams one tar, so the files written are the `--uid`'s.
-4. It lists every path and every file's sha256 on both sides.
+3. It writes one tar from gtr's side into `$DIR`, then sends it to AKS's,
+   so the files written are the `--uid`'s. Staged, gtr's stream drains at
+   disk speed whatever the upload does; the tar is deleted once the copy is
+   proven. chuggy-artifacts needs 7.3 GB free there.
+4. It lists every path and every file's sha256 on both sides. This, not
+   tar's exit, is the proof: a tar cut between two members extracts without
+   error.
 
 **Whole means** each ends `files by sha256, the same on both`.
 
@@ -785,15 +796,23 @@ before thawing gtr. This is not scripted, and has not been rehearsed:
 1. Freeze AKS: the AKS half of [Freeze](#freeze).
 2. Dump each of the six on AKS, from a pod in `postgres-setup`. Use the pod
    `postgres.sh restore` starts (its dry run prints the `kubectl run`). In it,
-   as `postgres_backup`, run `pg_dump -Fc` and `counts.sql` for each database.
-   Copy both out with `kubectl cp`.
+   for each database `<db>` and the owner `azure-postgres.sh` restored it as:
+
+       pg_dump -Fc --role=<owner> --dbname=<db> --file=/work/<db>.dump
+       psql -XqAt -v ON_ERROR_STOP=1 --dbname=<db> --command='SET ROLE <owner>' \
+         --file=/work/counts.sql >/work/<db>.counts
+
+   Copy `counts.sql` into `/work` first, as `postgres.sh` does. Not as
+   `postgres_backup`, which cannot dump `chuggy`'s `service_lease`, a table
+   under row-level security, and counts none of its rows. Copy both out with
+   `kubectl cp`.
 3. On gtr, as `postgres`, in `postgres-0`, for each of the six: `DROP
    DATABASE`, `CREATE DATABASE … OWNER` as on gtr, `pg_restore
    --single-transaction --exit-on-error`, and `counts.sql` compared with
    AKS's. Use `--no-owner --role=sirdocalot` for `sirdocalot`, whose
    AKS-side owner gtr lacks.
 4. For each claim: `claims.sh empty gtr <ns> <claim>`, then `claims.sh copy aks
-   gtr <ns> <claim> --uid <gtr's user> --from-uid <AKS's user>`.
+   gtr <ns> <claim> --stage <dir> --uid <gtr's user> --from-uid <AKS's user>`.
 5. Then roll back as above. The vault's Ory values are gtr's, so gtr reads
    what AKS wrote.
 

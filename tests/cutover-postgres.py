@@ -11,7 +11,10 @@ scripts as that superuser; `public` in each database is then given back to
 `pg_database_owner`, as gtr's is. sirdocalot's database is the role
 `sirdocalot`'s, and the fixtures database the superuser's, as on gtr. Each
 holds rows, a sequence that has moved, a grant to an app role and, in
-chuggy's, a SECURITY DEFINER function owned by `chuggy_boundary_owner`.
+chuggy's, a SECURITY DEFINER function and a table with its sequence owned by
+`chuggy_boundary_owner`, and `service_lease` shaped as kasofsk/chuggy makes
+it: its three columns, under row-level security with policies for the
+scheduler and the finalizer, and rows.
 
 AZURE'S SERVER is tests/postgres-setup.py's: the administrator `chuggyadmin`
 is no superuser, may create roles and databases, and `public` in a new
@@ -35,12 +38,16 @@ THE CASES:
 - a dump naming a role Azure lacks is refused before any database is
   touched;
 - `postgres.sh restore --apply` restores all six: every table's rows and
-  every sequence as on gtr; chuggy's owners kept, the boundary function still
-  `chuggy_boundary_owner`'s; every login reads what it read on gtr; Ory's app
+  every sequence as on gtr, counted as each database's owner, the boundary
+  owner's table among them and `service_lease`'s counted whole though
+  `postgres_backup` sees none of them; chuggy's owners kept, the boundary
+  function and table still `chuggy_boundary_owner`'s; `service_lease` still
+  under row-level security; every login reads what it read on gtr; Ory's app
   roles read and write every table; sirdocalot and the fixtures owned by
   their AKS owners; `postgres_backup` connects to and reads all six;
-- a second restore over the first is refused; and a count that differs from
-  gtr's fails the run.
+- a second restore over the first is refused; a database `postgres_backup`
+  cannot connect to, so the daily copy would not take, fails the run; and a
+  count that differs from gtr's fails it.
 """
 import os
 import pathlib
@@ -164,7 +171,20 @@ def gtr():
           AS 'SELECT count(*) FROM public.ticket';
         ALTER FUNCTION boundary_count() OWNER TO chuggy_boundary_owner;
         REVOKE ALL ON FUNCTION boundary_count() FROM PUBLIC;
-        GRANT EXECUTE ON FUNCTION boundary_count() TO chuggy_api;""", database="chuggy")
+        GRANT EXECUTE ON FUNCTION boundary_count() TO chuggy_api;
+        CREATE TABLE service_lease (service text PRIMARY KEY, holder text NOT NULL,
+                                    expires_at timestamptz NOT NULL);
+        ALTER TABLE service_lease ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY service_lease_scheduler_holds_its_own ON service_lease TO chuggy_scheduler
+          USING (service = 'Scheduler') WITH CHECK (service = 'Scheduler');
+        CREATE POLICY service_lease_finalizer_holds_its_own ON service_lease TO chuggy_finalizer
+          USING (service = 'Finalizer') WITH CHECK (service = 'Finalizer');
+        GRANT SELECT, INSERT ON service_lease TO chuggy_scheduler, chuggy_finalizer;
+        INSERT INTO service_lease VALUES ('Scheduler', 'scheduler-holder', now()),
+                                         ('Finalizer', 'finalizer-holder', now());
+        CREATE TABLE boundary_note (id serial PRIMARY KEY, body text);
+        INSERT INTO boundary_note (body) SELECT 'note ' || g FROM generate_series(1, 7) g;
+        ALTER TABLE boundary_note OWNER TO chuggy_boundary_owner;""", database="chuggy")
     sql("gtr", "GRANT SELECT ON ticket TO chuggy_boundary_owner;", database="chuggy")
     for db in ("hydra", "kratos", "keto"):
         sql("gtr", f"""
@@ -202,8 +222,16 @@ if "exec" in args:
     else:
         env = {**os.environ, "PGHOST": os.environ["AZURE_HOST"], "PGPORT": os.environ["AZURE_PORT"],
                "PGUSER": "chuggyadmin", "PGPASSWORD": "admin-password", "PGSSLMODE": "disable",
-               "PGDATABASE": "postgres", "BACKUP_PASSWORD": os.environ["BACKUP_PASSWORD"]}
+               "PGDATABASE": "postgres"}
         command = [c.replace("/work", work) for c in command]
+    if context == "gtr" and command[:1] == ["pg_dump"]:
+        # pg_dump writes into the exec's stream, a pipe, as in the cluster, so
+        # its archive has no data offsets; FAKE_CUT_DUMP loses the stream's
+        # tail, as an exec can
+        done = subprocess.run(command, env=env, stdout=subprocess.PIPE)
+        data = done.stdout[:-int(os.environ["FAKE_CUT_DUMP"])] if os.environ.get("FAKE_CUT_DUMP") else done.stdout
+        sys.stdout.buffer.write(data)
+        sys.exit(done.returncode)
     sys.exit(subprocess.run(command, env=env).returncode)
 if args[:1] == ["--context"] and "get" in args and "configmap" in args:
     print("azure.postgres.example", end="")
@@ -228,8 +256,7 @@ def tools():
     return {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "FAKE_LOG": str(WORK / "kubectl.log"),
             "FAKE_WORK": str(WORK / "pod"),
             "GTR_HOST": str(WORK / "gtr" / "run"), "GTR_PORT": PORTS["gtr"],
-            "AZURE_HOST": str(WORK / "azure" / "run"), "AZURE_PORT": PORTS["azure"],
-            "BACKUP_PASSWORD": secret("POSTGRES_BACKUP_PASSWORD")}
+            "AZURE_HOST": str(WORK / "azure" / "run"), "AZURE_PORT": PORTS["azure"]}
 
 
 def postgres_sh(env, *args):
@@ -266,9 +293,14 @@ def cases():
     check("table public.ticket 240" in (dumps / "chuggy.counts").read_text(), "chuggy's counts")
     check("sequence public.ticket_id_seq 250 true" in (dumps / "chuggy.counts").read_text(),
           "chuggy's sequence")
+    check("table public.service_lease 2" in (dumps / "chuggy.counts").read_text(),
+          "gtr's superuser counts every row of service_lease")
     check((dumps / "SHA256SUMS").exists(), "dump writes SHA256SUMS")
     done, _ = postgres_sh(env, "dump", "gtr", str(dumps), "--apply")
     check(done.returncode != 0, "dump refuses a directory that holds a dump")
+    done, _ = postgres_sh({**env, "FAKE_CUT_DUMP": "64"}, "dump", "gtr", str(WORK / "cut"), "--apply")
+    check(done.returncode != 0 and not (WORK / "cut" / "SHA256SUMS").exists(),
+          f"a dump whose stream lost its tail fails, unsummed: {done.stdout[-300:]} {done.stderr[-300:]}")
 
     # The release has migrated and Ory has migrated: the databases are not empty.
     sql("azure", "CREATE TABLE migrated (n int);", database="chuggy",
@@ -320,6 +352,10 @@ def cases():
           "the api login runs the boundary function")
     check(one("azure", "SELECT proowner::regrole FROM pg_proc WHERE proname = 'boundary_count'", "chuggy")
           == "chuggy_boundary_owner", "the boundary function keeps its owner")
+    check(one("azure", "SELECT string_agg(relowner::regrole::text, ' ') FROM pg_class "
+                       "WHERE relname IN ('boundary_note', 'boundary_note_id_seq')", "chuggy")
+          == "chuggy_boundary_owner chuggy_boundary_owner",
+          "the boundary owner's table and sequence keep their owner, so the counts read them as chuggy_owner")
     check(one("azure", "SELECT epoch FROM recovery_epoch", "chuggy",
               **login("chuggy_scheduler_login", "CHUG_PG_SCHEDULER_PASSWORD")) == "epoch-gtr",
           "the scheduler reads gtr's recovery epoch")
@@ -343,6 +379,10 @@ def cases():
     backup = login("postgres_backup", "POSTGRES_BACKUP_PASSWORD")
     check(one("azure", "SELECT count(*) FROM journal_entry", "chuggy_suite_fixtures", **backup) == "5",
           "postgres_backup reads the fixtures, so the daily copy takes them")
+    check(one("azure", "SELECT relrowsecurity FROM pg_class WHERE relname = 'service_lease'", "chuggy") == "t",
+          "service_lease keeps its row-level security")
+    check(one("azure", "SELECT count(*) FROM service_lease", "chuggy", **backup) == "0",
+          "postgres_backup sees no row of service_lease, so its counts would not be gtr's")
     check(one("azure", "SELECT tableowner FROM pg_tables WHERE tablename = 'journal_entry'",
               "chuggy_suite_fixtures") == "chuggy_owner", "the fixtures are chuggy_owner's")
     check(sql("azure", "SELECT 1", "chuggy_suite_fixtures", check_=False,
@@ -351,6 +391,15 @@ def cases():
 
     done, _ = postgres_sh(env, "restore", "aks", str(dumps), "--apply")
     check(done.returncode != 0 and "not empty" in done.stderr, "a second restore is refused")
+
+    # A database postgres_backup cannot connect to fails the run. chuggy's
+    # setup takes CONNECT from PUBLIC, so the grant is the only way in.
+    postgres_sh(env, "empty", "aks", "--apply")
+    run_setup("azure", ADMIN, ADMIN_PASSWORD)
+    sql("azure", "SET ROLE chuggy_owner; REVOKE CONNECT ON DATABASE chuggy FROM postgres_backup;")
+    done, _ = postgres_sh(env, "restore", "aks", str(dumps), "--apply")
+    check(done.returncode != 0 and "postgres_backup cannot connect to chuggy" in done.stderr,
+          f"a database the daily copy cannot connect to fails: {done.returncode} {done.stderr}")
 
     # A count that is not gtr's fails the comparison.
     postgres_sh(env, "empty", "aks", "--apply")

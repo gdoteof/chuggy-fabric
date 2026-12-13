@@ -12,7 +12,7 @@
 # DUMP, on gtr, with writes stopped: for each database, counts.sql's answer,
 # `pg_dump -Fc`, counts.sql's answer again, which must be the same (else
 # something wrote during the dump and the freeze is not whole), and a read of
-# the archive back by gtr's own pg_restore. They are run in gtr's Postgres pod
+# the whole archive back by gtr's own pg_restore. They are run in gtr's Postgres pod
 # as `postgres` over its local socket, so no password is read. <directory> is
 # made and must be empty; it ends with `<db>.dump`, `<db>.counts` and
 # SHA256SUMS. It holds every row of production: keep it on an encrypted disk,
@@ -27,8 +27,8 @@
 # `postgres-setup`, copies the dumps and azure-postgres.sh into it, runs
 # `azure-postgres.sh restore`, which refuses anything not empty and compares
 # every count with gtr's, copies the AKS counts back beside gtr's, and deletes
-# the pod. The pod reads the administrator's and `postgres_backup`'s
-# passwords from their Secrets; neither is printed.
+# the pod. The pod reads the administrator's password from its Secret, and
+# does not print it.
 set -o errexit -o nounset -o pipefail
 
 DATABASES=(chuggy hydra kratos keto sirdocalot chuggy_suite_fixtures)
@@ -95,7 +95,9 @@ if [ "$mode" = dump ]; then
     step "$gtr pg_dump -U postgres --format=custom --dbname=$db >$d/$db.dump"
     step "$gtr psql -X -At -U postgres -d $db -v ON_ERROR_STOP=1 -f - <$(q "$HERE/counts.sql") >$d/$db.counts.after"
     step "cmp $d/$db.counts $d/$db.counts.after || { echo '$db changed during its dump: writes are not stopped' >&2; exit 1; }"
-    step "$gtr pg_restore --list >/dev/null <$d/$db.dump"
+    # Every block, not only the table of contents: --list stops reading at its
+    # end, and the rest of the archive, still being sent, breaks the exec.
+    step "$gtr pg_restore --file=/dev/null <$d/$db.dump"
     step "rm $d/$db.counts.after"
     if [ -n "$apply" ]; then
       note "$db: $(stat -c %s "$dir/$db.dump") bytes, $(grep -c '^table ' "$dir/$db.counts") tables, $(grep -c '^sequence ' "$dir/$db.counts") sequences"
@@ -135,8 +137,7 @@ overrides=$(cat <<JSON
  "containers":[{"name":"$POD","image":"$IMAGE","command":["sleep","14400"],
    "env":[{"name":"PGHOST","value":"$host"},{"name":"PGDATABASE","value":"postgres"},
      {"name":"PGUSER","value":"chuggyadmin"},{"name":"PGSSLMODE","value":"require"},
-     {"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":"postgres-admin","key":"password"}}},
-     {"name":"BACKUP_PASSWORD","valueFrom":{"secretKeyRef":{"name":"postgres-backup","key":"password"}}}],
+     {"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":"postgres-admin","key":"password"}}}],
    "resources":{"requests":{"cpu":"250m","memory":"256Mi"},"limits":{"memory":"2Gi"}},
    "securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,
      "capabilities":{"drop":["ALL"]}},
