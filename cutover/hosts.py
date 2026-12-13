@@ -2,7 +2,7 @@
 that replaces it on AKS, and what becomes of each vteng.io name at the
 switch (cutover/README.md, "Switch"). hydra-clients.py and cloudflare.py read
 them from here, and tests/aks-entry-point.py holds the AKS tunnel's routes
-for the served names to this file.
+for the served names and paths to this file.
 """
 
 # gtr's host -> AKS's, as README.md's "Hostnames" table gives them.
@@ -31,6 +31,7 @@ CHUG_GY = sorted(MOVED.values()) + SITE
 # answers 308 to its chug.gy name, keeping path and query, at Cloudflare's
 # edge. Each one's client either follows a redirect or must be signed in again
 # at the new name anyway: every token and session dies with the issuer's move.
+# The paths SERVED_PATHS names are the exception.
 REDIRECTED = [
     "chuggy.vteng.io",
     "mcp.vteng.io",
@@ -53,7 +54,21 @@ SERVED = [
     "sirdocalot.vteng.io",
 ]
 
+# Of the redirected names, the paths AKS serves rather than redirects, under
+# its chug.gy name, for as long as a runner or chat host registered on gtr
+# still polls (README.md, "After": a temporary bridge). Each such machine
+# keeps the token URL its registration answered,
+# `https://auth.vteng.io/oauth2/token`, and POSTs its client secret there in
+# an Authorization header (client_secret_basic). A redirect to another origin
+# drops that header, Node's fetch included, so the POST would reach Hydra with
+# no secret and be refused. So the name's record is AKS's tunnel's, its
+# redirect rule excepts these paths, and AKS's tunnel routes them alone.
+SERVED_PATHS = {
+    "auth.vteng.io": ["/oauth2/token"],
+}
+
 # gtr's alone, and not moved: whoami is gtr's test page, gtr-ip its address.
 STAY = ["whoami.vteng.io", "gtr-ip.vteng.io"]
 
 assert sorted(REDIRECTED + SERVED) == sorted(MOVED)
+assert set(SERVED_PATHS) <= set(REDIRECTED)

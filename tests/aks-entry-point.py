@@ -61,7 +61,8 @@ CHUGGY RUNS HERE AS GTR RUNS IT, ON chug.gy. Every literal value a
 container of the release layers is given is gtr's, read off gtr's release
 rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
 below) and its database the Azure server's over TLS; the scheduler is given
-the worker pool's node selector besides, and the migration does not dump.
+the worker pool's node selector besides, the pool plane gtr's audience as a
+former one, and the migration does not dump.
 Every image field of the two layers naming chuggy's api or console image
 names it under `${REGISTRY_LOGIN_SERVER}` at the release's digest, and some
 field names each: an `images` entry in a layer that dropped the digest would
@@ -79,7 +80,9 @@ vteng.io host.
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM, AND THE TUNNEL
 ROUTES WHAT AN INGRESS SERVES. The tunnel routes exactly the hosts the
 Ingresses name, chug.gy's four among them, each to Traefik, and answers every
-other host 404. Traefik is
+other host 404. It routes as well the vteng.io names and paths
+cutover/hosts.py keeps serving, each sent as its chug.gy name: a path alone,
+anchored, and the rest of its name 404. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
 which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
@@ -607,6 +610,11 @@ for repository in RELEASE_IMAGES:
         refuse(f"the release layers run {image}, not {wanted}")
 
 WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node-role": "worker"})
+# The pool plane also accepts a token for gtr's audience, which a runner or
+# chat host registered on gtr goes on asking for through the cutover's bridge
+# (cutover/README.md, "Switch", step 5); a release that predates it ignores
+# the variable.
+FORMER_AUDIENCES = "CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES"
 for directory in release_layer.RELEASE_DIRECTORIES:
     gtr_workloads = {
         (d["kind"], d["metadata"]["name"]): d
@@ -644,6 +652,15 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                     if len(added) != 1 or json.loads(added[0].get("value") or "null") != WORKER_NODE_SELECTOR[1]:
                         refuse(f"{where} is not given {WORKER_NODE_SELECTOR[0]} {json.dumps(WORKER_NODE_SELECTOR[1])}")
                     given = [e for e in given if e.get("name") != WORKER_NODE_SELECTOR[0]]
+                if workload == ("Deployment", "chuggy-pool-plane") and field == "containers":
+                    former = [
+                        {"name": FORMER_AUDIENCES, "value": e.get("value")}
+                        for e in container.get("env") or []
+                        if e.get("name") == "CHUG_POOL_PLANE_OIDC_AUDIENCE"
+                    ]
+                    if not former or [e for e in given if e.get("name") == FORMER_AUDIENCES] != former:
+                        refuse(f"{where} is not given {FORMER_AUDIENCES}, gtr's audience")
+                    given = [e for e in given if e.get("name") != FORMER_AUDIENCES]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
                     refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")
@@ -812,9 +829,28 @@ _spec = importlib.util.spec_from_file_location("cutover_hosts", ROOT / "cutover"
 cutover_hosts = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cutover_hosts)
 SERVED_AS = {old: cutover_hosts.MOVED[old] for old in cutover_hosts.SERVED}
-routed = {rule.get("hostname"): rule.get("service") for rule in rules[:-1]}
-for rule in rules[:-1]:
+# And the paths of a redirected name it serves here (SERVED_PATHS): that
+# name's rules are one for each path, anchored at both ends and sent as its
+# chug.gy name, then one answering the rest of the name 404, and no other
+# rule names it. cloudflared takes the first rule that matches, and finds a
+# path's expression anywhere in the request's path unless it is anchored.
+for old, paths in cutover_hosts.SERVED_PATHS.items():
+    new = cutover_hosts.MOVED[old]
+    wanted = [
+        {"hostname": old, "path": "^" + re.escape(path) + "$", "service": TRAEFIK,
+         "originRequest": {"httpHostHeader": new}}
+        for path in paths
+    ] + [{"hostname": old, "service": "http_status:404"}]
+    if [rule for rule in rules if rule.get("hostname") == old] != wanted:
+        refuse(f"the tunnel does not serve gtr's {old} at {paths} alone, as {new}, and answer the rest 404")
+    if new not in ingress_hosts:
+        refuse(f"the tunnel sends gtr's {old} as {new}, which no Ingress serves")
+by_host = [rule for rule in rules[:-1] if rule.get("hostname") not in cutover_hosts.SERVED_PATHS]
+routed = {rule.get("hostname"): rule.get("service") for rule in by_host}
+for rule in by_host:
     host, origin = rule.get("hostname"), rule.get("originRequest")
+    if "path" in rule:
+        refuse(f"the tunnel routes part of {host} alone: {rule['path']}")
     if rule.get("service") != TRAEFIK:
         refuse(f"the tunnel sends {host} to {rule.get('service')}, not Traefik")
     if host in SERVED_AS:

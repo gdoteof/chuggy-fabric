@@ -695,7 +695,7 @@ reads the schema the release expects.
 | `chuggy.vteng.io` | 308 to `app.chug.gy` | browsers; sessions end anyway |
 | `mcp.vteng.io` | 308 to `mcp.chug.gy` | MCP clients are authorized again at the new name anyway |
 | `id.vteng.io` | 308 to `id.chug.gy` | browsers mid-sign-in |
-| `auth.vteng.io` | 308 to `auth.chug.gy` | discovery and old links; every token is reissued anyway |
+| `auth.vteng.io` | 308 to `auth.chug.gy`, but `/oauth2/token`, served by AKS as `auth.chug.gy` until [After](#after) | discovery and old links; every person's token is reissued anyway. A runner or chat host registered on gtr POSTs its client secret to `/oauth2/token`, which a redirect drops (step 5) |
 | `grafana.vteng.io` | 308 to `grafana.chug.gy` | browsers |
 | `headlamp.vteng.io` | 308 to `headlamp.chug.gy` | browsers |
 | `chuggy-pool.vteng.io` | served by AKS as `pool.chug.gy` | runners keep the URL they registered with, and POST |
@@ -710,11 +710,24 @@ A redirect is a Single Redirect rule in vteng.io's
 http.request.uri.path)`, query string kept. 308 keeps a POST's method and
 body, but many clients still do not follow it: Docker's and containerd's `/v2`
 token dance, and a runner's or `curl`'s POST without `-L`. That is why the
-five machine names are served instead. The six redirected names' records stay
-on gtr's tunnel, so the rule has a proxied name to answer on. A served name is
-routed to AKS's tunnel, which sends it on with its chug.gy name as the Host
-header (`cluster/aks/tunnel/config.yaml`), so no Ingress names a vteng.io
-host. The served names stay until every client has moved ([After](#after)).
+five machine names are served instead. A client that does follow it drops the
+`Authorization` header when the redirect crosses to another origin, as Node's
+`fetch` does. A runner or chat host sends its client secret in that header to
+`auth.vteng.io/oauth2/token`, so that one path is served as well
+(`hosts.SERVED_PATHS`).
+
+Five of the redirected names' records stay on gtr's tunnel, so the rule has a
+proxied name to answer on. `auth.vteng.io`'s moves to AKS's tunnel, and its
+rule excepts the served path:
+
+    (http.host eq "auth.vteng.io" and not http.request.uri.path in {"/oauth2/token"})
+
+AKS's tunnel routes that path alone as `auth.chug.gy`, and answers 404 to any
+other path of the name that reaches it. A served name is routed to AKS's
+tunnel, which sends it on with its chug.gy name as the Host header
+(`cluster/aks/tunnel/config.yaml`), so no Ingress names a vteng.io host. The
+served names stay until every client has moved, and the served path until no
+registration made before the cutover still polls ([After](#after)).
 
 **4. GitHub's settings**, at
 `https://github.com/organizations/kasofsk/settings/apps/chuggy-portal` and
@@ -734,14 +747,36 @@ the Chuggy Worker App's page:
   not follow a redirect on delivery. Nothing in this tree receives one today,
   so an App whose webhook is inactive is left as it is.
 
-**5. Runners and chat hosts move.** Members' runners and chat hosts, the Mac
-included, are re-registered against `https://pool.chug.gy/`, and pull through
-`registry.chug.gy`. The API now hands out that registry host
-(`CHUG_API_POOL_REGISTRY_HOST`). Each member re-registers with their runner
-package's own register command, as it was first registered, giving the new
-pool URL. Their old registration keeps working through
-`chuggy-pool.vteng.io` until then, served by AKS, so nobody is cut off by
-being late. The rehearsal checks one runner this way.
+**5. Runners and chat hosts move, at their members' leisure.** A runner or
+chat host keeps what its registration answered: the token URL
+`https://auth.vteng.io/oauth2/token`, the audience
+`https://chuggy.vteng.io/api`, the pool plane `https://chuggy-pool.vteng.io/`
+and the registry `chuggy-registry.vteng.io`. A registration made on gtr keeps
+working on AKS through a temporary bridge:
+
+- AKS serves `chuggy-pool.vteng.io`, `chuggy-registry.vteng.io` and
+  `auth.vteng.io/oauth2/token` (step 3).
+- Hydra issues it a token for the old audience. `hydra-clients.py` kept that
+  audience, after the new one, on every client whose `grant_types` is exactly
+  `client_credentials`, as chuggy mints a runner's, a chat host's and a pool's
+  ([Ory's domain](#data-orys-domain)). The token's issuer is
+  `https://auth.chug.gy`, whichever name it was asked at.
+- AKS's pool plane, the one server that verifies a runner's or a chat host's
+  token, accepts that audience beside its own:
+  `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` in `cluster/aks/flux/chuggy.yaml`.
+  A release from before kasofsk/chuggy ticket 1203 ignores the variable and
+  refuses those tokens. With such a release, every runner and chat host
+  registered on gtr has to be re-registered at the switch.
+
+So nobody has to re-register at the switch. Each member re-registers when it
+suits them, with their runner package's own register command, as it was first
+registered, giving `https://pool.chug.gy/`. The API answers a new
+registration with chug.gy's token URL, audience, pool plane and registry
+(`CHUG_API_POOL_TOKEN_URL`, `CHUG_API_OIDC_AUDIENCE`, `CHUG_API_POOL_PLANE_URL`,
+`CHUG_API_POOL_REGISTRY_HOST`). A registration made on gtr stops working when
+the bridge is removed ([After](#after)). The rehearsal checks a runner
+registered at `pool.chug.gy` ([Verify](#verify), item 5). It cannot check the
+bridge, which needs the vteng.io names; Verify checks that at the switch.
 
 ## Verify
 
@@ -797,6 +832,33 @@ Every check runs at the chug.gy names, in a fresh browser profile:
 Also check that `https://chuggy.vteng.io/x?y=1` answers 308 to
 `https://app.chug.gy/x?y=1`, and that `chuggy-registry.vteng.io/v2/` answers
 as `registry.chug.gy/v2/` does.
+
+At the switch alone, like that check, also check that **a runner registered
+before the cutover keeps polling**, through the bridge ([Switch](#switch),
+step 5):
+
+- `auth.vteng.io/oauth2/token` reaches Hydra with its `Authorization` header:
+
+      curl -sS -u bridge-check:none -d grant_type=client_credentials https://auth.vteng.io/oauth2/token
+
+  answers Hydra's `invalid_client`, not a 308: Hydra read the client the
+  header names, and has none by that name. Any other path there, such as
+  `/.well-known/openid-configuration`, still answers 308.
+- A runner registered on gtr polls: its `personal_runner.last_polled_at`
+  advances past the switch. Read it as AKS's Postgres administrator, in the
+  pod `postgres.sh restore` starts in `postgres-setup` (its dry run prints the
+  `kubectl run`):
+
+      psql -XA --dbname=chuggy --command='SET ROLE chuggy_owner' --command="
+        SELECT client_id, registered_at, last_polled_at FROM personal_runner
+         WHERE registered_at < '<stamp dns>' AND last_polled_at > '<stamp dns>'"
+
+  `<stamp dns>` is the time `$DIR.times` gives `dns`. Each runner registered
+  on gtr and left running is listed. An empty list, while such a runner is
+  running, means the bridge is not working. Then either have members
+  re-register now, or find the broken part: AKS's release predates ticket
+  1203, a machine client lost its former audience, or
+  `auth.vteng.io/oauth2/token` is redirected.
 
 ## Rollback
 
@@ -890,6 +952,47 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
     traffic is gone (Cloudflare's analytics per host). AKS's tunnel routes for
     them go with `hosts.SERVED`, and `aks-entry-point` follows;
   - delete `$DIR` and `$DIR.times` once the downtime figures are recorded.
+
+**Then remove the bridge for runners and chat hosts registered on gtr**
+([Switch](#switch), step 5). It is temporary. It keeps an old audience valid
+at the pool plane and an issuer path served under a name that otherwise only
+redirects. Remove it once no registration made before the cutover still
+polls. As AKS's Postgres administrator, as in [Verify](#verify):
+
+    psql -XA --dbname=chuggy --command='SET ROLE chuggy_owner' --command="
+      SELECT 'runner', owner, client_id, registered_at, last_polled_at FROM personal_runner
+       WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
+      UNION ALL
+      SELECT 'chat host', owner, client_id, registered_at, last_polled_at FROM chat_host
+       WHERE registered_at < '<stamp dns>' AND last_polled_at > now() - interval '7 days'
+      ORDER BY 5 DESC"
+
+Ask the owner of each row listed to re-register, and wait until the query
+lists none. A machine that polled less often than that stops when it next
+starts, and its member re-registers then. Then, in this order:
+
+1. Remove `CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES` from the pool plane's patch
+   in `cluster/aks/flux/chuggy.yaml`, and `FORMER_AUDIENCES` from
+   `tests/aks-entry-point.py`. Merge it, and wait for the pool plane to roll.
+2. Drop each machine client's former audience:
+
+       kubectl --context aks -n ory port-forward svc/hydra-admin 4445:4445 &
+       cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences          # every change
+       cutover/hydra-clients.py --admin http://127.0.0.1:4445 --drop-former-audiences --apply
+
+   It ends `and no machine its former audience`.
+3. Remove the served path. Delete `SERVED_PATHS`' entry in
+   `cutover/hosts.py` and the two `auth.vteng.io` rules in
+   `cluster/aks/tunnel/config.yaml`, and merge. Then rewrite
+   `auth.vteng.io`'s redirect rule without its exception:
+
+       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>          # the one rule
+       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+
+   `/oauth2/token` there then answers 308 too. The name's record stays on
+   AKS's tunnel, which no longer routes it.
+
+Only then can `auth.vteng.io`'s redirect rule go with the other five.
 
 ## Downtime
 

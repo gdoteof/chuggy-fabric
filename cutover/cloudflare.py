@@ -19,12 +19,20 @@ It leaves every vteng.io name where it is and writes no redirect.
 SWITCH points every chug.gy name, the site's included, at AKS's tunnel; each
 vteng.io name hosts.SERVED at AKS's tunnel too, which serves it under its
 chug.gy name; and adds a Single Redirect rule for each vteng.io name
-hosts.REDIRECTED: 308 to its chug.gy name, path and query kept. The six's
-records are left on gtr's tunnel, so the rule has a proxied name to answer on
-and removing it is the whole of undoing it.
+hosts.REDIRECTED: 308 to its chug.gy name, path and query kept. The
+redirected names' records are left on gtr's tunnel, so the rule has a proxied
+name to answer on and removing it is the whole of undoing it, but for a name
+hosts.SERVED_PATHS names. That one's record goes to AKS's tunnel, whose
+routes serve those paths under its chug.gy name, and its rule excepts them:
 
-ROLLBACK undoes the switch: the site's names and hosts.SERVED back to gtr's
-tunnel, the other chug.gy names deleted, and the redirect rules removed.
+    (http.host eq "auth.vteng.io" and not http.request.uri.path in {"/oauth2/token"})
+
+`not` binds tighter than `and` in Cloudflare's Rules language, and applies to
+the comparison after it; a set's members are separated by spaces.
+
+ROLLBACK undoes the switch: the site's names, hosts.SERVED and the names
+hosts.SERVED_PATHS names back to gtr's tunnel, the other chug.gy names
+deleted, and the redirect rules removed.
 
 A name holding an A or AAAA record, or a CNAME to anything but one of the
 two tunnels, is refused before anything is changed. Without --apply this
@@ -87,17 +95,36 @@ def desired(mode, aks, gtr):
     chug = [n for n in hosts.CHUG_GY if n not in hosts.SITE]
     if mode == "rehearse":
         return {n: aks for n in hosts.CHUG_GY}, None
+    served = hosts.SERVED + sorted(hosts.SERVED_PATHS)
     if mode == "switch":
-        return {**{n: aks for n in hosts.CHUG_GY}, **{n: aks for n in hosts.SERVED}}, True
-    return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE}, **{n: gtr for n in hosts.SERVED}}, False
+        return {**{n: aks for n in hosts.CHUG_GY}, **{n: aks for n in served}}, True
+    return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE}, **{n: gtr for n in served}}, False
+
+
+def redirect_expression(old):
+    """The requests to OLD its rule redirects: all of them, but the paths AKS serves."""
+    paths = hosts.SERVED_PATHS.get(old)
+    if not paths:
+        return f'(http.host eq "{old}")'
+    if any('"' in p or "\\" in p for p in paths):
+        sys.exit(f"cloudflare.py: a path of {old} needs quoting: {paths}")
+    served = " ".join('"' + p + '"' for p in paths)
+    return f'(http.host eq "{old}" and not http.request.uri.path in {{{served}}})'
+
+
+def redirect_summary(old):
+    paths = hosts.SERVED_PATHS.get(old)
+    return f"{old} -> {hosts.MOVED[old]}" + (f" but {' '.join(paths)}" if paths else "")
 
 
 def redirect_rule(old):
     new = hosts.MOVED[old]
+    paths = hosts.SERVED_PATHS.get(old)
     return {
         "ref": REF + old.split(".")[0],
-        "description": f"cutover: {old} to {new}, path and query kept",
-        "expression": f'(http.host eq "{old}")',
+        "description": f"cutover: {old} to {new}, path and query kept"
+                       + (f"; {', '.join(paths)} served by AKS" if paths else ""),
+        "expression": redirect_expression(old),
         "action": "redirect",
         "action_parameters": {"from_value": {
             "status_code": 308,
@@ -162,7 +189,7 @@ def main():
         print(f"{verb} {name}" + (f" CNAME {want} proxied" if want else "") + was)
     if rules_change:
         print(f"redirect rules in vteng.io's {PHASE}: {len(current)} -> {len(ours)}"
-              f" ({', '.join(f'{n} -> {hosts.MOVED[n]}' for n in hosts.REDIRECTED) if ours else 'removed'});"
+              f" ({', '.join(redirect_summary(n) for n in hosts.REDIRECTED) if ours else 'removed'});"
               f" {len(kept)} other rules kept")
     if not changes and not rules_change:
         print(f"# {args.mode}: every name already as it should be")

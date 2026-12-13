@@ -24,7 +24,12 @@ THE CASES:
   again before its patch, which carries no `test` (Hydra refuses one); a dry
   run patches nothing; a vteng.io host hosts.py does not
   map is refused before any client is patched; a client changed since it was
-  read refuses its patch;
+  read refuses its patch; a machine's audience (`grant_types` exactly
+  `client_credentials`) keeps its former value after the new one, and
+  no other field or client does; the read-back refuses a client left naming
+  gtr's hosts, a machine with its former audience alone among them; and
+  --drop-former-audiences removes each former audience, likewise read again
+  before its patch, and the move after it puts none back;
 - images.py: each image once, by digest, from both clusters' workloads, a
   release and the database, a worker only AKS's scheduler offers included
   and AKS's own Container Registry images left out; the placeholder skipped;
@@ -40,7 +45,9 @@ THE CASES:
 - cloudflare.py: rehearse, switch and rollback each make their names as
   hosts.py says, read back, the rehearsal every chug.gy name, the site's
   included, and no vteng.io one; the switch's redirects are 308s keeping path and
-  query, and a rule that is not the cutover's is kept through both; each is a
+  query, but for the paths hosts.SERVED_PATHS names, whose name the switch
+  points at AKS's tunnel and the rollback at gtr's again; a rule that is not
+  the cutover's is kept through both; each is a
   no-op run twice; a name holding an A record is refused before anything
   changes; the token is never printed;
 - trigger-once.sh: the Job is the CronJob's own but for its one line, which
@@ -283,6 +290,8 @@ class Hydra(http.server.BaseHTTPRequestHandler):
     patches = []
     reads = []
     events = []
+    # Clients whose patch is answered as applied and applied to nothing.
+    ignored = set()
     before_read = staticmethod(lambda: None)
 
     def log_message(self, *_):
@@ -329,9 +338,19 @@ class Hydra(http.server.BaseHTTPRequestHandler):
                 return self.reply(500, {"error": "error", "error_description": "The error is unrecognizable"})
             if op["op"] == "replace":
                 new[field] = op["value"]
-        client.clear()
-        client.update(new)
+        if client_id not in Hydra.ignored:
+            client.clear()
+            client.update(new)
         self.reply(200, client)
+
+
+OLD_AUDIENCE, NEW_AUDIENCE = "https://chuggy.vteng.io/api", "https://app.chug.gy/api"
+
+
+def machine_client(client_id, audience=(OLD_AUDIENCE,)):
+    return {"client_id": client_id, "client_name": client_id, "grant_types": ["client_credentials"],
+            "response_types": [], "audience": list(audience), "token_endpoint_auth_method": "client_secret_basic",
+            "scope": ""}
 
 
 def hydra_cases():
@@ -350,6 +369,12 @@ def hydra_cases():
          "audience": ["https://mcp.vteng.io/mcp"]},
         {"client_id": "chug-gy-site", "redirect_uris": ["https://chug.gy/auth/callback"],
          "post_logout_redirect_uris": ["https://chug.gy/"], "audience": []},
+        # As chuggy mints a runner's, a chat host's and a pool's.
+        machine_client("runner-0001"),
+        machine_client("chat-host-0001"),
+        {**machine_client("machine-with-uri"), "client_uri": "https://chuggy.vteng.io"},
+        {"client_id": "mixed-grants", "grant_types": ["client_credentials", "authorization_code"],
+         "redirect_uris": ["https://chuggy.vteng.io/cb"], "audience": ["https://chuggy.vteng.io/api"]},
     ]
     original = json.loads(json.dumps(Hydra.clients))
     script = CUTOVER / "hydra-clients.py"
@@ -371,6 +396,17 @@ def hydra_cases():
     check(Hydra.clients[1]["redirect_uris"] == ["https://grafana.chug.gy:443/login/generic_oauth"]
           and Hydra.clients[1]["client_secret_hash_marker"] == "kept", "the port is kept, and the rest of the client")
     check(Hydra.clients[3]["audience"] == ["https://mcp.chug.gy/mcp"], "a member's MCP client's audience moves")
+    by_id = {c["client_id"]: c for c in Hydra.clients}
+    for machine in ("runner-0001", "chat-host-0001", "machine-with-uri"):
+        check(by_id[machine]["audience"] == [NEW_AUDIENCE, OLD_AUDIENCE],
+              f"a machine's audience keeps its former value after the new: {by_id[machine]['audience']}")
+    check(by_id["machine-with-uri"]["client_uri"] == "https://app.chug.gy",
+          "a machine's other fields move whole")
+    check(by_id["mixed-grants"]["audience"] == [NEW_AUDIENCE]
+          and by_id["mixed-grants"]["redirect_uris"] == ["https://app.chug.gy/cb"],
+          f"a client with more grants than client_credentials moves whole: {by_id['mixed-grants']}")
+    check("3 machines keep their former audience" in done.stdout,
+          f"the read-back names the machines keeping their former audience: {done.stdout}")
     check(Hydra.clients[2] == original[2] and Hydra.clients[4] == original[4], "a client naming none is untouched")
     check(all(op["op"] == "replace" for _, ops in Hydra.patches for op in ops), "every patch is replaces alone")
     check([c for c, _ in Hydra.patches] == Hydra.reads, "each client is read again before its patch")
@@ -404,6 +440,61 @@ def hydra_cases():
     Hydra.before_read = staticmethod(lambda: None)
     check(done.returncode != 0 and "late could not be read again" in done.stderr and "Traceback" not in done.stderr
           and len(Hydra.patches) == count, f"a client gone since is refused, with no traceback: {done.stderr}")
+
+    # A patch Hydra answers and does not apply leaves the client naming gtr's
+    # hosts, and the read-back refuses it: a machine with its former audience
+    # alone, without the new one beside it, as much as any other.
+    Hydra.clients.append({"client_id": "unpatched-browser", "redirect_uris": ["https://chuggy.vteng.io/cb"]})
+    Hydra.clients.append(machine_client("unpatched-runner"))
+    Hydra.ignored = {"unpatched-browser", "unpatched-runner"}
+    done = subprocess.run([sys.executable, script, "--admin", url, "--apply"], capture_output=True, text=True)
+    Hydra.ignored = set()
+    check(done.returncode != 0 and "still naming gtr's hosts" in done.stderr
+          and "unpatched-browser" in done.stderr and "unpatched-runner" in done.stderr,
+          f"the read-back refuses each client left naming gtr's hosts: {done.stderr}")
+    done = subprocess.run([sys.executable, script, "--admin", url, "--apply"], capture_output=True, text=True)
+    check(done.returncode == 0, f"a run after it moves them: {done.stderr}")
+    count = len(Hydra.patches)
+    before = json.loads(json.dumps(Hydra.clients))
+    machines = [c["client_id"] for c in Hydra.clients if c.get("grant_types") == ["client_credentials"]]
+
+    # After the bridge: --drop-former-audiences.
+    drop = [sys.executable, script, "--admin", url, "--drop-former-audiences"]
+    done = subprocess.run(drop, capture_output=True, text=True)
+    check(done.returncode == 0 and len(Hydra.patches) == count and Hydra.clients == before
+          and f'runner-0001 audience: {json.dumps([NEW_AUDIENCE, OLD_AUDIENCE])} -> {json.dumps([NEW_AUDIENCE])}'
+          in done.stdout, f"a drop's dry run prints each change and patches nothing: {done.stdout} {done.stderr}")
+
+    # A machine changed between the first read and its patch.
+    def racing_drop():
+        next(c for c in Hydra.clients if c["client_id"] == "runner-0001")["audience"] = [NEW_AUDIENCE, "https://x.chug.gy"]
+    Hydra.before_read = staticmethod(racing_drop)
+    done = subprocess.run(drop + ["--apply"], capture_output=True, text=True)
+    Hydra.before_read = staticmethod(lambda: None)
+    check(done.returncode != 0 and "refused: audience changed since it was read" in done.stderr,
+          f"a drop refuses a machine changed since it was read: {done.stderr}")
+    Hydra.clients[:] = json.loads(json.dumps(before))
+    Hydra.reads.clear()
+    Hydra.events.clear()
+    count = len(Hydra.patches)
+
+    done = subprocess.run(drop + ["--apply"], capture_output=True, text=True)
+    check(done.returncode == 0 and "and no machine its former audience" in done.stdout,
+          f"drop --apply: {done.stdout} {done.stderr}")
+    dropped = Hydra.patches[count:]
+    check(sorted(c for c, _ in dropped) == sorted(machines)
+          and all(ops == [{"op": "replace", "path": "/audience", "value": [NEW_AUDIENCE]}] for _, ops in dropped),
+          f"the drop patches each machine's audience alone, to its chug.gy value: {dropped}")
+    check(Hydra.events == [e for c, _ in dropped for e in (("read", c), ("patch", c))],
+          f"the drop reads each machine again just before its patch: {Hydra.events}")
+    check([c for c in Hydra.clients if c["client_id"] not in machines]
+          == [c for c in before if c["client_id"] not in machines], "the drop changes no other client")
+    count = len(Hydra.patches)
+    done = subprocess.run(drop + ["--apply"], capture_output=True, text=True)
+    check(done.returncode == 0 and len(Hydra.patches) == count, "a second drop patches nothing")
+    done = subprocess.run([sys.executable, script, "--admin", url, "--apply"], capture_output=True, text=True)
+    check(done.returncode == 0 and len(Hydra.patches) == count,
+          f"the move after the drop puts no former audience back: {Hydra.patches[count:]}")
     server.shutdown()
 
 
@@ -521,16 +612,26 @@ def cloudflare_cases():
     check(done.returncode == 0, f"switch: {done.stderr}")
     for name in hosts.CHUG_GY:
         check(cname(name) == A, f"switch: {name} on AKS")
-    for name in hosts.SERVED:
+    for name in hosts.SERVED + list(hosts.SERVED_PATHS):
         check(cname(name) == A, f"switch: {name} served by AKS")
-    for name in hosts.REDIRECTED + ["whoami.vteng.io"]:
+    for name in [n for n in hosts.REDIRECTED if n not in hosts.SERVED_PATHS] + ["whoami.vteng.io"]:
         check(cname(name) == G, f"switch: {name} left on gtr's tunnel")
     rules = Cloudflare.rules["zone-vteng"]
     check(rules[0] == other_rule, "switch keeps a rule that is not the cutover's")
     ours = {r["expression"]: r for r in rules[1:]}
     check(len(ours) == len(hosts.REDIRECTED), "a redirect for each redirected name")
+    # The token endpoint, which a runner or chat host registered on gtr POSTs
+    # its secret to, is excepted, in Cloudflare's Rules language: `not`
+    # before the comparison it negates, a set's strings quoted and separated
+    # by spaces.
+    if hosts.SERVED_PATHS.get("auth.vteng.io") == ["/oauth2/token"]:
+        check('(http.host eq "auth.vteng.io" and not http.request.uri.path in {"/oauth2/token"})' in ours,
+              f"auth.vteng.io's redirect excepts its token endpoint: {sorted(ours)}")
     for old in hosts.REDIRECTED:
-        rule = ours.get(f'(http.host eq "{old}")', {})
+        paths = hosts.SERVED_PATHS.get(old)
+        expression = (f'(http.host eq "{old}" and not http.request.uri.path in {{{" ".join(map(json.dumps, paths))}}})'
+                      if paths else f'(http.host eq "{old}")')
+        rule = ours.get(expression, {})
         value = rule.get("action_parameters", {}).get("from_value", {})
         check(value.get("status_code") == 308 and value.get("preserve_query_string") is True
               and value.get("target_url", {}).get("expression")
@@ -545,6 +646,7 @@ def cloudflare_cases():
         check(cname(name) == (G if name in hosts.SITE else None), f"rollback: {name} -> {cname(name)}")
     for name in hosts.MOVED:
         check(cname(name) == G, f"rollback: {name} on gtr")
+    check(all(cname(name) == G for name in hosts.SERVED_PATHS), "rollback returns a served path's name to gtr")
     check(Cloudflare.rules["zone-vteng"] == [other_rule], "rollback removes the redirects and keeps the other rule")
     check(cname("mail.chug.gy") is None and any(r["name"] == "mail.chug.gy" for r in Cloudflare.records),
           "a name the cutover does not move is untouched")

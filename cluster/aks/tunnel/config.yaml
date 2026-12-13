@@ -20,6 +20,13 @@
 # header, so Traefik routes it by that name's Ingress and no Ingress names a
 # vteng.io host. Until the switch routes their DNS here, gtr's tunnel serves
 # them and these rules answer nothing.
+#
+# AND ONE PATH OF A SIXTH, auth.vteng.io's token endpoint (cutover/hosts.py,
+# SERVED_PATHS), a temporary bridge for the runners and chat hosts registered
+# on gtr: each POSTs its client secret there, and a redirect to auth.chug.gy
+# would drop it. Cloudflare redirects every other path of that name before it
+# reaches the tunnel; the rule after the path's answers any that does 404.
+# Both go when the bridge does (cutover/README.md, "After").
 ingress:
   # the console (the `chuggy` layer), gtr's chuggy.vteng.io.
   - hostname: app.chug.gy
@@ -75,4 +82,13 @@ ingress:
   - hostname: sirdocalot.vteng.io
     service: http://traefik.kube-system.svc.cluster.local:80
     originRequest: { httpHostHeader: sirdocalot.chug.gy }
+  # gtr's issuer's token endpoint alone, at the switch. The path is a regular
+  # expression over the request's path, without its query, and unanchored
+  # unless anchored here.
+  - hostname: auth.vteng.io
+    path: ^/oauth2/token$
+    service: http://traefik.kube-system.svc.cluster.local:80
+    originRequest: { httpHostHeader: auth.chug.gy }
+  - hostname: auth.vteng.io
+    service: http_status:404
   - service: http_status:404
