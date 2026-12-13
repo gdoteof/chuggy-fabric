@@ -7,8 +7,8 @@
 Run against AKS's Keto once gtr's database is restored into it and Ory is
 resumed, with both ports forwarded:
 
-    kubectl --context <aks> -n ory port-forward svc/keto-read 4466:4466 &
-    kubectl --context <aks> -n ory port-forward svc/keto-write 4467:4467 &
+    kubectl --context <aks> -n ory port-forward --address 127.0.0.1 svc/keto-read 4466:4466 &
+    kubectl --context <aks> -n ory port-forward --address 127.0.0.1 svc/keto-write 4467:4467 &
     cutover/keto-principals.py --read http://127.0.0.1:4466 --write http://127.0.0.1:4467
 
 chuggy and the site write a member into Keto as their principal,

@@ -8,7 +8,7 @@ domain").
 Run against AKS's Hydra once gtr's database is restored into it, with the
 admin port forwarded:
 
-    kubectl --context <aks> -n ory port-forward svc/hydra-admin 4445:4445
+    kubectl --context <aks> -n ory port-forward --address 127.0.0.1 svc/hydra-admin 4445:4445
     cutover/hydra-clients.py --admin http://127.0.0.1:4445
 
 Every field of every client is read. A URL in a top-level string or list of
