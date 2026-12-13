@@ -204,6 +204,14 @@ if "exec" in args:
                "PGUSER": "chuggyadmin", "PGPASSWORD": "admin-password", "PGSSLMODE": "disable",
                "PGDATABASE": "postgres", "BACKUP_PASSWORD": os.environ["BACKUP_PASSWORD"]}
         command = [c.replace("/work", work) for c in command]
+    if context == "gtr" and command[:1] == ["pg_dump"]:
+        # pg_dump writes into the exec's stream, a pipe, as in the cluster, so
+        # its archive has no data offsets; FAKE_CUT_DUMP loses the stream's
+        # tail, as an exec can
+        done = subprocess.run(command, env=env, stdout=subprocess.PIPE)
+        data = done.stdout[:-int(os.environ["FAKE_CUT_DUMP"])] if os.environ.get("FAKE_CUT_DUMP") else done.stdout
+        sys.stdout.buffer.write(data)
+        sys.exit(done.returncode)
     sys.exit(subprocess.run(command, env=env).returncode)
 if args[:1] == ["--context"] and "get" in args and "configmap" in args:
     print("azure.postgres.example", end="")
@@ -269,6 +277,9 @@ def cases():
     check((dumps / "SHA256SUMS").exists(), "dump writes SHA256SUMS")
     done, _ = postgres_sh(env, "dump", "gtr", str(dumps), "--apply")
     check(done.returncode != 0, "dump refuses a directory that holds a dump")
+    done, _ = postgres_sh({**env, "FAKE_CUT_DUMP": "64"}, "dump", "gtr", str(WORK / "cut"), "--apply")
+    check(done.returncode != 0 and not (WORK / "cut" / "SHA256SUMS").exists(),
+          f"a dump whose stream lost its tail fails, unsummed: {done.stdout[-300:]} {done.stderr[-300:]}")
 
     # The release has migrated and Ory has migrated: the databases are not empty.
     sql("azure", "CREATE TABLE migrated (n int);", database="chuggy",

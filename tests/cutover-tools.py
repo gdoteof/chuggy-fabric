@@ -122,7 +122,16 @@ elif verb == "delete":
 elif verb == "exec":
     pod = next(p for p in load_pods() if p["name"] == rest[2] or p["name"] == rest[1] or p["name"] in rest[1:3])
     directory = str(S / "claims" / ctx / ns / pod["claims"][0])
-    command = [c.replace("/claim", directory) for c in args[args.index("--") + 1:]]
+    # the sender's hold after tar is the transport's concern, not the fake's
+    command = [c.replace("/claim", directory).replace(" && sleep 5", "") for c in args[args.index("--") + 1:]]
+    if os.environ.get("FAKE_CUT_LAST") and "-cf" in " ".join(command):
+        # the stream loses its last member whole, cut at a member's boundary
+        import io, tarfile
+        done = subprocess.run(command, stdout=subprocess.PIPE)
+        data = done.stdout
+        data = data[:tarfile.open(fileobj=io.BytesIO(data)).getmembers()[-1].offset]
+        sys.stdout.buffer.write(data)
+        sys.exit(done.returncode)
     code = subprocess.run(command).returncode
     corrupt = os.environ.get("FAKE_CORRUPT")
     if code == 0 and corrupt and "-xf" in command:
@@ -273,6 +282,7 @@ class Hydra(http.server.BaseHTTPRequestHandler):
     clients = []
     patches = []
     reads = []
+    events = []
     before_read = staticmethod(lambda: None)
 
     def log_message(self, *_):
@@ -292,8 +302,11 @@ class Hydra(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         if url.path.startswith("/admin/clients/"):
             Hydra.reads.append(urllib.parse.unquote(url.path.rsplit("/", 1)[1]))
+            Hydra.events.append(("read", Hydra.reads[-1]))
             Hydra.before_read()
-            client = next(c for c in self.clients if c["client_id"] == Hydra.reads[-1])
+            client = next((c for c in self.clients if c["client_id"] == Hydra.reads[-1]), None)
+            if client is None:
+                return self.reply(404, {"error": "Unable to locate the resource"})
             return self.reply(200, client)
         token = int(dict(urllib.parse.parse_qsl(url.query)).get("page_token", "0"))
         page = self.clients[token:token + 2]
@@ -306,6 +319,7 @@ class Hydra(http.server.BaseHTTPRequestHandler):
         client_id = urllib.parse.unquote(self.path.rsplit("/", 1)[1])
         ops = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Hydra.patches.append((client_id, ops))
+        Hydra.events.append(("patch", client_id))
         client = next(c for c in self.clients if c["client_id"] == client_id)
         new = json.loads(json.dumps(client))
         for op in ops:
@@ -359,7 +373,9 @@ def hydra_cases():
     check(Hydra.clients[3]["audience"] == ["https://mcp.chug.gy/mcp"], "a member's MCP client's audience moves")
     check(Hydra.clients[2] == original[2] and Hydra.clients[4] == original[4], "a client naming none is untouched")
     check(all(op["op"] == "replace" for _, ops in Hydra.patches for op in ops), "every patch is replaces alone")
-    check([c for c, _ in Hydra.patches] == Hydra.reads, "each client is read again just before its patch")
+    check([c for c, _ in Hydra.patches] == Hydra.reads, "each client is read again before its patch")
+    check(Hydra.events == [e for c, _ in Hydra.patches for e in (("read", c), ("patch", c))],
+          f"each client's read comes just before its own patch: {Hydra.events}")
     check(all(not op["path"].startswith("/client_secret") for _, ops in Hydra.patches for op in ops),
           "no patch touches a secret")
     count = len(Hydra.patches)
@@ -381,6 +397,13 @@ def hydra_cases():
     Hydra.before_read = staticmethod(lambda: None)
     check(done.returncode != 0 and "late refused" in done.stderr and len(Hydra.patches) == count,
           f"a client changed since is refused, unpatched: {done.stderr}")
+
+    # A client deleted between the first read and the patch.
+    Hydra.before_read = staticmethod(lambda: Hydra.clients.pop())
+    done = subprocess.run([sys.executable, script, "--admin", url, "--apply"], capture_output=True, text=True)
+    Hydra.before_read = staticmethod(lambda: None)
+    check(done.returncode != 0 and "late could not be read again" in done.stderr and "Traceback" not in done.stderr
+          and len(Hydra.patches) == count, f"a client gone since is refused, with no traceback: {done.stderr}")
     server.shutdown()
 
 
@@ -619,19 +642,26 @@ def claims_cases(env):
     (src / "db.sqlite").write_bytes(os.urandom(4096))
     (dst / "lost+found").mkdir(parents=True)
     claims = CUTOVER / "claims.sh"
+    stage = WORK / "stage"
+    stage.mkdir()
+    staged = stage / "chug-gy.chug-gy-data.tar"
 
-    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data")
+    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--apply")
+    check(done.returncode == 2 and not writes(log, ["run", "exec"]), f"a copy without --stage is refused: {done.stderr}")
+    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage)
     check(done.returncode == 0 and not writes(log, ["run", "exec"]), f"a claims dry run runs nothing: {done.stderr}")
     pods = STATE / "pods" / "aks.chug-gy.json"
     pods.parent.mkdir(parents=True, exist_ok=True)
     pods.write_text(json.dumps([{"name": "chug-gy-6d9", "claims": ["chug-gy-data"]}]))
-    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--apply")
+    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage, "--apply")
     check(done.returncode != 0 and "chug-gy-6d9" in done.stderr and not writes(log, ["run"]),
           f"a claim a server mounts is refused: {done.stderr}")
     pods.write_text("[]")
 
-    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--apply")
+    done, log = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage, "--apply")
     check(done.returncode == 0, f"claims copy: {done.stdout} {done.stderr}")
+    check(not staged.exists(), "the staged tar is deleted once the copy is proven")
+    check('"enableServiceLinks":false' in log.replace(" ", ""), "the pods carry no service links")
     check((dst / "sites" / "a" / "index.html").read_text() == "<p>hello</p>\n"
           and (dst / "db.sqlite").read_bytes() == (src / "db.sqlite").read_bytes() and (dst / "empty-dir").is_dir(),
           "every file and directory is copied")
@@ -641,7 +671,7 @@ def claims_cases(env):
     spec = [l for l in log.splitlines() if l.startswith("kubectl --context gtr") and " run " in l]
     check(spec and '"readOnly":true' in spec[0].replace(" ", ""), "the side copied from is mounted read-only")
 
-    done, _ = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--apply")
+    done, _ = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage, "--apply")
     check(done.returncode != 0 and "not empty" in done.stderr, "a target not empty is refused")
     done, log = run(env, claims, "empty", "aks", "chug-gy", "chug-gy-data", "--apply")
     check(done.returncode == 0 and sorted(p.name for p in dst.iterdir()) == ["lost+found"],
@@ -649,8 +679,18 @@ def claims_cases(env):
     check(sorted(p.name for p in src.iterdir()) == ["db.sqlite", "empty-dir", "lost+found", "sites"],
           "the source is untouched")
 
-    done, _ = run({**env, "FAKE_CORRUPT": "db.sqlite"}, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--apply")
+    done, _ = run({**env, "FAKE_CORRUPT": "db.sqlite"}, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data",
+                  "--stage", stage, "--apply")
     check(done.returncode != 0 and "differs" in done.stderr, f"a copy that differs fails: {done.stderr}")
+    check(staged.exists(), "a copy that failed leaves its staged tar")
+    done, _ = run(env, claims, "empty", "aks", "chug-gy", "chug-gy-data", "--apply")
+    done, _ = run(env, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data", "--stage", stage, "--apply")
+    check(done.returncode != 0 and "already there" in done.stderr, f"an earlier copy's staged tar is refused: {done.stderr}")
+    staged.unlink()
+    done, _ = run({**env, "FAKE_CUT_LAST": "1"}, claims, "copy", "gtr", "aks", "chug-gy", "chug-gy-data",
+                  "--stage", stage, "--apply")
+    check(done.returncode != 0 and "differs" in done.stderr,
+          f"a stream that lost its last member, which tar extracts without error, fails: {done.stderr}")
 
 
 # ---------------------------------------------------------- trigger-once ---

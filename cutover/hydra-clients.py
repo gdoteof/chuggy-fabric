@@ -134,8 +134,13 @@ def main():
         return
     for client_id, changes in plans:
         url = f"{admin}/admin/clients/{urllib.parse.quote(client_id, safe='')}"
-        now, _ = request("GET", url)
-        moved_since = [field for field, old, _ in changes if (now or {}).get(field) != old]
+        try:
+            now, _ = request("GET", url)
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"hydra-clients: {client_id} could not be read again before its patch: {error}")
+        if not isinstance(now, dict) or now.get("client_id") != client_id:
+            sys.exit(f"hydra-clients: {client_id} refused: reading it again answered no such client")
+        moved_since = [field for field, old, _ in changes if now.get(field) != old]
         if moved_since:
             sys.exit(f"hydra-clients: {client_id} refused: {' '.join(moved_since)} changed since it was read")
         patch = [{"op": "replace", "path": f"/{field}", "value": new} for field, _, new in changes]

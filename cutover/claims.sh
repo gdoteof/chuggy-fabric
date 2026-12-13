@@ -3,7 +3,7 @@
 # AKS, and prove the copy whole; or empty a claim (cutover/README.md, "Data:
 # volumes").
 #
-#     claims.sh copy  <from-context> <to-context> <namespace> <claim> [--uid <n>] [--from-uid <n>] [--apply]
+#     claims.sh copy  <from-context> <to-context> <namespace> <claim> --stage <directory> [--uid <n>] [--from-uid <n>] [--apply]
 #     claims.sh empty <context> <namespace> <claim> [--uid <n>] [--apply]
 #
 # Each side gets a pod, `claim-copy`, mounting the claim: read-only on the
@@ -13,9 +13,15 @@
 # on AKS. A claim another pod mounts is refused: its server is to be scaled to
 # nothing first. The claim copied to must be empty but for `lost+found`.
 #
-# The copy is one tar stream, from pod to pod through this machine. Then each
-# side lists every path, and the sha256 of every file, and the two lists must
-# be the same. Both pods are deleted at the end, whatever happened.
+# The copy is one tar, written from the source pod into <directory> on this
+# machine (`$DIR`: it holds the claim's every file), then sent from there to
+# the target pod, and deleted once the copy is proven. Staged, the source's
+# stream drains at the speed of this machine's disk rather than of the
+# upload: an exec whose command exits while its last bytes wait behind a slow
+# reader can lose them. Then each side lists every path, and the sha256 of
+# every file, and the two lists must be the same; that comparison, not tar's
+# exit, is the proof, since a tar cut at a member's boundary extracts without
+# error. Both pods are deleted at the end, whatever happened.
 #
 # EMPTY deletes everything on the claim but `lost+found`, which the
 # rehearsal's copy left and the cutover's copy refuses.
@@ -32,18 +38,19 @@ refuse() { echo "claims.sh: $*" >&2; exit 1; }
 [ $# -ge 1 ] || usage
 mode=$1
 shift
-positional=() uid=65532 from_uid= apply=
+positional=() uid=65532 from_uid= apply= stage=
 while [ $# -gt 0 ]; do
   case $1 in
     --uid) uid=${2:?}; shift 2 ;;
     --from-uid) from_uid=${2:?}; shift 2 ;;
+    --stage) stage=${2:?}; shift 2 ;;
     --apply) apply=1; shift ;;
     -*) usage ;;
     *) positional+=("$1"); shift ;;
   esac
 done
 case $mode in
-  copy) [ ${#positional[@]} = 4 ] || usage
+  copy) [ ${#positional[@]} = 4 ] && [ -n "$stage" ] || usage
         from=${positional[0]} to=${positional[1]} ns=${positional[2]} claim=${positional[3]} ;;
   empty) [ ${#positional[@]} = 3 ] || usage
          to=${positional[0]} ns=${positional[1]} claim=${positional[2]} from= ;;
@@ -62,7 +69,7 @@ q() { printf '%q' "$1"; }
 overrides() {
   local group=
   [ -z "$3" ] || group=",\"fsGroup\":$3"
-  printf '%s' "{\"spec\":{\"automountServiceAccountToken\":false,\"restartPolicy\":\"Never\",
+  printf '%s' "{\"spec\":{\"automountServiceAccountToken\":false,\"enableServiceLinks\":false,\"restartPolicy\":\"Never\",
  \"securityContext\":{\"runAsNonRoot\":true,\"runAsUser\":$1,\"runAsGroup\":$1$group,
    \"seccompProfile\":{\"type\":\"RuntimeDefault\"}},
  \"containers\":[{\"name\":\"$POD\",\"image\":\"$IMAGE\",\"command\":[\"sleep\",\"14400\"],
@@ -127,11 +134,17 @@ if [ -n "$apply" ]; then
   held=$(eval "$(k "$to") exec $POD -- $contents")
   [ -z "$held" ] || refuse "$to: $ns/$claim is not empty: $(echo "$held" | head -n 5 | tr '\n' ' ')(claims.sh empty)"
 fi
-# The sender is held open after tar: an exec whose command exits as its last
-# bytes are sent can lose them (at the rehearsal, track-record-data arrived
-# 0.7 MB short, as `tar: short read`, by both of kubectl's transports), and
-# held open it arrived whole each time.
-step "$(k "$from") exec $POD -- sh -c 'tar -C /claim -cf - --exclude=./lost+found . && sleep 5' | $(k "$to") exec -i $POD -- tar -C /claim -xf -"
+# The sender is also held open after tar: an exec whose command exits as its
+# last bytes are sent can lose them (at the rehearsal, track-record-data
+# arrived 0.7 MB short, as `tar: short read`, by both of kubectl's
+# transports), and held open it arrived whole each time.
+staged="$stage/$ns.$claim.tar"
+if [ -n "$apply" ]; then
+  [ -d "$stage" ] || refuse "--stage $stage is not a directory"
+  [ ! -e "$staged" ] || refuse "$staged is already there: an earlier copy's; delete it first"
+fi
+step "$(k "$from") exec $POD -- sh -c 'tar -C /claim -cf - --exclude=./lost+found . && sleep 5' >$(q "$staged")"
+step "$(k "$to") exec -i $POD -- tar -C /claim -xf - <$(q "$staged")"
 work=$(mktemp -d)
 step "$(k "$from") exec $POD -- sh -c '$listing' >$work/from"
 step "$(k "$to") exec $POD -- sh -c '$listing' >$work/to"
@@ -139,4 +152,5 @@ step "diff $work/from $work/to || { echo 'claims.sh: the copy differs from its s
 if [ -n "$apply" ]; then
   echo "# $ns/$claim: $(grep -c '^path ' "$work/from") paths, $(grep -cv '^path ' "$work/from") files by sha256, the same on both"
 fi
+step "rm $(q "$staged")"
 rm -rf "$work"
