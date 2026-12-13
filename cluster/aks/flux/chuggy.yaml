@@ -28,6 +28,12 @@
 #     which a disk any node may attach does not carry. Each requires a node
 #     running one of the four, and matches the term itself, so the first goes
 #     anywhere and the rest follow it.
+#   - Each Deployment is ranked above the pods ranked zero, monitoring's
+#     among them (../platform/priority.yaml), so a node short of room for
+#     one preempts there rather than leave it Pending: the four held to one
+#     node by `chuggy-durable`, gtr's class for the pods holding state, and
+#     every other by `chuggy-serving`, below it. The four's patch follows
+#     the one naming every Deployment, and replaces its class.
 #   - The plane's NetworkPolicies let it out to the Azure server, as
 #     ../chuggy-apps/ does for the control plane's.
 ---
@@ -50,6 +56,12 @@ spec:
   patches:
   - target:
       kind: Deployment
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: chuggy-serving
+  - target:
+      kind: Deployment
       name: chuggy-(api|ticket-service|finalizer|worker-plane)
     patch: |
       - op: add
@@ -63,6 +75,9 @@ spec:
                 - key: app
                   operator: In
                   values: [chuggy-api, chuggy-ticket-service, chuggy-finalizer, chuggy-worker-plane]
+      - op: replace
+        path: /spec/template/spec/priorityClassName
+        value: chuggy-durable
   - target:
       kind: Deployment
       name: chuggy-access-plane

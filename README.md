@@ -1436,7 +1436,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/flux/               the layers its root applies, one
                                     Kustomization each, as cluster/flux/ is
                                     for gtr
-    cluster/aks/platform/           Traefik and the two disk classes
+    cluster/aks/platform/           Traefik, the disk classes and the
+                                    priority classes
     cluster/aks/tunnel/             cloudflared
     cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI
     cluster/aks/postgres-setup/     the Jobs making databases on the Azure
@@ -1938,6 +1939,11 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   2026-12-11.
 - **Requests and limits** for Ory, monitoring and Headlamp are what
   gdoteof/chuggy-fabric#614 measured on gtr; Alertmanager's are not measured.
+  Loki's, Grafana's and Alloy's requests are the exception: what each uses
+  most days on gtr and a margin, with its peaks left to its limit
+  (`cluster/aks/monitoring/aks.yaml` gives the figures), so that the core
+  pool's small nodes have room for chuggy ([chuggy on AKS](#chuggy-on-aks),
+  "Priority").
 
 Each is public once its chug.gy host's DNS routes to this tunnel
 ([chuggy on AKS](#chuggy-on-aks)).
@@ -2278,6 +2284,38 @@ onto one node**, because one disk attaches to one node. Nothing here is
 as Loki writes its chunks, would let them spread over zones and run more than
 one copy each; that is a change to kasofsk/chuggy's artifact store, not to
 this repository.
+
+**Priority.** The core pool ranks its pods in three classes above the default
+of zero (`cluster/aks/platform/priority.yaml`):
+
+| Class | Value | Carried by |
+|---|---|---|
+| `chuggy-durable` | 1000000 | the api, the ticket service, the finalizer and the worker plane |
+| `chuggy-serving` | 100000 | every other Deployment of the `chuggy` layer, and Ory's |
+| `chuggy-logs` | 100000, preempting nothing | Alloy |
+
+Every other pod the layers run keeps zero: monitoring but Alloy, Headlamp,
+the tunnel, the registry front, the build system and every Job. Where a node
+has no room for a pod of a preempting class, the scheduler preempts
+lower-ranked pods there rather than leave it Pending, the lowest-ranked and
+most recently started first, a disruption budget permitting. The four rank
+highest because once one of them runs the other three can go to no other
+node, and because they hold chuggy's state here, the artifacts disk, as
+`chuggy-durable` (gtr's class, `cluster/apps/priority-classes.yaml`) marks
+PostgreSQL and the registries on gtr. They preempt a serving pod only when
+nothing ranked zero on the node is enough. Alloy preempts nothing, so it
+never takes a worker's place on the worker or build pools, and the serving
+pods cannot preempt it, so a node's logs are not held up for them.
+
+A preempted pod is placed again where there is room, its zone-redundant disk
+with it, within its own constraints: Prometheus, Alertmanager and Loki only
+in a zone their other replica is not in, and a DaemonSet's pod only on its
+node. Meanwhile Prometheus's and Alertmanager's other replica serves alone,
+Loki's takes the streams once the preempted one has left its ring, and
+Grafana, of which there is one, is down. One that fits nowhere has the core
+pool's autoscaler add a node. Under memory pressure the kubelet evicts first
+the pods using more than they requested, whatever their class, and only then
+by rank.
 
 **Hosted workers** run on the worker pool, `workeramd64`
 (`infra/azure/workers.tf`). A worker runs code an agent wrote, so the pool's

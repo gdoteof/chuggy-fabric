@@ -76,6 +76,14 @@ them that names a host, made chug.gy's, by the variable Ory reads for its
 path, and Kratos's session cookie is chug.gy's. No Ingress on AKS names a
 vteng.io host.
 
+THE CORE POOL KEEPS chuggy AND ORY AHEAD OF WHAT WATCHES THEM. The four on
+one disk are ranked alike by gtr's own `chuggy-durable`; every other
+Deployment of the `chuggy` and `ory` layers by `chuggy-serving`, below it,
+which preempts; Alloy by `chuggy-logs`, which preempts nothing and ranks no
+lower than `chuggy-serving`. All three rank above zero and below the system
+classes, `platform` declares them and no other, and none is a default. No
+other workload, and no other chart's values, names a class.
+
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM, AND THE TUNNEL
 ROUTES WHAT AN INGRESS SERVES. The tunnel routes exactly the hosts the
 Ingresses name, chug.gy's four among them, each to Traefik, and answers every
@@ -709,6 +717,78 @@ if (
 for document in everything:
     if "ReadWriteMany" in json.dumps(document.get("spec") if document.get("kind") != "HelmRelease" else None):
         refuse(f"{name(document)} claims ReadWriteMany, which no AKS volume here serves")
+
+# What the core pool keeps when it runs short. The four on one disk rank
+# highest, alike, by gtr's own `chuggy-durable`; every other Deployment of
+# chuggy's and Ory's by `chuggy-serving` below it; Alloy by `chuggy-logs`,
+# which preempts nothing and which `chuggy-serving` cannot preempt. `platform`
+# declares all three and no other, none is a default, and nothing else a
+# layer renders, a chart's values included, names a class.
+DURABLE, SERVING, LOGS = "chuggy-durable", "chuggy-serving", "chuggy-logs"
+SYSTEM_PRIORITY = 1_000_000_000
+FOUR = {"chuggy-api", "chuggy-ticket-service", "chuggy-finalizer", "chuggy-worker-plane"}
+PODS = ("Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
+
+
+def priority_class_names(value):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key == "priorityClassName" and inner:
+                yield inner
+            else:
+                yield from priority_class_names(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from priority_class_names(inner)
+
+
+def wanted_class(layer, document):
+    if document.get("kind") != "Deployment" or layer not in ("chuggy", "ory"):
+        return None
+    if layer == "chuggy" and document["metadata"]["name"] in FOUR:
+        return DURABLE
+    return SERVING
+
+
+classes = {d["metadata"]["name"]: d for d in everything if d.get("kind") == "PriorityClass"}
+declared = {d["metadata"]["name"] for d in documents.get("platform", []) if d.get("kind") == "PriorityClass"}
+if set(classes) != {DURABLE, SERVING, LOGS} or declared != set(classes):
+    refuse(f"the AKS layers declare the priority classes {sorted(classes)}, `platform` {sorted(declared)}, "
+           f"not {DURABLE}, {SERVING} and {LOGS} in `platform`")
+for document in classes.values():
+    if document.get("globalDefault"):
+        refuse(f"PriorityClass {document['metadata']['name']} is every unnamed pod's")
+durable, serving, logs = (classes.get(n) or {} for n in (DURABLE, SERVING, LOGS))
+value = lambda document: document.get("value") or 0
+preempts = lambda document: document.get("preemptionPolicy", "PreemptLowerPriority") == "PreemptLowerPriority"
+if not 0 < value(serving) <= value(logs) < value(durable) < SYSTEM_PRIORITY:
+    refuse(f"the classes do not rank {SERVING}, then {LOGS} or alike, then {DURABLE}, above zero and below the system's")
+if not (preempts(durable) and preempts(serving)) or logs.get("preemptionPolicy") != "Never":
+    refuse(f"{DURABLE} and {SERVING} do not preempt, or {LOGS} does")
+gtr_durable = [
+    d
+    for d in kustomize(ROOT / "cluster" / "apps")
+    if d.get("kind") == "PriorityClass" and d["metadata"]["name"] == DURABLE
+]
+if [durable] != gtr_durable:
+    refuse(f"{DURABLE} on AKS is not gtr's")
+for layer, rendered_layer in documents.items():
+    for document in rendered_layer:
+        if document.get("kind") == "HelmRelease":
+            chart_values = dig(document, "spec", "values") or {}
+            named = sorted(priority_class_names(chart_values))
+            if (layer, document["metadata"]["name"]) == ("monitoring", "alloy"):
+                if named != [LOGS] or dig(chart_values, "controller", "priorityClassName") != LOGS:
+                    refuse(f"layer {layer}: Alloy's pods are not ranked by {LOGS}")
+            elif named:
+                refuse(f"layer {layer}: {name(document)}'s values name the priority classes {named}")
+            continue
+        if document.get("kind") not in PODS:
+            continue
+        pod = (document.get("spec") or {}) if document["kind"] == "Pod" else pod_spec(document)
+        named, wanted = pod.get("priorityClassName"), wanted_class(layer, document)
+        if named != wanted:
+            refuse(f"layer {layer}: {name(document)} is ranked by the priority class {named}, not {wanted}")
 
 # Ory on chug.gy: each URL gtr's Hydra and Kratos files give that names a host
 # is told again by the variable Ory reads for that path, made chug.gy's.
