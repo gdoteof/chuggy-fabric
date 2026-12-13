@@ -1,9 +1,18 @@
 # What AKS changes in gtr's monitoring, a merge into each release's values.
 #
 # VOLUMES ON `managed-csi-zrs` (../platform/storage.yaml), so a pod whose node
-# or zone goes is scheduled in another zone with its disk. Requests and limits
-# are what gdoteof/chuggy-fabric#614 measured on gtr over 2026-11-25 to
-# 2026-12-09; Alertmanager's are not measured, since gtr does not run it.
+# or zone goes is scheduled in another zone with its disk.
+#
+# REQUESTS COVER WHAT gtr USES MOST DAYS; LIMITS COVER ITS PEAKS. Every limit,
+# and Prometheus's request, are gdoteof/chuggy-fabric#614's, sized from gtr's
+# peaks over 2026-11-25 to 2026-12-09; Alertmanager's are not measured, since
+# gtr does not run it. Loki's, Grafana's and Alloy's requests are above what
+# each used most days on gtr over 2026-11-28 to 2026-12-12, by the margin each
+# says below, and their peaks run in the room between request and limit. On
+# nodes of 5.6Gi, a request held at a peak reached a few days a fortnight is
+# room chuggy's pods cannot be placed in. At a peak a pod is over its
+# request, the first the kubelet evicts under memory pressure, and all but
+# Alloy rank zero, below chuggy's and Ory's (../platform/priority.yaml).
 #
 # TWO REPLICAS, ONE IN EACH OF TWO ZONES, WHERE THE CHART SUPPORTS IT:
 # Prometheus, Alertmanager and Loki. Each Prometheus scrapes every target
@@ -107,6 +116,9 @@ spec:
               matchLabels:
                 app.kubernetes.io/name: prometheus
                 prometheus: kube-prometheus-stack-prometheus
+        # gtr's Prometheus held 1.65-1.73Gi over 2026-12-10 to 2026-12-12 and
+        # peaked at 2.4Gi; each replica here scrapes every target, so each
+        # needs what gtr's one does.
         resources:
           requests: { cpu: 50m, memory: 1792Mi }
           limits: { memory: 3Gi }
@@ -130,8 +142,11 @@ spec:
           searchNamespace: monitoring
       persistence:
         storageClassName: managed-csi-zrs
+      # gtr's Grafana runs at about 330Mi, and its two sidecars, which request
+      # nothing, at 165Mi more; some days it rises to 800-930Mi and stays a
+      # day or two. The request is the pod's usual 500Mi and a quarter.
       resources:
-        requests: { cpu: 10m, memory: 1Gi }
+        requests: { cpu: 10m, memory: 640Mi }
         limits: { memory: 1536Mi }
       # grafana.chug.gy, where gtr's is grafana.vteng.io, and the issuer the
       # browser signs in at, auth.chug.gy (../ory/aks.yaml). The client
@@ -232,8 +247,13 @@ spec:
             matchLabels:
               app.kubernetes.io/name: loki
               app.kubernetes.io/component: single-binary
+      # gtr's one Loki climbs from about 450Mi to 990Mi over five days and
+      # falls back, and is under 560Mi half the time; its rules sidecar,
+      # which requests nothing, takes about 80Mi more. The request is the
+      # 560Mi and a seventh: each replica here holds half the streams, and
+      # all of them only while the other is gone.
       resources:
-        requests: { cpu: 10m, memory: 1280Mi }
+        requests: { cpu: 10m, memory: 640Mi }
         limits: { memory: 2Gi }
       # The write-ahead log and the compactor's working copy; what Loki keeps
       # is in the container.
@@ -256,6 +276,10 @@ spec:
       # so the collector stays on it to ship why.
       tolerations:
         - operator: Exists
+      # Ranked with chuggy's servers and preempting nothing, so a serving pod
+      # does not take a node's collector and the collector does not take a
+      # worker (../platform/priority.yaml).
+      priorityClassName: chuggy-logs
     # What the configuration reads, which is pods, and nothing else: the
     # chart's default also reads every ConfigMap and Secret in the cluster,
     # for components this configuration does not run.
@@ -264,7 +288,10 @@ spec:
         - apiGroups: [""]
           resources: [pods]
           verbs: [get, list, watch]
+    # gtr's one Alloy reads every pod's logs at about 145Mi, and held
+    # 350-373Mi the week before 2026-12-05. The request is the 145Mi and a
+    # third, and each here reads one node's.
     alloy:
       resources:
-        requests: { cpu: 50m, memory: 480Mi }
+        requests: { cpu: 50m, memory: 192Mi }
         limits: { memory: 768Mi }

@@ -1,0 +1,62 @@
+# What the core pool keeps when it runs short, in three ranks above the
+# default of zero:
+#
+#   chuggy-durable  1000000  the api, the ticket service, the finalizer and
+#                            the worker plane (gtr's class, from
+#                            cluster/apps/priority-classes.yaml)
+#   chuggy-serving   100000  every other chuggy Deployment, and Ory's
+#   chuggy-logs      100000  Alloy, which preempts nothing
+#
+# Every other pod the layers here run keeps zero: monitoring but Alloy,
+# Headlamp, the tunnel, the registry front, the build system, and every Job.
+# Where a node has no room for a pod of a preempting class, the scheduler sets
+# aside every lower-ranked pod there and takes back what it can, the higher
+# ranked and then the longer running first, so what goes is the lowest-ranked
+# and most recently started, a disruption budget permitting. A pod preempted
+# is given its grace period first; Prometheus's is ten minutes.
+#
+# THE FOUR ON ONE DISK RANK HIGHEST. They are required onto the node one of
+# them runs on (../flux/chuggy.yaml), so when that node fills no other node
+# will do, while every other pod of ours can be placed elsewhere. They hold
+# chuggy's state here, the artifacts disk, which is what gtr's class marks:
+# on gtr, PostgreSQL and the registries carry it, and here both are Azure's.
+# They rank alike, as they must: preemption sets aside every lower-ranked pod
+# on a node, and one of the four ranked below another would take the
+# affinity with it.
+#
+# THE REST OF CHUGGY AND ORY OUTRANK MONITORING, so a pool plane or a Hydra
+# short of room preempts what watches it rather than wait behind it, and the
+# four preempt them only when nothing ranked zero on the node is enough.
+#
+# ALLOY PREEMPTS NOTHING AND IS NOT PREEMPTED FOR THE SERVING PODS. A
+# DaemonSet's pod preempted is made again on the same node and waits there
+# until room frees, and the node's logs, kept 90 days as audit evidence, wait
+# with it. It runs on the worker and build pools too, where a collector that
+# preempted would evict hosted workers and builds, so its class never does.
+# Only the four may preempt it, after everything ranked zero.
+#
+# UNDER MEMORY PRESSURE the kubelet evicts first the pods using more than they
+# requested, and among those the lower ranked first. A class keeps no pod
+# within its request: a chuggy pod over its own goes before a monitoring pod
+# under its own.
+#
+# A POD NAMING A CLASS THIS LAYER HAS NOT MADE is refused, and its controller
+# makes it again on a backoff, as a claim on a class here waits Pending.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: chuggy-serving
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "A chuggy or Ory server: placed ahead of a pod ranked zero, which it may preempt."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: chuggy-logs
+value: 100000
+globalDefault: false
+preemptionPolicy: Never
+description: "The log collector: ranked with chuggy's and Ory's servers, and preempting nothing."

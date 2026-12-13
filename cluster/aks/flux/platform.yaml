@@ -1,5 +1,5 @@
-# What cluster/aks/platform/ declares: Traefik and the two disk classes,
-# which k3s gives gtr and AKS does not.
+# What cluster/aks/platform/ declares: Traefik and the disk classes, which
+# k3s gives gtr and AKS does not, and the priority classes.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

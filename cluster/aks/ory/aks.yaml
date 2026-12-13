@@ -1,6 +1,7 @@
 # What AKS changes in gtr's Ory: two replicas of each server, one in each of
 # two zones, the requests and limits gdoteof/chuggy-fabric#614 measured on
-# gtr over 2026-11-25 to 2026-12-09, and the hosts.
+# gtr over 2026-11-25 to 2026-12-09, the priority they are placed by, and the
+# hosts.
 #
 # THE HOSTS ARE chug.gy's, SAID IN THE ENVIRONMENT. Hydra is auth.chug.gy,
 # Kratos and the UI are id.chug.gy, and the console they return to is
@@ -33,6 +34,10 @@
 #
 # `matchLabelKeys` counts a rollout's pods apart from the ones they replace,
 # so a new pod is not refused for a zone an old one is leaving.
+#
+# SIGN-IN OUTRANKS MONITORING. Each server carries `chuggy-serving`
+# (../platform/priority.yaml), as chuggy's do: without Hydra no one signs in
+# to anything here, Grafana included.
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -43,6 +48,7 @@ spec:
   replicas: 2
   template:
     spec:
+      priorityClassName: chuggy-serving
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
@@ -74,6 +80,7 @@ spec:
   replicas: 2
   template:
     spec:
+      priorityClassName: chuggy-serving
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
@@ -108,6 +115,7 @@ spec:
   replicas: 2
   template:
     spec:
+      priorityClassName: chuggy-serving
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
@@ -130,6 +138,7 @@ spec:
   replicas: 2
   template:
     spec:
+      priorityClassName: chuggy-serving
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
