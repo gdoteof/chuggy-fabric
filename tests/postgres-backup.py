@@ -33,7 +33,9 @@ cluster/aks/postgres-setup/ory.sql makes `postgres_backup`: a login with a
 password, a member of `pg_read_all_data` and of nothing else, and no
 superuser, so a table it could not read on Azure fails here too. The server
 holds two databases owned by other roles, one with a grant to a third, and
-`azure_sys`, which the backup must not dump.
+`azure_sys`, which the backup must not dump. `chuggy` holds `service_lease`
+shaped as kasofsk/chuggy makes it: its three columns, under row-level
+security with policies for two other roles, and rows.
 
 THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID
@@ -51,8 +53,15 @@ THE CASES:
 - every key the committed recipients.txt names is an age X25519 recipient,
   one a line; and a recipients.txt that names no key fails the run before
   anything is uploaded;
+- a table under row-level security fails the run, naming it, and uploads
+  nothing, unless it is `chuggy`'s `public.service_lease`: the same table in
+  another schema of `chuggy`, or in another database, fails it; and so does
+  `public.service_lease` with a column beyond the lease's three, which a
+  column dropped again does not;
 - a run uploads one object under the prefix, which is age's and carries no
-  row's plaintext, and leaves the plaintext volume empty; and reports it,
+  row's plaintext, and leaves the plaintext volume empty; its `chuggy`
+  carries `service_lease`'s table, row security and policies and none of its
+  rows, and every other table's rows; and it reports it,
   once, by the rule's stream, with a token Entra gave for the Logs Ingestion
   scope in exchange for the service account's: the object's key and its size
   in bytes;
@@ -93,6 +102,7 @@ its TLS and what `pg_read_all_data` reads there; R2, its token and its lock; and
 download of age.
 """
 
+import io
 import json
 import os
 import re
@@ -100,6 +110,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.parse
@@ -344,6 +355,27 @@ if not BACKUP or not re.fullmatch(r"[a-z_][a-z0-9_]*", BACKUP):
     refuse(f"the dump signs in as {BACKUP!r}, not a role named in the manifest")
 
 
+# `service_lease` shaped as kasofsk/chuggy's migration 223 makes it in
+# `chuggy`: its three columns, under row-level security, with a policy for the
+# scheduler and one for the finalizer and none for the role the dump signs in
+# as, and a row for each. The migration's CHECKs and column grants are left
+# out: nothing here reads them.
+SERVICE_LEASE = """
+    SET ROLE {owner};
+    CREATE TABLE {schema}.service_lease (
+      service text PRIMARY KEY, holder text NOT NULL, expires_at timestamptz NOT NULL);
+    ALTER TABLE {schema}.service_lease ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY scheduler_holds_its_own ON {schema}.service_lease TO chuggy_scheduler
+      USING (service = 'Scheduler') WITH CHECK (service = 'Scheduler');
+    CREATE POLICY finalizer_holds_its_own ON {schema}.service_lease TO chuggy_finalizer
+      USING (service = 'Finalizer') WITH CHECK (service = 'Finalizer');
+    GRANT SELECT, INSERT ON {schema}.service_lease TO chuggy_scheduler, chuggy_finalizer;
+    INSERT INTO {schema}.service_lease VALUES
+      ('Scheduler', 'scheduler-holder', now() + interval '12 seconds'),
+      ('Finalizer', 'finalizer-holder', now() + interval '12 seconds');
+"""
+
+
 def postgres(sql, database="postgres", user=BOOTSTRAP, password=BOOTSTRAP_PASSWORD):
     completed = subprocess.run(
         ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database],
@@ -377,6 +409,8 @@ def start_server():
         GRANT pg_read_all_data TO {BACKUP};
         CREATE ROLE chuggy_owner;
         CREATE ROLE chuggy_api;
+        CREATE ROLE chuggy_scheduler;
+        CREATE ROLE chuggy_finalizer;
         CREATE ROLE kratos;
         CREATE DATABASE chuggy OWNER chuggy_owner;
         CREATE DATABASE kratos OWNER kratos;
@@ -391,6 +425,7 @@ def start_server():
         INSERT INTO ledger.entries VALUES (1, 'plaintext-row-marker');
         GRANT SELECT ON public.tickets TO chuggy_api;
     """, database="chuggy")
+    postgres(SERVICE_LEASE.format(schema="public", owner="chuggy_owner"), database="chuggy")
     postgres("""
         SET ROLE kratos;
         CREATE TABLE identities (id int PRIMARY KEY);
@@ -481,6 +516,21 @@ def stamped(when):
 
 def objects():
     return sorted(bucket("lsf", "--files-only", f"store:{BUCKET}/{PREFIX}").decode().split())
+
+
+def table_of_contents(sealed, identity, database):
+    """`pg_restore --list` of `database`'s archive in a sealed copy."""
+    tar = subprocess.run(["age", "--decrypt", "--identity", str(identity)],
+                         input=sealed, capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(tar)) as members:
+        archive = members.extractfile(f"./{database}.dump").read()
+    path = WORK / "listed.dump"
+    path.write_bytes(archive)
+    try:
+        return subprocess.run(["pg_restore", "--list", str(path)],
+                              capture_output=True, text=True, check=True).stdout
+    finally:
+        path.unlink()
 
 
 # --------------------------------------------------------------- Azure -----
@@ -738,6 +788,31 @@ def cases(endpoint):
     if objects():
         report(case, f"it uploaded {objects()}")
 
+    # A table under row-level security that the dump has not been told of
+    # fails the run, naming it, and uploads nothing: `service_lease` in
+    # another schema of `chuggy`, and in another database.
+    for case, database, schema, owner in (
+        ("row-level security in another schema", "chuggy", "ledger", "chuggy_owner"),
+        ("row-level security in another database", "kratos", "public", "kratos"),
+    ):
+        postgres(SERVICE_LEASE.format(schema=schema, owner=owner), database=database)
+        ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+        if ok or "row-level security" not in output or f"COPY {schema}.service_lease " not in output \
+                or f"dump: {database} did not dump" not in output:
+            report(case, f"{database}'s {schema}.service_lease did not fail the run, naming it:\n{output}")
+        if objects():
+            report(case, f"it uploaded {objects()}")
+        postgres(f"DROP TABLE {schema}.service_lease;", database=database)
+
+    case = "service_lease with another column"
+    postgres("ALTER TABLE public.service_lease ADD COLUMN epoch bigint;", database="chuggy")
+    ok, output, _ = run_pod(case, "postgres-backup", recipients=recipients)
+    if ok or "public.service_lease has the columns 'service holder expires_at epoch'" not in output:
+        report(case, f"a service_lease with a column beyond the lease's did not fail the run:\n{output}")
+    if objects():
+        report(case, f"it uploaded {objects()}")
+    postgres("ALTER TABLE public.service_lease DROP COLUMN epoch;", database="chuggy")
+
     case = "backup"
     reset_azure()
     ok, output, volumes = run_pod(case, "postgres-backup", recipients=recipients)
@@ -757,6 +832,18 @@ def cases(endpoint):
         report(case, f"the copy is sealed to {stanzas} keys, not recipients.txt's {len(keys)} and this suite's")
     if MARKER.encode() in sealed or b"tickets" in sealed:
         report(case, "the copy carries plaintext")
+    listed = table_of_contents(sealed, identity, "chuggy")
+    for entry, wanted in (
+        ("TABLE public service_lease", True),
+        ("ROW SECURITY public service_lease", True),
+        ("POLICY public service_lease scheduler_holds_its_own", True),
+        ("POLICY public service_lease finalizer_holds_its_own", True),
+        ("TABLE DATA public service_lease", False),
+        ("TABLE DATA public tickets", True),
+        ("TABLE DATA ledger entries", True),
+    ):
+        if (f" {entry} " in listed) != wanted:
+            report(case, f"chuggy's archive {'lacks' if wanted else 'carries'} `{entry}`:\n{listed}")
     if any(volumes["plain"].iterdir()):
         report(case, f"the plaintext volume still holds {sorted(p.name for p in volumes['plain'].iterdir())}")
     held_report(case, copy, len(sealed))

@@ -19,9 +19,19 @@
 # `<db>.counts` (counts.sql's answer on gtr, taken with the dump). This writes
 # `<db>.aks-counts` beside them and exits non-zero unless every pair agrees.
 #
+# THE COUNTS ARE READ AS EACH DATABASE'S OWNER, after the check that every
+# relation is its owner's (in `chuggy`, `chuggy_owner`'s or
+# `chuggy_boundary_owner`'s, whose privileges `chuggy_owner` holds). gtr's are
+# read as its superuser, which sees every row. An owner does too, of a table
+# under row-level security that does not FORCE it, as chuggy's
+# `service_lease` does not; `postgres_backup` sees none of that table's rows,
+# so its counts would differ from gtr's after a whole restore. A table that
+# FORCEs it would show the owner only what a policy allows, and fail the
+# comparison rather than pass it. `postgres_backup` is held instead to
+# CONNECT on each of the six, so the daily copy takes them all.
+#
 # Environment: PGHOST (and PGPORT, PGSSLMODE), PGUSER, the server's
-# administrator, PGPASSWORD its password, and BACKUP_PASSWORD, the
-# `postgres_backup` role's, which reads the counts back.
+# administrator, and PGPASSWORD its password.
 #
 # THE TARGET IS WHAT postgres-setup MADE AND NOTHING MORE. Every database but
 # `chuggy_suite_fixtures` must exist and hold no relation and no schema beyond
@@ -126,7 +136,6 @@ if [ "$mode" = empty ]; then
 fi
 [ "$mode" = restore ] && [ $# = 2 ] || refuse "$usage"
 dir=$2
-: "${BACKUP_PASSWORD:?}"
 counts_sql=$here/counts.sql
 
 [ -d "$dir" ] || refuse "no directory $dir"
@@ -219,8 +228,9 @@ for db in $DATABASES; do
       [ -z "$ungranted" ] || refuse "${db}_app cannot read and write: $ungranted"
       ;;
   esac
-  PGUSER=postgres_backup PGPASSWORD=$BACKUP_PASSWORD \
-    psql -X -q -At -v ON_ERROR_STOP=1 --dbname="$db" --file="$counts_sql" |
+  [ "$(q --dbname=postgres --command="SELECT has_database_privilege('postgres_backup', '$db', 'CONNECT')")" = t ] ||
+    refuse "postgres_backup cannot connect to $db, so the daily copy would not take it"
+  q --dbname="$db" --command="SET ROLE $owner" --file="$counts_sql" |
     LC_ALL=C sort >"$dir/$db.aks-counts"
 done
 
