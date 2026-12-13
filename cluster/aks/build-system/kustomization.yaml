@@ -106,8 +106,9 @@ patches:
       - op: add
         path: /spec/egress/2/to/0/ipBlock/except/-
         value: 168.63.129.16/32
-  # Suspended until cutover, as the triggers are (triggers.yaml): an admit
-  # here and gtr's would open two pull requests for one image.
+  # Running since the cutover, as the triggers are (triggers.yaml), and
+  # suspended on gtr: an admit here and gtr's would open two pull requests
+  # for one image.
   - patch: |-
       apiVersion: batch/v1
       kind: CronJob
@@ -115,7 +116,7 @@ patches:
         name: worker-admit
         namespace: chuggy-admit
       spec:
-        suspend: true
+        suspend: false
         jobTemplate:
           spec:
             template:
@@ -135,7 +136,7 @@ patches:
         name: chug-gy-admit
         namespace: chuggy-admit
       spec:
-        suspend: true
+        suspend: false
         jobTemplate:
           spec:
             template:

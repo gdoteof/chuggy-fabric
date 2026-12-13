@@ -2167,17 +2167,16 @@ namespace. The minter writes the three release tokens into `chuggy-publish`
 and `chuggy-admit-token` into `chuggy-admit`, and only the steps gtr mounts
 them in mount them here.
 
-**Cutover.** gtr runs all of this today. The two triggers and the two admits,
-`worker-admit` and `chug-gy-admit`, are suspended in git, so the layer can
-apply without a second cluster publishing every release twice.
-`tests/aks-build-system.py` holds the two clusters opposite: these four agree,
-gtr's eleven CronJobs in `cluster/build-system` agree, and exactly one side
-runs. When chuggy moves, one change sets `suspend: true` on gtr's eleven and
-`suspend: false` on these four (`cutover/README.md`, "Switch"). Before that,
-`cutover/trigger-once.sh` runs one line of a suspended trigger at a time for
-AKS's first release; it refuses the publish lines `contract`, `chuggy-linux`
-and `chuggy-darwin`, which would make a second GitHub release of what gtr
-makes. Track Record is built by
+**Cutover.** AKS runs all of this since chuggy moved (`cutover/README.md`,
+"Switch"): one change set `suspend: false` on the two triggers and the two
+admits, `worker-admit` and `chug-gy-admit`, and `suspend: true` on gtr's
+eleven CronJobs in `cluster/build-system`. `tests/aks-build-system.py` holds
+the two clusters opposite: these four agree, gtr's eleven agree, and exactly
+one side runs, so no second cluster publishes every release twice. Before
+the move, `cutover/trigger-once.sh` ran one line of a suspended trigger at a
+time for AKS's first release; it refuses the publish lines `contract`,
+`chuggy-linux` and `chuggy-darwin`, which would make a second GitHub release
+of what gtr makes. Track Record is built by
 hand, as on gtr: write its commit for `@track-record-commit@` in
 `runs/build-track-record-run.yaml` and create it in `chuggy-build`; the
 publish follows it. sirdocalot, which gtr does not build, is built the same

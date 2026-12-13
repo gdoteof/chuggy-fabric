@@ -613,7 +613,8 @@ RESTRICTED = {
     "pod-security.kubernetes.io/warn": "restricted",
 }
 TRIGGER_TIMING = {
-    "suspend": False,
+    # gtr's triggers, suspended since chuggy moved to AKS (cluster/aks/build-system).
+    "suspend": True,
     "schedule": "* * * * *",
     "concurrencyPolicy": "Forbid",
     "startingDeadlineSeconds": 30,
@@ -1208,7 +1209,7 @@ def admission_pod_is_held(cluster, build_directory, name, admission):
     )
 
     cron = of(cluster, "CronJob", ADMIT_NAMESPACE)[name]["spec"]
-    exactly(f"how CronJob {name} is run", {k: cron[k] for k in ("concurrencyPolicy", "successfulJobsHistoryLimit", "failedJobsHistoryLimit", "suspend")}, {"concurrencyPolicy": "Forbid", "successfulJobsHistoryLimit": 1, "failedJobsHistoryLimit": 3, "suspend": False})
+    exactly(f"how CronJob {name} is run", {k: cron[k] for k in ("concurrencyPolicy", "successfulJobsHistoryLimit", "failedJobsHistoryLimit", "suspend")}, {"concurrencyPolicy": "Forbid", "successfulJobsHistoryLimit": 1, "failedJobsHistoryLimit": 3, "suspend": True})
     job = cron["jobTemplate"]["spec"]
     exactly(f"how long {name}'s Job may run", (job["backoffLimit"], job["activeDeadlineSeconds"]), (0, 600))
     pod = job["template"]["spec"]

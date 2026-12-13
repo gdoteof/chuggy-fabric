@@ -307,7 +307,8 @@ spec:
   # written here at the layer's next pass, whichever way it was set.
   # README.md's "The release pipeline" has the annotation that takes this
   # object from the layer first, which is how the trigger is stopped.
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1

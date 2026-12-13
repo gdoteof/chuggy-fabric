@@ -331,7 +331,8 @@ metadata:
   labels: { app: worker-image-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
@@ -402,7 +403,8 @@ metadata:
   labels: { app: worker-image-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
@@ -472,7 +474,8 @@ metadata:
   labels: { app: worker-image-trigger }
 spec:
   schedule: "* * * * *"
-  suspend: false
+  # Suspended since the cutover to AKS (cluster/aks/build-system/triggers.yaml).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
