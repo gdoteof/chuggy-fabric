@@ -508,8 +508,8 @@ Each source names chuggy's images under gtr's in-cluster
 them, and are not listed. A reference by tag alone is reported on stderr,
 since it names no digest; one there is a question to answer before going on.
 Each report names its file and, in a workloads list, the object and field,
-else the line. Two kinds are expected and answered, both bare `chuggy/api` or
-`chuggy/web` with no `:<tag>`:
+else the line. Three kinds are expected and answered. The first two are bare
+`chuggy/api` or `chuggy/web` with no `:<tag>`:
 
 - in `$DIR/aks-release/release/chuggy/kustomization.yaml` and
   `release/chuggy-migrate/kustomization.yaml`, at the `name:` of an `images:`
@@ -520,8 +520,16 @@ else the line. Two kinds are expected and answered, both bare `chuggy/api` or
   .spec.containers.N.env.M.value`: the image the manifests name, handed to a
   release's publish without its digest, one line per publish pod kept.
 
-A tag, another repository, another file, or another object or field is a
-question.
+The third is in `chuggy.sql`, in prose: about 170 on 2026-12-13, naming
+`chuggy/worker-generic`, `chuggy/worker`, `chug-gy/web` and once
+`argus/job-image`, often beside a digest cut short with an ellipsis. Each is
+in a row of `draft_brief`, `ticket_definition`, `execution_attempt` (an
+invocation's briefing), `execution_result_report`,
+`finalization_change_proposal` or `session_turn`: text people and agents
+wrote, which pins nothing. To see a report's table, read the nearest `COPY`
+line above the line it names.
+
+A tag, another repository, another file, or another table is a question.
 
 Copy from gtr's two registries, by port-forward, into the Container Registry:
 
@@ -540,7 +548,7 @@ as a whole dump does:
     BEFORE=~/cutover/day-before; mkdir -p "$BEFORE"
     kubectl --context gtr -n chuggy exec postgres-0 -c postgres -- sh -c \
       'pg_dump -U postgres --data-only --dbname=chuggy && sleep 5' >"$BEFORE/chuggy.sql"
-    tail -n 3 "$BEFORE/chuggy.sql" | grep -q 'PostgreSQL database dump complete'
+    tail -n 8 "$BEFORE/chuggy.sql" | grep -q 'PostgreSQL database dump complete' && echo whole
 
 Then the commands above with `$BEFORE` for `$DIR` throughout, but the
 `pg_restore`, since `$BEFORE/chuggy.sql` is already SQL: images.py over both
@@ -550,8 +558,12 @@ production rows. In the rehearsal nothing had been copied beforehand, and
 images.py, the copy and the volume copies ran in one 41-minute stretch
 ([Downtime](#downtime)).
 
-**Whole means** it ends `# N already present, N copied, 0 missing`, and every
+**Whole means** it ends `# N already present, N copied, 1 missing`, and every
 copy was read back at its digest. A missing one fails the run after the rest.
+The one expected is `chuggy/worker@sha256:000…0c5`, `admitted_worker`'s
+`probe-unpullable`: a worker admitted on 2026-10-15 to prove an unpullable
+image is withdrawn as `ImageUnpullable`, which no registry has. Any other is a
+question.
 
 These are left behind on gtr:
 
