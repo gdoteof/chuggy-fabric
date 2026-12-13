@@ -585,6 +585,7 @@
         # DNS and the triggers -- against stand-ins for what they drive.
         cutover-postgres = import ./tests/cutover-postgres.nix { inherit pkgs; };
         cutover-tools = import ./tests/cutover-tools.nix { inherit pkgs; };
+        cutover-principals = import ./tests/cutover-principals.nix { inherit pkgs; };
 
         # The release pipeline: what its manifests give a pod and what they
         # keep from one, and everything a run would otherwise be the one to
