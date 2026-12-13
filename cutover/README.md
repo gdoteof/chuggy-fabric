@@ -483,9 +483,15 @@ Copy from gtr's two registries, by port-forward, into the Container Registry:
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 <"$DIR/images.txt"
     cutover/copy-images.sh --to "$ACR" --from 127.0.0.1:5000 --from 127.0.0.1:5001 --apply <"$DIR/images.txt"
 
-Run it a day before as well, from both sides' workloads and AKS's release
-alone. It leaves what is already there, so the freeze copies only what
-changed since.
+Run it a day before as well. It leaves what is already there, so the freeze
+copies only what changed since. Include the digests the database pins: take
+a dump of `chuggy` then, read-only and without stopping anything, and hand
+images.py its plain SQL as above. In the rehearsal, those pins were most of
+the 40 minutes this step took, since nothing had copied them before the
+freeze:
+
+    kubectl --context gtr -n chuggy exec postgres-0 -c postgres -- sh -c \
+      'pg_dump -U postgres --data-only --dbname=chuggy && sleep 5' >"$DIR/chuggy-day-before.sql"
 
 **Whole means** it ends `# N already present, N copied, 0 missing`, and every
 copy was read back at its digest. A missing one fails the run after the rest.
@@ -552,13 +558,11 @@ was left running so it applies the commit:
       flux --context aks resume kustomization "$layer"
     done
     kubectl --context aks -n chuggy get jobs -w            # the migrate Job completes
-    flux --context aks get kustomizations                  # every layer Ready
-    kubectl --context aks -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
-    kubectl --context aks -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
 
-The freeze suspended both CronJobs, and resuming the layers does not start
-them again ([Freeze](#freeze)). The importer waits for the migration, so it
-reads the schema the release expects.
+chuggy's servers are not Ready yet, and cannot be until step 3. Each reads
+its issuer's discovery document at `https://auth.chug.gy` as it starts, and
+that name resolves only once DNS points at AKS. In the rehearsal they failed
+with `fetch failed` and the `chuggy` layer stayed unready until the DNS step.
 
 **3. DNS, by API:**
 
@@ -569,7 +573,17 @@ reads the schema the release expects.
 Every chug.gy name, `chug.gy` and `www.chug.gy` included, becomes a proxied
 CNAME to `<chuggy-production UUID>.cfargotunnel.com` (the UUID, not the name:
 ["Ingress"](../README.md#ingress)). It refuses an A/AAAA record or a foreign
-CNAME on any of them, and reads each back.
+CNAME on any of them, and reads each back. Then, with `auth.chug.gy`
+resolving, the servers start:
+
+    kubectl --context aks -n chuggy rollout restart deploy  # any that gave up while auth.chug.gy did not resolve
+    flux --context aks get kustomizations                  # every layer Ready
+    kubectl --context aks -n chuggy patch cronjob chuggy-configuration-importer -p '{"spec":{"suspend":false}}'
+    kubectl --context aks -n ory    patch cronjob hydra-janitor                 -p '{"spec":{"suspend":false}}'
+
+The freeze suspended both CronJobs, and resuming the layers does not start
+them again ([Freeze](#freeze)). The importer waits for the migration, so it
+reads the schema the release expects.
 
 **Each vteng.io name** is handled as `hosts.py` decides:
 
@@ -765,20 +779,23 @@ Once AKS has run a week and a daily copy has restored in a rehearsal
 
 ## Downtime
 
-These are the expected figures. The rehearsal replaces each with what
-`$DIR.times` measured. The window runs from `stamp freeze` to the last check
-in Verify.
+The window runs from `stamp freeze` to the last check in Verify. The
+rehearsal of 2026-12-12 measured the middle column (`$DIR.times`). It froze
+gtr for 1 h 34 min in all, including the investigation that found the
+principals ([Data: principals](#data-principals)) and the return.
 
-| Step | Expected | What it depends on |
-|---|---|---|
-| Freeze | 5–20 min | running attempts ending, bounded by the operator |
-| Postgres dump | 5–10 min | `chuggy`'s size; the counts run twice |
-| Empty, setup Jobs | 3–5 min | the three Jobs |
-| Restore | 5–15 min | `chuggy`'s size, one transaction each |
-| Secrets, External Secrets, Ory, clients | 10 min | |
-| Images | 1–10 min | only what changed since the day-before copy |
-| Volumes | 15–30 min | 7.3 GB of artifacts through the operator's machine, hashed on both sides |
-| Switch commit, resume, migrate | 10 min | Flux's interval; the migration |
-| DNS | 1–5 min | Cloudflare's propagation, proxied |
-| Verify | 15 min | a worker node from none |
-| **Total** | **70–130 min** | |
+| Step | Expected | Rehearsal | What it depends on |
+|---|---|---|---|
+| Freeze | 5–20 min | 1 min | running attempts ending, bounded by the operator; none were running |
+| Postgres dump | 5–10 min | 3.5 min | `chuggy`'s size (1.7 GB); the counts run twice |
+| Empty, setup Jobs | 3–5 min | 0.5 min | the three Jobs |
+| Volumes | 15–30 min | not timed apart from the restore | 7.3 GB of artifacts through the operator's machine, hashed on both sides |
+| Restore | 5–15 min | 5.4 min | `chuggy`'s size, one transaction each |
+| Principals | 1–3 min | not run then | one transaction over `chuggy`; 30 s on a copy |
+| Secrets, External Secrets | 2–5 min | 1.8 min | |
+| Ory, clients, Keto | 2–5 min | 2.1 min | |
+| Images | 1–10 min | 41 min | only what changed since the day-before copy; the rehearsal had no copy of the database's pins beforehand ([Data: images](#data-images)) |
+| Switch commit, resume, migrate | 10 min | 14 min, with DNS waited on | Flux's interval; the migration; the servers wait for `auth.chug.gy` |
+| DNS | 1–5 min | 4 min | Cloudflare's propagation, proxied |
+| Verify | 15 min | stopped at check 1 | a worker node from none |
+| **Total** | **60–130 min** | 74 min to Verify | |
