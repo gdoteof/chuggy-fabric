@@ -43,7 +43,9 @@ THE CASES:
   finds every batch's file; --apply moves the principals, renames the
   member's directory whole and finds every file; a second --apply finds
   both done; a directory held under both names, and a batch with no file,
-  fail the run.
+  fail the run;
+- aks-psql.sh answers as the administrator, fails with its SQL, and deletes
+  its pod either way.
 """
 import hashlib
 import http.server
@@ -471,6 +473,19 @@ def wrapper_cases():
     (new_dir / "session" / h("s2") / h("st") / "1.jsonl").unlink()
     done, out, _ = run("--check")
     check(done.returncode != 0 and "no file at" in out, f"a batch with no file fails the run: {out}")
+
+    # aks-psql.sh, the runbook's way to ask AKS's server a question.
+    log.write_text("")
+    done = subprocess.run([str(CUTOVER / "aks-psql.sh"), "aks"], capture_output=True, text=True, env=env,
+                          input="SET default_transaction_read_only = on;\nSELECT 'asked as ' || current_user;\n")
+    calls = log.read_text()
+    check(done.returncode == 0 and "asked as chuggyadmin" in done.stdout
+          and "run cutover-psql" in calls and "delete pod cutover-psql" in calls,
+          f"aks-psql.sh answers as the administrator and deletes its pod: {done.stdout} {done.stderr} {calls}")
+    done = subprocess.run([str(CUTOVER / "aks-psql.sh"), "aks"], capture_output=True, text=True, env=env,
+                          input="SELECT no_such_column FROM no_such_table;\n")
+    check(done.returncode != 0 and "delete pod cutover-psql" in log.read_text(),
+          f"aks-psql.sh fails with the SQL, and still deletes its pod: {done.stderr}")
 
 
 server()

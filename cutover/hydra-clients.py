@@ -3,7 +3,7 @@
 chug.gy hosts, through Hydra's admin API (cutover/README.md, "Data: Ory's
 domain").
 
-    hydra-clients.py --admin <hydra admin URL> [--apply]
+    hydra-clients.py --admin <hydra admin URL> [--drop-former-audiences] [--apply]
 
 Run against AKS's Hydra once gtr's database is restored into it, with the
 admin port forwarded:
@@ -19,6 +19,20 @@ kept. A vteng.io host hosts.py does not map, or one anywhere else in a client
 (its metadata, its JWKS), is refused before any client is changed, since it
 cannot be moved by a rule.
 
+BUT A MACHINE'S AUDIENCE KEEPS ITS FORMER VALUE BESIDE THE NEW ONE, for the
+cutover's temporary bridge (cutover/README.md, "Switch", step 5). A machine is
+a client whose `grant_types` is exactly `["client_credentials"]`, which is
+how chuggy mints each runner's, chat host's and pool's (kasofsk/chuggy,
+src/adapters/hydra/oauthClients.ts). Its `audience` becomes the moved list
+followed by each value it moved, the new first, none twice:
+`["https://chuggy.vteng.io/api"]` becomes `["https://app.chug.gy/api",
+"https://chuggy.vteng.io/api"]`. A runner or chat host registered on gtr goes
+on asking for the old audience, and AKS's pool plane accepts it
+(CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES). Every other client is moved whole.
+
+--drop-former-audiences ends the bridge: the same move, keeping no former
+value, so each machine's audience is its chug.gy values alone.
+
 Without --apply this prints each change and makes none. With it, each client
 is read again just before it is changed, and refused if any field it changes
 holds other than what was read, rather than overwritten; then it is changed by
@@ -26,7 +40,8 @@ one JSON Patch of `replace` operations. Hydra's patch takes no `test`
 operation (it answers 500, "unsupported operation: test"), so the read stands
 in for one; during the freeze nothing else writes a client between the two. A
 patch does not touch the client's secret. Every client is then read again and
-must name none of gtr's hosts.
+must name none of gtr's hosts, but for a machine's former audience beside its
+new one, and with --drop-former-audiences not that either.
 """
 import argparse
 import json
@@ -85,8 +100,23 @@ def names_vteng(value):
     return "vteng.io" in json.dumps(value).lower()
 
 
-def plan(client):
-    """[(field, old, new)] for one client, and what cannot be moved."""
+def machine(client):
+    """A client that authenticates as itself alone, as chuggy mints a
+    runner's, a chat host's and a pool's."""
+    return client.get("grant_types") == ["client_credentials"]
+
+
+def keeps_former(client, field, keep):
+    return keep and field == "audience" and machine(client)
+
+
+def once(values):
+    return list(dict.fromkeys(values))
+
+
+def plan(client, keep=True):
+    """[(field, old, new)] for one client, and what cannot be moved. With
+    KEEP, a machine's audience keeps each value it moves beside the new one."""
     changes, stuck = [], []
     for field, value in client.items():
         if field == "client_secret":
@@ -98,26 +128,47 @@ def plan(client):
             elif names_vteng(value):
                 stuck.append(f"{field}: {value}")
         elif isinstance(value, list) and all(isinstance(v, str) for v in value):
-            new = [moved(v) or v for v in value]
+            each = [moved(v) or v for v in value]
+            stuck.extend(f"{field}: {v}" for v, n in zip(value, each) if v == n and names_vteng(v))
+            new = each
+            if field == "audience" and machine(client):
+                new = once(each + ([v for v in value if moved(v)] if keep else []))
             if new != value:
                 changes.append((field, value, new))
-            stuck.extend(f"{field}: {v}" for v, n in zip(value, new) if v == n and names_vteng(v))
         elif names_vteng(value):
             stuck.append(f"{field}: {json.dumps(value)}")
     return changes, stuck
 
 
+def lingering(client, keep=True):
+    """Each value still naming one of gtr's hosts that the move does not keep:
+    with KEEP, a machine's former audience is kept only beside its new one."""
+    found = []
+    for field, value in client.items():
+        if field == "client_secret":
+            continue
+        values = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+        for v in values:
+            new = isinstance(v, str) and moved(v)
+            if new and not (keeps_former(client, field, keep) and new in values):
+                found.append(f"{field}: {v}")
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--admin", required=True, help="Hydra's admin URL")
+    parser.add_argument("--drop-former-audiences", action="store_true",
+                        help="keep no machine's former audience: the bridge is over")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     admin = args.admin.rstrip("/")
+    keep = not args.drop_former_audiences
 
     every = clients(admin)
     plans, refused = [], []
     for client in every:
-        changes, stuck = plan(client)
+        changes, stuck = plan(client, keep)
         refused.extend(f"{client['client_id']} {s}" for s in stuck)
         if changes:
             plans.append((client["client_id"], changes))
@@ -152,10 +203,20 @@ def main():
             sys.exit(f"hydra-clients: {client_id}'s patch got no answer ({error}); whether it applied is unknown: "
                      "run again, which reads every client afresh")
         print(f"+ patched {client_id}")
-    left = [c["client_id"] for c in clients(admin) if plan(c)[0]]
+    after = clients(admin)
+    left = [c["client_id"] for c in after if plan(c, keep)[0] or lingering(c, keep)]
     if left:
         sys.exit(f"hydra-clients: still naming gtr's hosts: {' '.join(left)}")
-    print("# every client names chug.gy hosts")
+    former = [c["client_id"] for c in after if any(moved(v) for v in c.get("audience") or [] if isinstance(v, str))]
+    if former:
+        print(f"# every client names chug.gy hosts; {len(former)} machines keep their former audience beside it,"
+              " until --drop-former-audiences")
+    else:
+        print("# every client names chug.gy hosts" + ("" if keep else ", and no machine its former audience"))
+        if keep:
+            machines = sum(1 for c in after if machine(c))
+            print(f"hydra-clients: warning: none of the {machines} machine clients keeps a former audience, so no"
+                  " runner or chat host registered on gtr will be issued a token", file=sys.stderr)
 
 
 if __name__ == "__main__":
