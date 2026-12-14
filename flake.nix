@@ -338,6 +338,11 @@
         # written in two places, and a report answered 404 when they differ.
         action-reporters = actionReporters;
 
+        # And the actions this repository declares, held to the rules chuggy
+        # reads them by: one file it refuses and no action of the commit is
+        # declared, so every report of one is ignored without a word.
+        declared-actions = import ./tests/declared-actions.nix { inherit pkgs; };
+
         # A roster the worker plane reads and the Secret each file it names is
         # projected from: a file nothing projects is a plane that does not
         # start, and a file projected from another Secret is that Secret

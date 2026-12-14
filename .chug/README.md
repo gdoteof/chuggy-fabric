@@ -20,3 +20,7 @@ The declaration's shape is Chuggy's, and is stated in Chuggy's own repository
 rather than restated here: the envelope in `.chug/configurations/README.md`
 there, and the schema in `src/contract/configurationDocument.ts`. No ticket
 makes a release: the top-level `README.md` says how one is made.
+
+`.chug/actions` declares the actions whose reports chuggy takes from this
+repository's runs, and `tests/declared-actions.py` holds each file to the rules
+chuggy reads it by.
