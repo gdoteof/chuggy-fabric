@@ -2797,6 +2797,31 @@ against a local PostgreSQL and a local S3 store, dumping as a role made as
 `postgres_backup` is, and holds the bucket's two rules to the prefix the pods
 write.
 
+### Applying `infra/azure` after a merge
+
+A Tekton run is to apply `infra/azure` after a merge; nothing runs it yet.
+Before it applies, `cluster/aks/azure-apply/guard.py` reads the plan it made,
+`terraform show -json`, and refuses the whole plan where applying it is not
+safe unattended, printing each refused change's address, actions and rule and
+never a `before` or `after` value. It refuses a plan that errored or is
+incomplete, a resource in a module, and a plan missing an output
+`cluster/aks/settings.py` reads. Of each managed change:
+
+- one to a resource on `PROTECTED`, what the run itself stands on (the
+  cluster, its identity and role assignments, its egress address, the
+  resource group, the network, its subnets, private endpoints and their DNS),
+  or on `BY_HAND`, what the applier's identity has no right to write (the two
+  custom role definitions, the spend check's role assignment and the delete
+  lock), is refused unless it is an unmoved no-op, whatever is approved;
+- a create, an update or a no-op is allowed;
+- a delete, a replace or a deposed object is allowed only where its address is
+  approved, and nothing is approved yet;
+- `forget`, and any action the guard does not know, is refused.
+
+`tests/azure-apply-guard.py` pins both lists, holds each to a resource
+`infra/azure` declares, and runs every rule over plans in the documented
+shape; a change that weakens the guard is a change to that test.
+
 ### Bootstrap
 
 An operator runs it once, after merge; nothing in this repository does.
