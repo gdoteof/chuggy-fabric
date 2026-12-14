@@ -96,6 +96,7 @@ locals {
     "chuggy-git-worker-password",
     "chuggy-api-idempotency-keying",
     "chuggy-github-app-portal-client-client-secret",
+    "chuggy-identity-keys-key-1",
     "chuggy-recovery-epoch-epoch",
     "chuggy-postgres-credentials-access-plane-password",
     "chuggy-postgres-credentials-agreement-plane-password",
