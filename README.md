@@ -1596,6 +1596,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-recovery-epoch-epoch` | `chuggy` | `chuggy-recovery-epoch` | `epoch` |
 | `chuggy-finalizer-credentials-rig-git` | `chuggy` | `chuggy-finalizer-credentials` | `rig-git` |
 | `track-record-chuggy-runners-token` | `chuggy` | `track-record-chuggy-runners` | `token` |
+| `chuggy-identity-keys-key-1` | `chuggy` | `chuggy-identity-keys` | `key-1` |
 | `cloudflared-tunnel-token` | `cloudflared` | `cloudflared-tunnel` | `token` |
 | `grafana-admin-admin-user` | `monitoring` | `grafana-admin` | `admin-user` |
 | `grafana-admin-admin-password` | `monitoring` | `grafana-admin` | `admin-password` |
@@ -1659,6 +1660,25 @@ the R2 credential, which `infra/cloudflare` writes. The nine rows after
 AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
+
+`chuggy-identity-keys` is new, and nothing mounts it yet: it holds the keys
+the worker plane signs a job's identity token with, which a cloud provider
+exchanges for its own credential (chuggy's
+`CHUG_WORKER_PLANE_IDENTITY_KEY_FILES`). Each key is one RSA private key in
+PEM of at least 2048 bits, chuggy's `jobIdentityKeyBitsMin`, generated in the
+command that loads it, so it is never printed and never left in a file:
+
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 |
+      az keyvault secret set --vault-name chuggy-production-kv \
+        --name chuggy-identity-keys-key-1 --file /dev/stdin --output none
+
+The keys are an ordered list, of which the first signs and every one is
+published. A rotation adds the next key last, as `key-2`: its vault secret,
+its row here and in this layer, and its name in `external_secrets_reads`. It
+moves the new key first no sooner than fifteen minutes later, once those who
+verify have fetched the published keys carrying it, and drops the old one
+only after its tokens have expired, an hour after the last one it signed. As
+with every row, the vault's secret exists before `infra/azure` is applied.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.

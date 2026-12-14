@@ -18,7 +18,8 @@ that namespace by something gtr's Flux or an AKS layer applies, the
 scheduler's credential mounts among them, read in the namespace it places
 pods in, and carries
 every key gtr's read there: on AKS those directories are overlaid, not
-rewritten. A GitHub App's key
+rewritten. A Secret in AHEAD is mapped before what reads it, and refused
+once something does. A GitHub App's key
 lands in `chuggy` alone, and the admit App's in no Secret: no ExternalSecret
 reads `chuggy-github-app-admit-private-key`, which only the minter reads, as
 gtr's host copies the admit key into no Secret. Each Key Vault secret is named `<Secret>-<key>`, lower
@@ -92,6 +93,10 @@ CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
 }
+# Mapped before anything mounts it, because a pod naming a Secret that is not
+# there does not start: the job identity issuer's keys, which the worker plane
+# is to mount. Once something reads one, it is refused here until it leaves.
+AHEAD = {("chuggy", "chuggy-identity-keys")}
 WHOLE = "*"
 
 failures = []
@@ -437,6 +442,10 @@ for (namespace, secret), keys in sorted(aks.items(), key=str):
 
 gtr = read_by([document for directory in GTR for document in kustomize(ROOT / "cluster" / directory)])
 for (namespace, secret), keys in sorted(written.items()):
+    if (namespace, secret) in AHEAD:
+        if (namespace, secret) in gtr or (namespace, secret) in aks:
+            refuse(f"{namespace}/{secret} is read now, and AHEAD still lists it as mapped before its reader")
+        continue
     if (namespace, secret) not in gtr and (namespace, secret) not in aks:
         refuse(f"nothing gtr's Flux or an AKS layer applies reads the Secret {secret} in {namespace}, which the mapping writes")
         continue
