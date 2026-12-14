@@ -1060,8 +1060,12 @@ stand-ins for systemctl, launchctl, ps and the runner.
 
 A switched machine keeps its registration, so the registrations' times no
 longer say who is left. Requests to `chuggy-pool.vteng.io` and to
-`auth.vteng.io/oauth2/token` in Cloudflare's analytics per host say how many
-are, though not whose. A machine still on them at the date stops at step 1
+`auth.vteng.io/oauth2/token` in Cloudflare's analytics per host say who is
+left, grouped by client address (`httpRequestsAdaptiveGroups` on the vteng.io
+zone, by `clientIP`, with the cutover token): an address, not a machine, as
+machines behind one router share it. The pool's `personal_runner` and
+`chat_host` tables' `last_polled_at` say which machines poll at all, by
+either name. A machine still on them at the date stops at step 1
 below, its service down for good, and the same script starts it again. If
 the bridge was turned off in [Ory's domain](#data-orys-domain), skip step 2. Then, in this order:
 
