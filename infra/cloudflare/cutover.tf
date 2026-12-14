@@ -22,10 +22,11 @@ locals {
   ]...)
   # What cloudflare.py calls: each zone and its DNS records, and vteng.io's
   # dynamic redirect rules (http_request_dynamic_redirect), the only zone it
-  # writes redirects in.
-  cutover_zone_permissions     = ["Zone Read", "DNS Write"]
-  cutover_redirect_permissions = ["Dynamic URL Redirects Write"]
-  cutover_expires              = "2027-01-31T04:59:59Z"
+  # writes redirects in. vteng.io's analytics say how many machines still
+  # reach the bridge's names (cutover/README.md, "After").
+  cutover_zone_permissions  = ["Zone Read", "DNS Write"]
+  cutover_vteng_permissions = ["Dynamic URL Redirects Write", "Analytics Read"]
+  cutover_expires           = "2027-01-31T04:59:59Z"
 }
 
 resource "cloudflare_account_token" "cutover" {
@@ -44,7 +45,7 @@ resource "cloudflare_account_token" "cutover" {
     },
     {
       effect            = "allow"
-      permission_groups = [for name in local.cutover_redirect_permissions : { id = local.personal_permission_groups["com.cloudflare.api.account.zone/${name}"] }]
+      permission_groups = [for name in local.cutover_vteng_permissions : { id = local.personal_permission_groups["com.cloudflare.api.account.zone/${name}"] }]
       resources = jsonencode({
         "com.cloudflare.api.account.zone.${var.cutover_zones["vteng.io"]}" = "*"
       })
