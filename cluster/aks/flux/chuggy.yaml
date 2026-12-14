@@ -46,6 +46,12 @@
 #     the one naming every Deployment, and replaces its class.
 #   - The plane's NetworkPolicies let it out to the Azure server, as
 #     ../chuggy-apps/ does for the control plane's.
+#   - The worker plane is the job identity issuer, at https://oidc.chug.gy,
+#     signing with the key ../secrets/chuggy.yaml maps into
+#     `chuggy-identity-keys`, which gtr does not hold. Its Ingress serves
+#     oidc.chug.gy beside worker.chug.gy, every path of it, and the tunnel
+#     passes a tenant's two documents alone (README.md, "The job identity
+#     issuer").
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -422,6 +428,32 @@ spec:
       - op: replace
         path: /spec/template/spec/containers/0/env/1/value
         value: postgres://chuggy_worker_plane_login:$(CHUG_WORKER_PLANE_PASSWORD)@${POSTGRES_HOST}:5432/chuggy?options=-c%20role%3Dchuggy_worker_plane&sslmode=require
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_IDENTITY_ISSUER
+          value: https://oidc.chug.gy
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_IDENTITY_KEY_FILES
+          value: '["/var/run/chuggy/identity-keys/key-1"]'
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: identity-keys
+          mountPath: /var/run/chuggy/identity-keys
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: identity-keys
+          secret:
+            secretName: chuggy-identity-keys
+            defaultMode: 0444
+            items:
+            - key: key-1
+              path: key-1
   - target:
       kind: CronJob
       name: chuggy-configuration-importer
@@ -493,6 +525,19 @@ spec:
       - op: replace
         path: /spec/rules/0/host
         value: worker.chug.gy
+      - op: add
+        path: /spec/rules/-
+        value:
+          host: oidc.chug.gy
+          http:
+            paths:
+            - path: /
+              pathType: Prefix
+              backend:
+                service:
+                  name: chuggy-worker-plane
+                  port:
+                    number: 3001
   - target:
       kind: NetworkPolicy
       name: chuggy-(access-plane|agreement-plane|metrics-plane|pool-plane|worker-plane)-egress

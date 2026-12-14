@@ -50,7 +50,8 @@ THE CASES:
   tunnel to gtr's, and neither refuses nor changes one that is not;
   the rules are written before any name, so a refused rule changes none; a
   rule that is not the cutover's is kept through both; each is a
-  no-op run twice; a name holding an A record is refused before anything
+  no-op run twice; the switch run again creates a name of hosts.AKS_ONLY
+  that is missing and writes nothing else; a name holding an A record is refused before anything
   changes; the token is never printed;
 - trigger-once.sh: the Job is the CronJob's own but for its one line, which
   is the only one triggers.sh is handed; the three publish lines that make a
@@ -645,6 +646,20 @@ def cloudflare_cases():
               f"{old} redirects 308 to {hosts.MOVED[old]}, path and query kept")
     done = cf("switch", "--apply")
     check(done.returncode == 0 and not Cloudflare.writes, f"a second switch writes nothing: {Cloudflare.writes}")
+
+    # A name hosts.py gains after the switch is made by running the switch
+    # again, which creates that name and writes nothing else.
+    for added in hosts.AKS_ONLY:
+        Cloudflare.records[:] = [r for r in Cloudflare.records if r["name"] != added]
+        done = cf("switch")
+        check(done.returncode == 0 and not Cloudflare.writes
+              and done.stdout.splitlines()[0] == f"create {added} CNAME {A} proxied"
+              and len([line for line in done.stdout.splitlines() if not line.startswith("#")]) == 1,
+              f"a switch after the switch would create {added} alone: {done.stdout}")
+        done = cf("switch", "--apply")
+        check(done.returncode == 0 and Cloudflare.writes == [("POST", "/zones/zone-chug/dns_records")]
+              and cname(added) == A,
+              f"a switch after the switch creates {added} alone: {Cloudflare.writes} {done.stderr}")
 
     # A redirected name on AKS's tunnel goes back to gtr's too, whether or not
     # hosts.SERVED_PATHS names it (now: it may not, once the bridge is gone).

@@ -62,7 +62,8 @@ container of the release layers is given is gtr's, read off gtr's release
 rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
 below) and its database the Azure server's over TLS; the scheduler is given
 the worker pool's node selector besides, the pool plane gtr's audience as a
-former one, and the migration does not dump.
+former one, the worker plane the job identity issuer's two variables, and the
+migration does not dump.
 Every image field of the two layers naming chuggy's api or console image
 names it under `${REGISTRY_LOGIN_SERVER}` at the release's digest, and some
 field names each: an `images` entry in a layer that dropped the digest would
@@ -90,7 +91,9 @@ ROUTES WHAT AN INGRESS SERVES. The tunnel routes exactly the hosts the
 Ingresses name, chug.gy's four among them, each to Traefik, and answers every
 other host 404. It routes as well the vteng.io names and paths
 cutover/hosts.py keeps serving, each sent as its chug.gy name: a path alone,
-anchored, and the rest of its name 404. Traefik is
+anchored, and the rest of its name 404. One chug.gy name, the job identity
+issuer's, is routed at anchored paths alone, as itself, and the rest of it
+404. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
 which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
@@ -633,6 +636,9 @@ WORKER_NODE_SELECTOR = ("CHUG_SCHEDULER_WORKER_NODE_SELECTOR", {"chuggy.dev/node
 # token to. A release that predates them ignores the variables.
 FORMER_AUDIENCES = "CHUG_POOL_PLANE_OIDC_FORMER_AUDIENCES"
 FORMER_IMAGE_HOSTS = "CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS"
+# The worker plane is the job identity issuer here and not on gtr, which holds
+# no key: tests/job-identity-issuer.py holds the two to chuggy's rules.
+IDENTITY_ISSUER = ("CHUG_WORKER_PLANE_IDENTITY_ISSUER", "CHUG_WORKER_PLANE_IDENTITY_KEY_FILES")
 for directory in release_layer.RELEASE_DIRECTORIES:
     gtr_workloads = {
         (d["kind"], d["metadata"]["name"]): d
@@ -692,6 +698,11 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                                 json.loads(value) if variable == FORMER_IMAGE_HOSTS else value):
                             refuse(f"{where} is not given {variable} for what gtr's API registered: {value}")
                         given = [e for e in given if e.get("name") != variable]
+                if workload == ("Deployment", "chuggy-worker-plane") and field == "containers":
+                    for variable in IDENTITY_ISSUER:
+                        if len([e for e in given if e.get("name") == variable]) != 1:
+                            refuse(f"{where} is not given {variable} once")
+                    given = [e for e in given if e.get("name") not in IDENTITY_ISSUER]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
                     refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")
@@ -948,7 +959,29 @@ for old, paths in cutover_hosts.SERVED_PATHS.items():
         refuse(f"the tunnel does not serve gtr's {old} at {paths} alone, as {new}, and answer the rest 404")
     if new not in ingress_hosts:
         refuse(f"the tunnel sends gtr's {old} as {new}, which no Ingress serves")
-by_host = [rule for rule in rules[:-1] if rule.get("hostname") not in cutover_hosts.SERVED_PATHS]
+# A chug.gy name of which some paths alone are public, as the job identity
+# issuer's: its rules are one for each path, anchored at both ends and sent to
+# Traefik as itself, then one answering the rest of the name 404, and its
+# Ingress serves it. tests/job-identity-issuer.py holds which paths.
+PATHS_ALONE = {"oidc.chug.gy"}
+for host in sorted(PATHS_ALONE):
+    mine = [rule for rule in rules if rule.get("hostname") == host]
+    if (
+        len(mine) < 2
+        or mine[-1] != {"hostname": host, "service": "http_status:404"}
+        or any(
+            set(rule) != {"hostname", "path", "service"}
+            or rule["service"] != TRAEFIK
+            or not (str(rule["path"]).startswith("^") and str(rule["path"]).endswith("$"))
+            for rule in mine[:-1]
+        )
+    ):
+        refuse(f"the tunnel does not serve {host} at anchored paths alone, as itself, and answer the rest 404")
+by_host = [
+    rule
+    for rule in rules[:-1]
+    if rule.get("hostname") not in cutover_hosts.SERVED_PATHS and rule.get("hostname") not in PATHS_ALONE
+]
 routed = {rule.get("hostname"): rule.get("service") for rule in by_host}
 for rule in by_host:
     host, origin = rule.get("hostname"), rule.get("originRequest")
@@ -961,7 +994,7 @@ for rule in by_host:
             refuse(f"the tunnel does not send gtr's {host} as {SERVED_AS[host]}, an Ingress's host")
     elif origin is not None:
         refuse(f"the tunnel changes how it sends {host}: {origin}")
-if set(routed) - set(SERVED_AS) != ingress_hosts or not set(SERVED_AS) <= set(routed):
+if (set(routed) - set(SERVED_AS)) | PATHS_ALONE != ingress_hosts or not set(SERVED_AS) <= set(routed):
     refuse(f"the tunnel routes {sorted(routed)}, the Ingresses serve {sorted(ingress_hosts)}"
            f" and the cutover keeps {sorted(SERVED_AS)}")
 for host in ("chug.gy", "www.chug.gy", "track-record.chug.gy", "sirdocalot.chug.gy"):

@@ -40,6 +40,15 @@ ingress:
   # the worker plane, gtr's chuggy-worker.vteng.io.
   - hostname: worker.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # the job identity issuer, the worker plane's, which gtr has not: a
+  # tenant's discovery document and key set alone, and the rest of the name
+  # 404, since its Ingress serves every path of it (README.md, "The job
+  # identity issuer"). The tenant is chuggy's `jobIdentitySafeName`.
+  - hostname: oidc.chug.gy
+    path: ^/[A-Za-z0-9._-]+/(\.well-known/openid-configuration|jwks)$
+    service: http://traefik.kube-system.svc.cluster.local:80
+  - hostname: oidc.chug.gy
+    service: http_status:404
   # the read-only registry front (../registry-public/), gtr's chuggy-registry.vteng.io.
   - hostname: registry.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
