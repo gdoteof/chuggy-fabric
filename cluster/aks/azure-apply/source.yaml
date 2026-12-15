@@ -1,8 +1,10 @@
 # `fabric-azure`: `fabric` read again, keeping only infra/azure/ and
 # cluster/aks/settings.py, what a run applies, as `fabric-release` keeps its
-# two directories (../build-system/sources.yaml). No Kustomization reads it: a
-# trigger will start a run when its artifact's digest moves, so a run starts
-# only when what it applies changed.
+# two directories (../build-system/sources.yaml). No Kustomization reads it:
+# `build-trigger` starts a run when its artifact's digest moves
+# (../build-system/runs/build-triggers), so a run starts only when what it
+# applies changed, and admission holds every run to the URL, the commit and
+# the digest it holds (admission.yaml).
 #
 # A Flux source, and not the reporter of the same name that chuggy's api
 # verifies by `chuggy-report-azure` (cluster/chuggy/chuggy-api.yaml).

@@ -1,13 +1,16 @@
 # What the `azure-apply` layer applies: the namespace a run of infra/azure
-# stands in and who it is there (platform.yaml), the one thing its account may
-# write in the cluster (settings.yaml), the source a trigger will start a run
-# from (source.yaml), and the run itself, the Task and Pipeline `apply-azure`
-# (run.yaml). A person starts one, in plan mode, from runs/apply-azure-run.yaml;
-# no trigger does yet.
+# stands in, who it is there and what `build-trigger` may do there
+# (platform.yaml), the one thing its account may write in the cluster
+# (settings.yaml), the source the trigger starts a run from (source.yaml), the
+# run itself, the Task and Pipeline `apply-azure` (run.yaml), and the
+# admission that holds every run there to runs/apply-azure-run.yaml in plan
+# mode (admission.yaml). `build-trigger` starts one after a merge that changes
+# what the source keeps, and a person may, from the same file.
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. guard.py and the scripts
 # beside it are what the run's steps run, from `apply-scripts` below, and
-# runs/apply-azure-run.yaml is a person's to create.
+# runs/apply-azure-run.yaml is what `build-system`'s `trigger-runs` carries to
+# the trigger, and a person creates.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -15,6 +18,7 @@ resources:
   - settings.yaml
   - source.yaml
   - run.yaml
+  - admission.yaml
 
 configMapGenerator:
   # What the run's steps run. No hash, because a Task is not a kind kustomize
