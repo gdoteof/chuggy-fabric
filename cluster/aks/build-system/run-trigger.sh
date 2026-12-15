@@ -1,12 +1,14 @@
 #!/bin/sh
 # Whether a run of one Pipeline or Task for one image is started now, and the
-# runs that are kept: gtr's image-trigger.sh, over KIND.
+# runs that are kept: gtr's image-trigger.sh, over KIND, with two rules a
+# line may add.
 #
 # triggers.sh runs this for each build `build-trigger` starts but chuggy's
-# release, which gtr's trigger.sh starts. Every rule is image-trigger.sh's,
-# and argued in its header: one source, at most one unfinished run of the
-# image, a run for the commit or the inputs the source holds, a failed run
-# retried after RETRY_DELAY_SECONDS, the newest KEEP_RUNS kept.
+# release, which gtr's trigger.sh starts. Every rule but the two below is
+# image-trigger.sh's, and argued in its header: one source, at most one
+# unfinished run of the image, a run for the commit or the inputs the source
+# holds, a failed run retried after RETRY_DELAY_SECONDS, the newest KEEP_RUNS
+# kept.
 #
 # KIND IS WHAT DIFFERS. A two-platform image is two pods, one a platform, so
 # its build is a PipelineRun of `build-two-platform-image`; a stage of a
@@ -14,6 +16,23 @@
 # Task or the Pipeline its runs name, read off `taskRef` or `pipelineRef`
 # accordingly. gtr's file is held to gtr's render, so this is a
 # copy rather than an edit of it.
+#
+# NO_RETRY=true IS FOR A RUN THAT MUST NOT BE REPEATED BY A TIMER. A run that
+# applies something and failed has left it partly changed, and running it
+# again unread may change it further; a build that failed only wastes the
+# minute. With it, a failed run for the commit or the inputs the source holds
+# starts nothing at any age, and a person retries by deleting that run.
+# Another commit or other inputs start a run as without it.
+#
+# WAIT_FOR_LAYER=<Kustomization> IS FOR A RUN THAT USES WHAT A LAYER APPLIES.
+# The run reads its commit from one source, and the Task and scripts it runs
+# from the cluster, which Flux applies from another reading of that commit; a
+# run started first would run the new commit with the old Task. With it,
+# nothing is started until that Kustomization in `flux-system` has
+# `status.lastAppliedRevision` the revision the source holds. The read needs
+# `get` on it, which the line that first sets this grants in triggers.yaml.
+#
+# A line that sets neither is decided as image-trigger.sh decides it.
 set -eu
 
 say() {
@@ -45,6 +64,15 @@ case $INPUTS_ANNOTATION in
   *[!A-Za-z0-9./-]*) refuse "INPUTS_ANNOTATION '$INPUTS_ANNOTATION' is not an annotation name this writes into a query" ;;
 esac
 [ "$KEEP_RUNS" -ge 1 ] || refuse "KEEP_RUNS of $KEEP_RUNS would delete the run the next comparison reads"
+NO_RETRY=${NO_RETRY:-}
+case $NO_RETRY in
+  '' | true) ;;
+  *) refuse "NO_RETRY '$NO_RETRY' is neither true nor unset" ;;
+esac
+WAIT_FOR_LAYER=${WAIT_FOR_LAYER:-}
+case $WAIT_FOR_LAYER in
+  *[!a-z0-9.-]*) refuse "WAIT_FOR_LAYER '$WAIT_FOR_LAYER' is not a Kustomization's name" ;;
+esac
 
 # The URL the source fetches, and the revision and the digest of the artifact
 # it holds, the last two empty until it holds one.
@@ -101,7 +129,22 @@ unfinished_of() {
 listed=$(list_runs)
 runs=$(of_the_image "$listed")
 
+# The revision a Kustomization in flux-system last applied, empty until it
+# has applied one.
+applied_by() {
+  kubectl --namespace flux-system get kustomizations.kustomize.toolkit.fluxcd.io "$1" \
+    --output 'jsonpath={.status.lastAppliedRevision}{"\n"}'
+}
+
 start() {
+  if [ -n "$WAIT_FOR_LAYER" ]; then
+    # An assignment of its own, as the source's read is.
+    applied=$(applied_by "$WAIT_FOR_LAYER")
+    if [ "$applied" != "$revision" ]; then
+      say "$WAIT_FOR_LAYER has applied '$applied', not $revision: nothing is started"
+      return
+    fi
+  fi
   case $url in
     *[!A-Za-z0-9:/._-]*) refuse "source address '$url' is not one this writes into a manifest" ;;
   esac
@@ -154,6 +197,8 @@ EOF
     start
   elif [ "$succeeded" = True ]; then
     say "$newest built $IMAGE at $held: nothing is started"
+  elif [ -n "$NO_RETRY" ]; then
+    say "$newest failed on $held at $decided, and is not retried: nothing is started until it is deleted"
   else
     retry_after=$(date -u -d "@$(($(date +%s) - RETRY_DELAY_SECONDS))" +%Y-%m-%dT%H:%M:%SZ)
     if awk -v decided="$decided" -v after="$retry_after" 'BEGIN { exit !(decided "" > after "") }'; then
