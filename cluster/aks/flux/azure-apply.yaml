@@ -1,0 +1,29 @@
+# What cluster/aks/azure-apply/ declares: the namespace a run that plans and
+# applies infra/azure after a merge stands in, the account it signs in to
+# Azure as, where its pods may go, the one thing that account may write in the
+# cluster, and the source a trigger will read. No run exists yet.
+#
+# A LAYER OF ITS OWN, and not part of `build-system`, so that a fault here
+# stops this layer alone and suspending it is one object.
+#
+# NO `dependsOn`. `chuggy-report-azure` is written into its namespace by the
+# `secrets` layer once this has made it.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: azure-apply
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/azure-apply
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

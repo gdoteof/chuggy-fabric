@@ -95,8 +95,9 @@ CONFINED = {
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start. Once something reads one, it is refused here until it
-# leaves.
-AHEAD = set()
+# leaves. `chuggy-report-azure` in `chuggy-apply` is mapped before the Task
+# that will report a run of infra/azure with it.
+AHEAD = {("chuggy-apply", "chuggy-report-azure")}
 WHOLE = "*"
 
 failures = []
