@@ -541,6 +541,12 @@
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
+        # And the job identity issuer: the worker plane's two variables as
+        # chuggy reads them, its keys mounted from the Secret mapped for them,
+        # https://oidc.chug.gy reaching its two documents alone, and gtr
+        # naming none of it.
+        job-identity-issuer = import ./tests/job-identity-issuer.nix { inherit pkgs; };
+
         # And its GitHub App tokens: the four gtr's host mints, minted in the
         # cluster with the host's App, installation, repository, permissions
         # and Secret, into chuggy-publish and chuggy-admit, by a minter that

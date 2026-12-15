@@ -94,9 +94,9 @@ CONFINED = {
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
-# there does not start: the job identity issuer's keys, which the worker plane
-# is to mount. Once something reads one, it is refused here until it leaves.
-AHEAD = {("chuggy", "chuggy-identity-keys")}
+# there does not start. Once something reads one, it is refused here until it
+# leaves.
+AHEAD = set()
 WHOLE = "*"
 
 failures = []

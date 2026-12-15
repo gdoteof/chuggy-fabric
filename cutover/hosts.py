@@ -24,8 +24,13 @@ MOVED = {
 # while gtr is frozen), with no vteng.io name before them.
 SITE = ["chug.gy", "www.chug.gy"]
 
+# AKS's alone, with no gtr name before it and nothing on gtr's tunnel: the job
+# identity issuer (README.md, "The job identity issuer"). A rollback deletes
+# it with the other chug.gy names gtr does not serve.
+AKS_ONLY = ["oidc.chug.gy"]
+
 # Every chug.gy name AKS serves.
-CHUG_GY = sorted(MOVED.values()) + SITE
+CHUG_GY = sorted(MOVED.values()) + SITE + AKS_ONLY
 
 # At the switch, a vteng.io name a browser or an interactive client reaches
 # answers 308 to its chug.gy name, keeping path and query, at Cloudflare's

@@ -1673,10 +1673,11 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-`chuggy-identity-keys` is new, and nothing mounts it yet: it holds the keys
-the worker plane signs a job's identity token with, which a cloud provider
-exchanges for its own credential (chuggy's
-`CHUG_WORKER_PLANE_IDENTITY_KEY_FILES`). Each key is one RSA private key in
+`chuggy-identity-keys` holds the keys the worker plane signs a job's
+identity token with, which a cloud provider exchanges for its own credential
+([The job identity issuer](#the-job-identity-issuer)). The plane is given
+them as files by chuggy's `CHUG_WORKER_PLANE_IDENTITY_KEY_FILES`, in
+`cluster/aks/flux/chuggy.yaml`. Each key is one RSA private key in
 PEM of at least 2048 bits, chuggy's `jobIdentityKeyBitsMin`, generated in the
 command that loads it, so it is never printed and never left in a file:
 
@@ -1686,7 +1687,11 @@ command that loads it, so it is never printed and never left in a file:
 
 The keys are an ordered list, of which the first signs and every one is
 published. A rotation adds the next key last, as `key-2`: its vault secret,
-its row here and in this layer, and its name in `external_secrets_reads`. It
+its row here and in this layer, its name in `external_secrets_reads`, and its
+file in the worker plane's `CHUG_WORKER_PLANE_IDENTITY_KEY_FILES` and its
+volume's `items`, which `job-identity-issuer` holds to a key of the Secret
+each. The plane reads its keys once, as it starts, so each step is
+published by the restart that change makes. It
 moves the new key first no sooner than fifteen minutes later, once those who
 verify have fetched the published keys carrying it, and drops the old one
 only after its tokens have expired, an hour after the last one it signed. As
@@ -1914,8 +1919,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two replicas
   that may not share a node, with a disruption budget keeping one, and its
   routes are `cluster/aks/tunnel/config.yaml`, enumerated as
-  `chuggy.tunnel.hostnames` is. It routes the nine chug.gy hosts
-  [chuggy on AKS](#chuggy-on-aks) lists and the four
+  `chuggy.tunnel.hostnames` is. It routes the ten chug.gy hosts
+  [chuggy on AKS](#chuggy-on-aks) lists, `oidc.chug.gy` at two paths alone
+  ([The job identity issuer](#the-job-identity-issuer)), and the four
   [gtr's services on AKS](#gtrs-services-on-aks) lists. Of gtr's names, it
   routes only those the cutover keeps serving, and `auth.vteng.io`'s token
   endpoint alone (`cutover/hosts.py`, `SERVED` and `SERVED_PATHS`), each sent
@@ -2437,6 +2443,7 @@ names and paths the cutover keeps serving (`cutover/hosts.py`):
 | `auth.chug.gy` | Hydra, the issuer | `auth.vteng.io` |
 | `grafana.chug.gy` | Grafana | `grafana.vteng.io` |
 | `headlamp.chug.gy` | Headlamp | `headlamp.vteng.io` |
+| `oidc.chug.gy` | the job identity issuer's two documents, the worker plane's ([The job identity issuer](#the-job-identity-issuer)) | none |
 
 The API's audience is `https://app.chug.gy/api` and the tool server's
 `https://mcp.chug.gy/mcp`. Kratos's session cookie is on `chug.gy`, and its
@@ -2446,11 +2453,14 @@ the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 `kratos.yaml` name to an override. Ory's UI's welcome page is a copy of gtr's
 with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
 
-**DNS.** Each of the nine is a proxied CNAME to this cluster's tunnel, by
+**DNS.** Each of the ten is a proxied CNAME to this cluster's tunnel, by
 its UUID, not its name (["Ingress"](#ingress) says why). `cutover/cloudflare.py`
 writes them by Cloudflare's API and reads them back: `rehearse` routes the
-nine and the site's `chug.gy` and `www.chug.gy`, and `switch` routes the same
+ten and the site's `chug.gy` and `www.chug.gy`, and `switch` routes the same
 and what becomes of each vteng.io name (`cutover/README.md`, "Switch").
+`oidc.chug.gy` has no vteng.io name before it (`cutover/hosts.py`,
+`AKS_ONLY`); `switch` run again after the cutover's makes it and changes
+nothing else.
 
 **Hydra's clients** are made on this cluster's Hydra, whose database is new,
 by an operator, each secret going into the vault without being printed
@@ -2577,7 +2587,7 @@ database and its vault value, and the artifacts by `cutover/claims.sh`
 
        flux resume kustomization chuggy
 
-**The smoke test**, once DNS routes the nine here and the cutover settings
+**The smoke test**, once DNS routes the nine moved names here and the cutover settings
 below are made (`cutover/README.md`, "Verify", is the whole of it): sign in at `https://app.chug.gy`, which sends the browser to
 `id.chug.gy` and GitHub and back; file a ticket; and see a member's runner
 pull its worker image through `registry.chug.gy` and take the job.
@@ -2588,12 +2598,113 @@ pull its worker image through `registry.chug.gy` and take the job.
   `https://id.chug.gy/self-service/methods/oidc/callback/github`, in place
   of `https://id.vteng.io/...`.
 - Every GitHub App webhook URL on vteng.io moves to its chug.gy host.
-- The nine CNAMEs above.
+- The CNAMEs above, `oidc.chug.gy`'s apart.
 - The AKS JWT authenticator's issuer, `https://auth.chug.gy`.
 - The Hydra clients: gtr's, restored with its database and moved to chug.gy
   by `cutover/hydra-clients.py`.
 - Anything outside configured with one of gtr's hosts in the table above is
   pointed at its chug.gy host.
+
+### The job identity issuer
+
+The worker plane on AKS is chuggy's job identity issuer: a job whose workload
+lists `chuggy.connector.<name>` is handed a token the plane signs, which a
+cloud provider exchanges for its own credential. `cluster/aks/flux/chuggy.yaml`
+gives the plane `CHUG_WORKER_PLANE_IDENTITY_ISSUER`, `https://oidc.chug.gy`,
+and `CHUG_WORKER_PLANE_IDENTITY_KEY_FILES`, the files of `chuggy-identity-keys`
+it mounts read-only. Making and rotating that key is
+[Secrets from the Key Vault](#secrets-from-the-key-vault)'s. kasofsk/chuggy's
+`deploy/rig/images/README.md` states both variables, and the plane refuses to
+start on a value breaking a rule there, so `job-identity-issuer` holds the
+render to those rules. gtr's plane is no issuer: gtr holds no key, and the same
+check refuses a gtr render naming either variable, the Secret or the host.
+
+**The address is permanent.** Each tenant's issuer is the base URL, `/` and the
+tenant: `vteng`'s is `https://oidc.chug.gy/vteng`. A tenant writes it into a
+cloud trust policy, an AWS IAM OIDC provider or a Microsoft Entra federated
+credential, which matches a token's `iss` to it exactly and fetches the keys
+from under it. Moving the base URL breaks every such policy until its tenant
+rewrites it. So the issuer is a name of its own and not `worker.chug.gy`, which
+is where harnesses call back and can move without it.
+
+**What the name answers.** AWS and Entra fetch a tenant's
+`/.well-known/openid-configuration` and the `/jwks` it names over the internet,
+from their own addresses and with no credential. The tunnel passes those two
+paths, for any tenant chuggy accepts, and answers every other path of
+`oidc.chug.gy` 404 (`cluster/aks/tunnel/config.yaml`). The Ingress cannot say as
+much: its paths are prefixes and the tenant comes first, so the worker plane's
+Ingress serves every path of `oidc.chug.gy`. A request reaching Traefik with
+that name inside the cluster therefore reaches whatever the plane serves, its
+probes and its `/v1` routes, each of which authenticates a bearer, as it would
+at `worker.chug.gy`; Traefik's Service is `ClusterIP`, so from outside only the
+tunnel reaches it. The plane answers a tenant chuggy refuses 404 and any
+other it accepts with its documents, so they say nothing of which tenants
+exist.
+
+**What in Cloudflare could stand in the way.** Nothing in this repository sets
+the chug.gy zone's security, so nothing here rules any of these out. In the
+dashboard of the second account ([infra/cloudflare/README.md](infra/cloudflare/README.md),
+"The second account"), on chug.gy, an operator checks:
+
+- **Bot Fight Mode** (Security, Bots) is off. It challenges requests it scores
+  as automated, which a provider's fetch is, across the whole zone.
+- **Security Level** is not "I'm Under Attack", which challenges every request.
+- **Browser Integrity Check** is off, or skipped for `oidc.chug.gy` by a
+  configuration rule: it may refuse a request with no or an unusual
+  User-Agent.
+- **WAF custom rules, rate limiting rules and IP access rules**: none
+  challenges or blocks `oidc.chug.gy`, a country or network rule among them,
+  which AWS's and Microsoft's addresses could fall in.
+- **Cloudflare Access** (Zero Trust, Access, Applications): no application
+  covers `oidc.chug.gy`, by its name or a wildcard.
+
+A challenge or a block answers 403, a challenge with `cf-mitigated: challenge`,
+which is what the checks below look for.
+
+**After the merge**, in order. The patches are in the `chuggy` layer's
+declaration, which Flux applies from `main`, so they act on the release
+running now; a release from before chuggy's issuer ignores the variables and
+answers the two paths 404 until the next.
+
+1. The Secret is there; the worker plane does not start without it:
+
+       kubectl --context aks -n chuggy get secret chuggy-identity-keys -o jsonpath='{.data}' | jq 'keys'
+
+   lists `key-1`. If not, [Secrets from the Key Vault](#secrets-from-the-key-vault)
+   says how the key is made and `infra/azure` applied.
+2. Flux applies the merge, and the plane restarts with the variables:
+
+       flux --context aks get kustomizations  # fabric, tunnel and chuggy Ready, at the merge commit
+       kubectl --context aks -n chuggy rollout status deploy/chuggy-worker-plane --timeout=15m
+
+   A plane refusing a variable stays unready and the one before it keeps
+   serving; `kubectl --context aks -n chuggy logs deploy/chuggy-worker-plane`
+   names the variable.
+3. The DNS record, by the switch run again (`cutover/README.md`, "Switch",
+   step 3), with `CLOUDFLARE_API_TOKEN` the Key Vault's
+   `cloudflare-token-cutover`. The dry run prints one change, `create
+   oidc.chug.gy CNAME <uuid>.cfargotunnel.com proxied`; if it prints any
+   other, stop.
+
+       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>
+       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+
+4. Wait until the name resolves to Cloudflare, a minute or so:
+
+       dig +short oidc.chug.gy
+
+5. The two documents, from a machine outside the cluster:
+
+       curl -sS -D - https://oidc.chug.gy/vteng/.well-known/openid-configuration
+       curl -sS -D - https://oidc.chug.gy/vteng/jwks
+       curl -sS -o /dev/null -w '%{http_code}\n' https://oidc.chug.gy/health/ready
+
+   The first two answer 200, `content-type: application/json` and
+   `cache-control: public, max-age=300`, with no `cf-mitigated` header; the
+   first names `"issuer":"https://oidc.chug.gy/vteng"` and
+   `"jwks_uri":"https://oidc.chug.gy/vteng/jwks"`, and the second one RSA
+   key. The third answers 404, from the tunnel. A 403 is one of the settings
+   above; a 404 on the first two, the release running predates the issuer.
 
 ### The credit milestone
 
