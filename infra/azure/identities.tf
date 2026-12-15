@@ -83,8 +83,8 @@ locals {
   # Every Key Vault secret cluster/aks/secrets/ maps into the cluster, and
   # nothing else: External Secrets reads each by its own grant, so it reaches
   # these and no other secret in the vault. A secret must exist before it can
-  # be granted, so a mapping and its value land first and the name here
-  # after.
+  # be granted, so a name here holds the vault to having its secret before
+  # infra/azure is next applied.
   external_secrets_reads = toset([
     "anthropic-api-api-key",
     "chug-gy-oidc-client-secret",
@@ -110,6 +110,7 @@ locals {
     "chuggy-postgres-credentials-selector-service-password",
     "chuggy-postgres-credentials-ticket-service-password",
     "chuggy-postgres-credentials-worker-plane-password",
+    "chuggy-report-azure-token",
     "chuggy-report-build-token",
     "chuggy-report-flux-token",
     "claude-code-oauth-token",

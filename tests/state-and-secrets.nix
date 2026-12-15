@@ -181,10 +181,11 @@ pkgs.testers.runNixOSTest {
 
     # The report tokens, each by its Secret, and every namespace a Secret is
     # wanted in. The second namespace is the one a build's pods run in.
-    tokens = ["chuggy-report-flux", "chuggy-report-build"]
+    tokens = ["chuggy-report-flux", "chuggy-report-build", "chuggy-report-azure"]
     copies = [
         ("chuggy", "chuggy-report-flux"),
         ("chuggy", "chuggy-report-build"),
+        ("chuggy", "chuggy-report-azure"),
         ("chuggy-build", "chuggy-report-build"),
     ]
     build_namespace = "${clusterStore}/chuggy-build"
