@@ -36,9 +36,14 @@ newer CLI refuses to run; a tampered one would not, so a new Terraform binary
 needs the same evidence as a provider build. Init with `-lockfile=readonly`:
 otherwise a download writes into the lock every hash the registry's checksums
 list, other platforms' included, so a lock that changes at an unchanged
-version is refused in review. An upgrade is one pull request that changes
-both files. `tests/terraform-pins.py` refuses a `versions.tf` in any shape but
-one CLI range and one exact version of each provider, anything else under
+version is refused in review. The exception is a `h1:` of a package whose
+`zh:` the lock already records, such as the linux_arm64 lines `terraform
+providers lock -platform=linux_arm64` adds at these versions: the applier
+(`cluster/aks/azure-apply`) runs on Arm nodes, and Terraform refuses a
+provider whose unpacked directory matches no `h1:`. No build is new, so no new
+evidence is owed. An upgrade is one pull request that changes both files.
+`tests/terraform-pins.py` refuses a `versions.tf` in any shape but one CLI
+range and one exact version of each provider, anything else under
 `infra/` that could change what a layer requires (an override, a `.tf.json`
 file, a module, a provider no `versions.tf` names), and a lock that differs.
 
@@ -55,6 +60,11 @@ author. While that bulletin is open, the record is the same version's lock in
 an unrelated public repository, with a time GitHub recorded before the breach:
 a pull request's merge or a push in the repository's activity. A version with
 none is not taken.
+
+The Terraform binary the applier runs is pinned in
+`cluster/aks/azure-apply/fetch-terraform.py`: 1.9.8, by the SHA-256 of each
+architecture's archive, with the two records it rests on in its header. It
+moves under the same rule and stays inside `versions.tf`'s `required_version`.
 
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the
