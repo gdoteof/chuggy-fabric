@@ -1,0 +1,33 @@
+# Keto's connection pool on AKS, named in the DSN its server reads.
+#
+# THE OPTIONS ARE IN THE POD TEMPLATE, NOT IN THE SECRET. Keto reads DSN once,
+# at start, and a change to the `keto` Secret rolls no pod. So the server's DSN
+# is composed here, by Kubernetes' `$(VAR)` expansion, from the Secret's `dsn`
+# (../secrets/ory.yaml, whose query is `sslmode=require`) and the options after
+# it: changing them changes the template and rolls the pods, and no pod can
+# start between that and External Secrets rewriting anything. The `migrate`
+# init container's DSN is the Secret's as it is.
+#
+# The `test` operations refuse a gtr Deployment whose server is not the first
+# container, or whose DSN is not the first variable it is given, rather than
+# replacing another.
+- { op: test, path: /spec/template/spec/containers/0/name, value: keto }
+- { op: test, path: /spec/template/spec/containers/0/env/0/name, value: DSN }
+- { op: test, path: /spec/template/spec/containers/0/env/0/valueFrom/secretKeyRef, value: { name: keto, key: dsn } }
+- op: replace
+  path: /spec/template/spec/containers/0/env/0
+  value:
+    # Keto with no pool options keeps as many idle connections as its node has
+    # CPUs, fewer than one check's subchecks hold at once, so it closes most of
+    # what it opens as each burst ends; these let it keep every one. Hydra's and
+    # Kratos's servers keep what they open at the defaults, so their DSNs name
+    # none.
+    name: DSN
+    value: $(SECRET_DSN)&max_conns=10&max_idle_conns=10
+# Before DSN, which is all `$(SECRET_DSN)` can be expanded from.
+- op: add
+  path: /spec/template/spec/containers/0/env/0
+  value:
+    name: SECRET_DSN
+    valueFrom:
+      secretKeyRef: { name: keto, key: dsn }
