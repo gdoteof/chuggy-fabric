@@ -126,6 +126,7 @@
       releasePipeline = import ./tests/release-pipeline.nix { inherit pkgs; };
       releaseTrigger = import ./tests/release-trigger.nix { inherit pkgs; };
       imageTrigger = import ./tests/image-trigger.nix { inherit pkgs; };
+      runTrigger = import ./tests/run-trigger.nix { inherit pkgs; };
       releasePublish = import ./tests/release-publish.nix { inherit pkgs; };
       admitWorker = import ./tests/admit-worker.nix { inherit pkgs; };
       workerAdmit = import ./tests/worker-admit.nix { inherit pkgs; };
@@ -617,6 +618,12 @@
         # commit its source holds, and of the worker image triggers, which
         # build at the digest of the inputs theirs holds.
         image-trigger = imageTrigger;
+
+        # And AKS's copy of it, run-trigger.sh, run as a line of its trigger
+        # list: the rules a line may add, that a failed run is not retried
+        # and that nothing starts before a layer has applied the commit, and
+        # that a line setting neither is decided as before.
+        run-trigger = runTrigger;
 
         # And what a run publishes: the overlay over this repository's own two
         # release directories, what it may change and must, and the version
