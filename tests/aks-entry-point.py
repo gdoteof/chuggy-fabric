@@ -73,7 +73,7 @@ per zone, each with a disruption budget; the api, the ticket service, the
 finalizer and the worker plane run one each, mounting `chuggy-artifacts`, a
 ReadWriteOnce claim on a zone-redundant class that is retained, and are
 required onto one node, which is all one disk attaches to. Nothing
-claims ReadWriteMany. Hydra and Kratos are told every URL gtr's files give
+claims ReadWriteMany. Hydra and Kratos are told every value gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
 path, and Kratos's session cookie is chug.gy's. No Ingress on AKS names a
 vteng.io host.
@@ -147,6 +147,7 @@ HOSTS = [
     ("https://auth.vteng.io", "https://auth.chug.gy"),
     ("https://mcp.vteng.io", "https://mcp.chug.gy"),
     ("https://id.vteng.io", "https://id.chug.gy"),
+    ("id.vteng.io", "id.chug.gy"),
 ]
 GTR_POSTGRES = "postgres.chuggy.svc.cluster.local"
 
@@ -841,7 +842,7 @@ for layer, rendered_layer in documents.items():
         if named != wanted:
             refuse(f"layer {layer}: {name(document)} is ranked by the priority class {named}, not {wanted}")
 
-# Ory on chug.gy: each URL gtr's Hydra and Kratos files give that names a host
+# Ory on chug.gy: each value gtr's Hydra and Kratos files give that names a host
 # is told again by the variable Ory reads for that path, made chug.gy's.
 
 
