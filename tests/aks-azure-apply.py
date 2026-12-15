@@ -37,6 +37,41 @@ repository and branch ../cluster/aks/bootstrap.yaml's `fabric` reads, keeps
 /infra/azure/ and /cluster/aks/settings.py and nothing else, and no
 Kustomization reads it.
 
+THE RUN IS SEVEN STEPS IN ONE POD, AND THE GUARD A GATE. The Task
+`apply-azure` runs fetch, terraform, plan, guard, apply, render and settings,
+in that order, each by `command:` naming its script in `apply-scripts`,
+never by `script:`, with no `onError` and no relative `workingDir`. Every
+image is named by digest: `fetch` publish-release's fetch image, `settings`
+the triggers' alpine/k8s, and the five between them the Python image. Every
+step has the one security context publish-release's steps have.
+
+AZURE'S TOKEN REACHES PLAN AND APPLY, THE API'S REACHES SETTINGS. The Task is
+labelled for the webhook, and `skip-containers` names `prepare` and every
+`step-<name>` but `step-plan` and `step-apply`. No volume of the layer's
+Tasks projects a service account token but the one `settings` alone mounts,
+at the path kubectl reads in a pod, beside `kube-root-ca.crt`'s `ca.crt` and
+the namespace. The Task carries `safe-to-evict: "false"`.
+
+WHAT HOLDS A SECRET IS IN MEMORY. Every SOURCE_DIR and WORK_DIR a step is
+given lies on a `medium: Memory` volume of 512Mi that step mounts; `fetch`
+writes to SOURCE_DIR; and plan and apply are given ARM_SUBSCRIPTION_ID as
+`${SUBSCRIPTION_ID}`, apply MODE from the param.
+
+THE SCRIPTS ARE THE TREE'S. `apply-scripts` carries exactly the ten files the
+steps run, each as the tree has it, unhashed and unsubstituted. The Task's
+volume puts environment.sh beside plan.sh and apply.sh, and settings.py in
+the parent of guard.py's and render.sh's directory, where they find it.
+
+THE PIPELINE RUNS IT ONCE AND REPORTS IT. `apply-azure` has one task, `apply`,
+with no `retries`, and a `finally` reporting `$(params.mode)-azure
+$(tasks.apply.status)` at the run's commit through `report-actions`, which
+reads `chuggy-report-azure`.
+
+A PERSON'S RUN IS IN PLAN MODE. runs/apply-azure-run.yaml, which the layer
+does not render, starts `apply-azure` with run-trigger.sh's two placeholders
+and `mode: plan`, as `azure-applier` with no API token, on the `core` pool
+with no toleration, under timeouts of 3h30m, 3h10m and 15m.
+
 WHAT THIS CANNOT SEE: that Azure honours the token-expiration annotation;
 that the identity's federated subject is this account, which is the account
 layer's to state (chuggy-ai/chuggy-azure); and a binding a HelmRelease
@@ -45,6 +80,8 @@ renders, which `kubectl kustomize` never shows.
 
 import importlib.util
 import ipaddress
+import posixpath
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -263,8 +300,276 @@ for document in declared + everything:
     if document.get("kind") == "Kustomization" and ((document.get("spec") or {}).get("sourceRef") or {}).get("name") == SOURCE:
         refuse(f"Kustomization {document['metadata'].get('name')} reads {SOURCE}, which a trigger reads alone")
 
+# --- the run ----------------------------------------------------------------
+
+TASK = "apply-azure"
+STEPS = ["fetch", "terraform", "plan", "guard", "apply", "render", "settings"]
+WITH_AZURE = {"plan", "apply"}
+STEP_SCRIPTS = {
+    "fetch": "fetch.sh",
+    "terraform": "fetch-terraform.py",
+    "plan": "plan.sh",
+    "guard": "guard.py",
+    "apply": "apply.sh",
+    "render": "render.sh",
+    "settings": "settings.sh",
+}
+SCRIPTS = "apply-scripts"
+SCRIPT_FILES = {
+    "fetch.sh": "cluster/build-system/fetch.sh",
+    "report.sh": "cluster/build-system/report.sh",
+    "fetch-terraform.py": "cluster/aks/azure-apply/fetch-terraform.py",
+    "plan.sh": "cluster/aks/azure-apply/plan.sh",
+    "guard.py": "cluster/aks/azure-apply/guard.py",
+    "apply.sh": "cluster/aks/azure-apply/apply.sh",
+    "render.sh": "cluster/aks/azure-apply/render.sh",
+    "settings.sh": "cluster/aks/azure-apply/settings.sh",
+    "environment.sh": "cluster/aks/azure-apply/environment.sh",
+    "settings.py": "cluster/aks/settings.py",
+}
+PYTHON = "python:3.15.3-slim-trixie@"
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+KUBE_API = "/var/run/secrets/kubernetes.io/serviceaccount"
+REPORT_SECRET = "chuggy-report-azure"
+STATUSES = "$(params.mode)-azure $(tasks.apply.status)"
+RUN_FILE = AKS / LAYER / "runs" / "apply-azure-run.yaml"
+RUN_PARAMS = [
+    {"name": "url", "value": "@source-url@"},
+    {"name": "commit", "value": "@source-commit@"},
+    {"name": "mode", "value": "plan"},
+]
+TIMEOUTS = {"pipeline": "3h30m0s", "tasks": "3h10m0s", "finally": "15m0s"}
+CORE = {"chuggy.dev/durable": "true", "kubernetes.io/os": "linux", "kubernetes.io/arch": "arm64"}
+
+
+def env_of(step):
+    return {e.get("name"): e.get("value") for e in step.get("env") or []}
+
+
+def mounts_of(step):
+    return {m.get("mountPath"): m.get("name") for m in step.get("volumeMounts") or []}
+
+
+def volume_under(step, path, volumes):
+    """The volume `step` reaches `path` through, by its deepest mount."""
+    best = None
+    for mount, name in mounts_of(step).items():
+        if isinstance(mount, str) and (path == mount or path.startswith(mount.rstrip("/") + "/")):
+            if best is None or len(mount) > len(best[0]):
+                best = (mount, name)
+    return volumes.get(best[1]) if best else None
+
+
+build_system = layers.get("build-system", (None, []))[1]
+publish_release = next((d for d in build_system if key(d) == ("Task", "chuggy-publish", "publish-release")), None)
+if publish_release is None:
+    refuse("the build-system layer renders no Task chuggy-publish/publish-release to hold the steps to")
+    contexts, fetch_image = [], None
+else:
+    their_steps = (publish_release.get("spec") or {}).get("steps") or []
+    contexts = [s.get("securityContext") for s in their_steps]
+    fetch_image = next((s.get("image") for s in their_steps if s.get("name") == "fetch"), None)
+    if not contexts or any(c != contexts[0] for c in contexts):
+        refuse("publish-release's steps do not share one security context to hold these to")
+kubectl_images = {
+    c.get("image")
+    for d in build_system
+    if d.get("kind") == "CronJob"
+    for c in ((((d.get("spec") or {}).get("jobTemplate") or {}).get("spec") or {}).get("template") or {}).get("spec", {}).get("containers") or []
+    if str(c.get("image", "")).startswith("alpine/k8s:")
+}
+if len(kubectl_images) != 1:
+    refuse(f"the triggers run {sorted(kubectl_images)} as their alpine/k8s image, not one")
+
+task = objects.get(("Task", NAMESPACE, TASK))
+configmap = objects.get(("ConfigMap", NAMESPACE, SCRIPTS))
+if task is None:
+    refuse(f"layer {LAYER} declares no Task {NAMESPACE}/{TASK}")
+else:
+    metadata = task.get("metadata") or {}
+    spec = task.get("spec") or {}
+    steps = spec.get("steps") or []
+    volumes = {v.get("name"): v for v in spec.get("volumes") or []}
+    names = [s.get("name") for s in steps]
+    if names != STEPS:
+        refuse(f"Task {TASK} runs the steps {names}, not {STEPS}")
+    if spec.get("sidecars") or spec.get("stepTemplate"):
+        refuse(f"Task {TASK} has sidecars or a stepTemplate, which the steps here are not held to")
+    if (metadata.get("labels") or {}).get("azure.workload.identity/use") != "true":
+        refuse(f"Task {TASK} is not labelled azure.workload.identity/use: \"true\"")
+    task_annotations = metadata.get("annotations") or {}
+    if task_annotations.get("cluster-autoscaler.kubernetes.io/safe-to-evict") != "false":
+        refuse(f"Task {TASK} does not carry cluster-autoscaler.kubernetes.io/safe-to-evict: \"false\"")
+    skipped = task_annotations.get("azure.workload.identity/skip-containers", "").split(";")
+    wanted = ["prepare"] + [f"step-{n}" for n in names if n not in WITH_AZURE]
+    if sorted(skipped) != sorted(wanted) or len(set(skipped)) != len(skipped):
+        refuse(f"Task {TASK} keeps Azure's token from {skipped}, not {wanted}")
+
+    tokens = [
+        name for name, volume in volumes.items()
+        if any("serviceAccountToken" in source for source in ((volume.get("projected") or {}).get("sources") or []))
+    ]
+    if len(tokens) != 1:
+        refuse(f"Task {TASK} projects a service account token in {tokens}, not one volume")
+    else:
+        sources = volumes[tokens[0]]["projected"]["sources"]
+        expected_sources = [
+            {"serviceAccountToken": {"path": "token"}},
+            {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}},
+            {"downwardAPI": {"items": [{"path": "namespace", "fieldRef": {"fieldPath": "metadata.namespace"}}]}},
+        ]
+        if sources != expected_sources:
+            refuse(f"Task {TASK}'s volume {tokens[0]} projects {sources}, not the token, ca.crt and namespace alone")
+        holders = [s.get("name") for s in steps if tokens[0] in mounts_of(s).values()]
+        if holders != ["settings"]:
+            refuse(f"the API token is mounted by {holders}, not by `settings` alone")
+        settings_step = next((s for s in steps if s.get("name") == "settings"), {})
+        if mounts_of(settings_step).get(KUBE_API) != tokens[0]:
+            refuse(f"`settings` does not mount the API token at {KUBE_API}")
+
+    scripts_volume = next(
+        (v for v in volumes.values() if (v.get("configMap") or {}).get("name") == SCRIPTS), None
+    )
+    items = {}
+    if scripts_volume is None:
+        refuse(f"Task {TASK} mounts no volume of ConfigMap {SCRIPTS}")
+    else:
+        items = {i.get("key"): i.get("path") for i in scripts_volume["configMap"].get("items") or []}
+        azure_apply = [k for k, f in SCRIPT_FILES.items() if f.startswith(f"cluster/aks/{LAYER}/")]
+        directories = {posixpath.dirname(items.get(k) or "") for k in azure_apply}
+        if any(k not in items for k in azure_apply) or len(directories) != 1:
+            refuse(f"Task {TASK} does not put {sorted(azure_apply)} in one directory: {items}")
+        guard_path = items.get("guard.py") or ""
+        where = posixpath.join(posixpath.dirname(posixpath.dirname(guard_path)), "settings.py")
+        if items.get("settings.py") != where:
+            refuse(f"Task {TASK} puts settings.py at {items.get('settings.py')}, not {where}, where guard.py and render.sh look")
+
+    python_images = set()
+    for step in steps:
+        name = step.get("name")
+        where = f"step {name} of Task {TASK}"
+        image = str(step.get("image", ""))
+        if not DIGEST.search(image):
+            refuse(f"{where} runs {image}, not an image by digest")
+        if name in {"terraform", "plan", "guard", "apply", "render"}:
+            python_images.add(image)
+            if not image.startswith(PYTHON):
+                refuse(f"{where} runs {image}, not {PYTHON}")
+        elif name == "fetch" and image != fetch_image:
+            refuse(f"{where} runs {image}, not publish-release's fetch image {fetch_image}")
+        elif name == "settings" and image not in kubectl_images:
+            refuse(f"{where} runs {image}, not the triggers' {sorted(kubectl_images)}")
+        if contexts and step.get("securityContext") != contexts[0]:
+            refuse(f"{where} has the security context {step.get('securityContext')}, not publish-release's")
+        for field in ("script", "onError", "args"):
+            if field in step:
+                refuse(f"{where} sets `{field}`")
+        working = step.get("workingDir")
+        if working is not None and not str(working).startswith("/"):
+            refuse(f"{where} sets a relative workingDir, which adds an init container the webhook would give Azure's token")
+        command = step.get("command") or []
+        scripts_mount = next((m for m, v in mounts_of(step).items() if v == (scripts_volume or {}).get("name")), None)
+        script = STEP_SCRIPTS.get(name)
+        if script is None or scripts_mount is None or f"{scripts_mount}/{items.get(script)}" not in command:
+            refuse(f"{where} does not run {script} from {SCRIPTS} by `command:`: {command}")
+        env = env_of(step)
+        for variable in ("SOURCE_DIR", "WORK_DIR"):
+            if variable in env:
+                volume = volume_under(step, str(env[variable]), volumes) or {}
+                if (volume.get("emptyDir") or {}) != {"medium": "Memory", "sizeLimit": "512Mi"}:
+                    refuse(f"{where} has {variable} at {env[variable]}, not on a memory volume of 512Mi")
+        if name in WITH_AZURE and env.get("ARM_SUBSCRIPTION_ID") != "${SUBSCRIPTION_ID}":
+            refuse(f"{where} is not given ARM_SUBSCRIPTION_ID as ${{SUBSCRIPTION_ID}}")
+        if name == "apply" and env.get("MODE") != "$(params.mode)":
+            refuse(f"{where} is not given MODE from the param")
+        if name == "fetch":
+            sources = {env_of(s).get("SOURCE_DIR") for s in steps if "SOURCE_DIR" in env_of(s)}
+            if (env.get("URL"), env.get("COMMIT")) != ("$(params.url)", "$(params.commit)") or sources != {env.get("DIRECTORY")}:
+                refuse(f"{where} does not fetch the params' commit into SOURCE_DIR")
+            if (volume_under(step, str(env.get("DIRECTORY")), volumes) or {}).get("emptyDir", {}).get("medium") != "Memory":
+                refuse(f"{where} fetches outside the memory volume")
+    if len(python_images) > 1:
+        refuse(f"Task {TASK}'s Python steps run {sorted(python_images)}, not one image")
+
+if configmap is None:
+    refuse(f"layer {LAYER} declares no ConfigMap {NAMESPACE}/{SCRIPTS}, unhashed")
+else:
+    data = configmap.get("data") or {}
+    if set(data) != set(SCRIPT_FILES):
+        refuse(f"ConfigMap {SCRIPTS} carries {sorted(data)}, not {sorted(SCRIPT_FILES)}")
+    for name, path in SCRIPT_FILES.items():
+        if name in data and data[name] != (ROOT / path).read_text():
+            refuse(f"ConfigMap {SCRIPTS}'s {name} is not {path}")
+    if ((configmap.get("metadata") or {}).get("annotations") or {}).get("kustomize.toolkit.fluxcd.io/substitute") != "disabled":
+        refuse(f"ConfigMap {SCRIPTS} is substituted by Flux")
+
+report = objects.get(("Task", NAMESPACE, "report-actions"))
+if report is None:
+    refuse(f"layer {LAYER} declares no Task {NAMESPACE}/report-actions")
+elif not any(
+    (v.get("secret") or {}).get("secretName") == REPORT_SECRET for v in (report.get("spec") or {}).get("volumes") or []
+):
+    refuse(f"Task report-actions does not read the Secret {REPORT_SECRET}")
+
+pipeline = objects.get(("Pipeline", NAMESPACE, TASK))
+if pipeline is None:
+    refuse(f"layer {LAYER} declares no Pipeline {NAMESPACE}/{TASK}")
+else:
+    spec = pipeline.get("spec") or {}
+    tasks = spec.get("tasks") or []
+    if [(t.get("name"), (t.get("taskRef") or {}).get("name")) for t in tasks] != [("apply", TASK)]:
+        refuse(f"Pipeline {TASK} runs {[t.get('name') for t in tasks]}, not `apply` of Task {TASK} alone")
+    for t in tasks:
+        if t.get("retries"):
+            refuse(f"Pipeline {TASK}'s task {t.get('name')} is retried")
+    final = spec.get("finally") or []
+    params = {p.get("name"): p.get("value") for p in (final[0].get("params") or [])} if len(final) == 1 else {}
+    if (
+        len(final) != 1
+        or (final[0].get("taskRef") or {}).get("name") != "report-actions"
+        or str(params.get("statuses", "")).strip() != STATUSES
+        or params.get("commit") != "$(params.commit)"
+    ):
+        refuse(f"Pipeline {TASK}'s finally does not report `{STATUSES}` at the run's commit alone")
+    if {p.get("name") for p in spec.get("params") or []} != {"url", "commit", "mode"}:
+        refuse(f"Pipeline {TASK} does not take url, commit and mode")
+
+for document in layer:
+    if document.get("kind") in ("PipelineRun", "TaskRun"):
+        refuse(f"layer {LAYER} renders a {document['kind']}, which is a person's or a trigger's to create")
+
+try:
+    run = [d for d in yaml.safe_load_all(RUN_FILE.read_text()) if d]
+except (OSError, yaml.YAMLError) as error:
+    refuse(f"{RUN_FILE.relative_to(ROOT)} cannot be read: {error}")
+    run = []
+if len(run) != 1:
+    refuse(f"{RUN_FILE.relative_to(ROOT)} holds {len(run)} documents, not one PipelineRun")
+else:
+    run = run[0]
+    metadata, spec = run.get("metadata") or {}, run.get("spec") or {}
+    template = spec.get("taskRunTemplate") or {}
+    pod = template.get("podTemplate") or {}
+    where = RUN_FILE.relative_to(ROOT)
+    if (run.get("kind"), metadata.get("generateName"), metadata.get("namespace")) != ("PipelineRun", "apply-azure-", NAMESPACE):
+        refuse(f"{where} is not a PipelineRun generated as apply-azure- in {NAMESPACE}")
+    if (spec.get("pipelineRef") or {}) != {"name": TASK}:
+        refuse(f"{where} does not run Pipeline {TASK}")
+    if spec.get("params") != RUN_PARAMS:
+        refuse(f"{where} has the params {spec.get('params')}, not {RUN_PARAMS}")
+    if spec.get("timeouts") != TIMEOUTS:
+        refuse(f"{where} has the timeouts {spec.get('timeouts')}, not {TIMEOUTS}")
+    if template.get("serviceAccountName") != ACCOUNT:
+        refuse(f"{where} does not run as {ACCOUNT}")
+    if pod.get("automountServiceAccountToken") is not False:
+        refuse(f"{where}'s pods may mount an API token")
+    if pod.get("nodeSelector") != CORE or pod.get("tolerations"):
+        refuse(f"{where} selects {pod.get('nodeSelector')} with {pod.get('tolerations')}, not the core pool {CORE} untolerated")
+    if spec.get("taskRunSpecs"):
+        refuse(f"{where} gives a task its own pod template")
+
 for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else")
+print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it")

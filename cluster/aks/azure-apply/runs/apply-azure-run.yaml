@@ -1,0 +1,39 @@
+# A run of infra/azure in plan mode, which a person starts: write the fabric's
+# URL and the full hash of main's tip for @source-url@ and @source-commit@,
+# the placeholders run-trigger.sh writes, and create it in `chuggy-apply`
+# (README.md, "Applying `infra/azure` after a merge"). NOT APPLIED.
+#
+# The tasks' 3h10m are the 165 minutes plan.sh and apply.sh allow their two
+# Terraform commands and room for the fetch, the download, `init`, `show` and
+# `output`, which nothing bounds; the report has its own 15m. A task that
+# times out has its pod deleted, and Terraform 30 seconds.
+#
+# On the `core` pool, with no toleration: guard.py refuses any change to the
+# cluster, so a run never plans away the node it is on.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: apply-azure-
+  namespace: chuggy-apply
+spec:
+  pipelineRef:
+    name: apply-azure
+  params:
+  - name: url
+    value: "@source-url@"
+  - name: commit
+    value: "@source-commit@"
+  - name: mode
+    value: plan
+  timeouts:
+    pipeline: 3h30m0s
+    tasks: 3h10m0s
+    finally: 15m0s
+  taskRunTemplate:
+    serviceAccountName: azure-applier
+    podTemplate:
+      automountServiceAccountToken: false
+      nodeSelector:
+        chuggy.dev/durable: "true"
+        kubernetes.io/os: linux
+        kubernetes.io/arch: arm64
