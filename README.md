@@ -3083,7 +3083,13 @@ Tekton's controller creates it, and a TaskRun's `mode` is `plan`.
 `tests/aks-azure-apply.py` refuses a binding in any layer that grants more
 than a read in `chuggy-apply` but `build-trigger`'s and Tekton's controller's:
 writing the Task, the Pipeline or `apply-scripts`, or a token for
-`azure-applier`, is acting as the applier as surely as a run is.
+`azure-applier`, is acting as the applier as surely as a run is. Three others
+are exempt for what the check holds of each: the token minter's, whose
+writes its admission policy holds to named `Opaque` Secrets, none in
+`chuggy-apply`; Tekton's events controller's, writing `events` alone; and
+Tekton's resolvers', writing `resolutionrequests` alone, which a run naming
+its Pipeline never makes. It cannot see AKS's own bindings, Flux's
+`cluster-reconciler-flux-system` or the kube-system controllers'.
 
 ### Bootstrap
 

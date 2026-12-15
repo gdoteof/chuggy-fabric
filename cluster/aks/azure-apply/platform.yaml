@@ -27,9 +27,10 @@
 # with runs: list, create and delete PipelineRuns, and nothing else. Here,
 # beside the namespace, and not in `build-system`, whose apply must not fail
 # for want of this layer's namespace. Every other binding anywhere grants no
-# more than a read here (tests/aks-azure-apply.py): writing a run, the Task,
-# the Pipeline or `apply-scripts`, or a token for `azure-applier`, is acting
-# as the applier. What `create` creates is admission's (admission.yaml).
+# more than a read here but Tekton's and the token minter's, each held to
+# what it writes (tests/aks-azure-apply.py): writing a run, the Task, the
+# Pipeline or `apply-scripts`, or a token for `azure-applier`, is acting as
+# the applier. What `create` creates is admission's (admission.yaml).
 ---
 apiVersion: v1
 kind: Namespace

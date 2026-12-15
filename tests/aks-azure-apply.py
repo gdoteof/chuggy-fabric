@@ -87,6 +87,13 @@ other binding grants a verb but get, list and watch on anything in
 impersonation are verbs on `serviceaccounts` there, but Tekton's
 controller's two ClusterRoles bound to its account: writing the Task, the
 Pipeline or `apply-scripts` is the applier's identity as surely as a run is.
+Three ClusterRoleBindings are exempt by name, each for what this holds of it:
+`github-app-token-minter`, which writes Secrets alone, every write of its
+account held by `github-app-token-minter-writes-its-tokens`, bound to deny,
+to named Secrets none of them in `chuggy-apply`, and `Opaque`, so never a
+token Secret of `azure-applier`; `tekton-events-controller-cluster-access`,
+writing `events` alone; and `tekton-pipelines-resolvers`, writing
+`resolutionrequests` alone, which a `pipelineRef` by name never makes.
 A ClusterRoleBinding reaches every namespace; a rule reaches `chuggy-apply`
 unless every resource it names is cluster-scoped. A binding to a role no
 layer renders grants everything but `view`'s, which reads: `edit` and
@@ -722,8 +729,77 @@ def writes(rules):
     return [rule for rule in rules if set(rule.get("verbs") or []) - READS]
 
 
+def writes_alone(group, resource):
+    """That every write granted is of the resource, or its status, in the
+    group."""
+    def held(granted, subjects):
+        others = [
+            rule for rule in granted
+            if rule.get("apiGroups") != [group]
+            or any(r not in (resource, f"{resource}/status") for r in rule.get("resources") or [])
+        ]
+        return [f"writes {others}, not {resource} alone"] if others else []
+    return held
+
+
+MINTER_POLICY = "github-app-token-minter-writes-its-tokens"
+
+
+def minter_held(granted, subjects):
+    """That the minter writes Secrets alone, and that its policy holds every
+    write of its account to named Secrets, none here, and Opaque."""
+    reasons = []
+    if any(rule.get("apiGroups") != [""] or rule.get("resources") != ["secrets"] for rule in granted):
+        reasons.append(f"writes {granted}, not Secrets alone")
+    if len(subjects) != 1 or subjects[0][0] != "ServiceAccount":
+        return reasons + [f"binds {subjects}, not one account"]
+    user = f"system:serviceaccount:{subjects[0][1]}:{subjects[0][2]}"
+    policy = next((d for d in everything if key(d) == ("ValidatingAdmissionPolicy", None, MINTER_POLICY)), None)
+    found = [
+        d for d in everything
+        if d.get("kind") == "ValidatingAdmissionPolicyBinding" and (d.get("spec") or {}).get("policyName") == MINTER_POLICY
+    ]
+    if len(found) != 1 or (found[0].get("spec") or {}) != {"policyName": MINTER_POLICY, "validationActions": ["Deny"]}:
+        reasons.append(f"{MINTER_POLICY} is not bound once, denying, everywhere it matches")
+    if policy is None:
+        return reasons + [f"no layer renders {MINTER_POLICY}"]
+    spec = policy.get("spec") or {}
+    constraints = spec.get("matchConstraints") or {}
+    matched = [
+        rule for rule in constraints.get("resourceRules") or []
+        if rule.get("apiGroups") == [""] and rule.get("resources") == ["secrets"]
+        and {"CREATE", "UPDATE"} <= set(rule.get("operations") or [])
+    ]
+    if spec.get("failurePolicy") != "Fail" or not matched or set(constraints) - {"resourceRules"}:
+        reasons.append(f"{MINTER_POLICY} does not fail closed on every create and update of a Secret")
+    conditions = [c.get("expression", "").strip() for c in spec.get("matchConditions") or []]
+    if conditions != [f'request.userInfo.username == "{user}"']:
+        reasons.append(f"{MINTER_POLICY} matches {conditions}, not the writes of {user}")
+    validations = [" ".join(v.get("expression", "").split()) for v in spec.get("validations") or []]
+    names = [
+        re.findall(r'"([^"/]+)/([^"]+)"', v) for v in validations
+        if "request.namespace" in v and "object.metadata.name" in v
+    ]
+    if len(names) != 1 or not names[0]:
+        reasons.append(f"{MINTER_POLICY} does not hold the minter to named Secrets")
+    elif any(namespace == NAMESPACE for namespace, _ in names[0]):
+        reasons.append(f"{MINTER_POLICY} lets the minter write {[n for ns, n in names[0] if ns == NAMESPACE]} in {NAMESPACE}")
+    if 'object.type == "Opaque"' not in validations:
+        reasons.append(f"{MINTER_POLICY} does not hold a Secret the minter writes to Opaque")
+    return reasons
+
+
+# Bindings that write where `chuggy-apply` is, each exempt for what this holds
+# of it: none writes what a run of infra/azure is, or acts as `azure-applier`.
+EXEMPT = {
+    "github-app-token-minter": minter_held,
+    "tekton-events-controller-cluster-access": writes_alone("", "events"),
+    # A `pipelineRef` by name makes no ResolutionRequest.
+    "tekton-pipelines-resolvers": writes_alone("resolution.tekton.dev", "resolutionrequests"),
+}
+
 bindings = [d for d in everything if d.get("kind") in ("RoleBinding", "ClusterRoleBinding")]
-headlamp = [d for d in everything if d.get("kind") == "HelmRelease" and ((d.get("spec") or {}).get("chart") or {}).get("spec", {}).get("chart") == "headlamp"]
+headlamp =[d for d in everything if d.get("kind") == "HelmRelease" and ((d.get("spec") or {}).get("chart") or {}).get("spec", {}).get("chart") == "headlamp"]
 if len(headlamp) != 1:
     refuse(f"the AKS layers release headlamp {len(headlamp)} times, not once")
 elif (((headlamp[0].get("spec") or {}).get("values") or {}).get("clusterRoleBinding") or {}).get("create") is not False:
@@ -754,6 +830,10 @@ for binding in bindings:
     if binding["kind"] == "RoleBinding" and metadata.get("name") == "build-trigger-runs" and reference == ("Role", NAMESPACE, "build-trigger-runs"):
         continue
     if binding["kind"] == "ClusterRoleBinding" and reference[2] in CONTROLLER_ROLES and controller_account and subjects == [controller_account]:
+        continue
+    if binding["kind"] == "ClusterRoleBinding" and metadata.get("name") in EXEMPT:
+        for reason in EXEMPT[metadata["name"]](granted, subjects):
+            refuse(f"{where} is exempt for what it writes, and {reason}")
         continue
     refuse(f"{where} grants {subjects} more than a read in {NAMESPACE}: {granted}")
 
