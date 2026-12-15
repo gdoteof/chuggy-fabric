@@ -45,8 +45,8 @@ layer renders it, holding a commit and a digest set through the status
 subresource. The run file is written from it as run-trigger.sh writes it:
   - created as `build-trigger`, it is admitted;
   - with `mode: apply`, another commit, another URL or another digest, a
-    `pipelineSpec` for its `pipelineRef`, or without its annotation, it is
-    refused;
+    `pipelineSpec` for its `pipelineRef`, `taskRunSpecs` beside its spec, or
+    without its annotation, it is refused;
   - a pod there from Tekton's controller is admitted, and from an
     administrator refused; a TaskRun from the controller in plan mode is
     admitted, and from an administrator, or from the controller with
@@ -433,6 +433,11 @@ def azure_runs(kubectl):
         found["spec"]["pipelineSpec"] = {"tasks": [{"name": "apply", "taskRef": {"name": "apply-azure"}}]}
         return found
 
+    def task_run_specs():
+        found = run()
+        found["spec"]["taskRunSpecs"] = [{"pipelineTaskName": "apply", "serviceAccountName": "default"}]
+        return found
+
     def unannotated():
         found = run()
         del found["metadata"]["annotations"]
@@ -473,6 +478,7 @@ def azure_runs(kubectl):
                         "the run file at another URL"),
         lambda: refused(run(digest="sha256:" + "e" * 64), BUILD_TRIGGER, "source", "the run file for other inputs"),
         lambda: refused(own_pipeline(), BUILD_TRIGGER, "spec", "the run file with a pipelineSpec for its pipelineRef"),
+        lambda: refused(task_run_specs(), BUILD_TRIGGER, "spec", "the run file with taskRunSpecs beside its spec"),
         lambda: refused(unannotated(), BUILD_TRIGGER, "annotation", "the run file without its annotation"),
         lambda: admitted(pod(), controller, "a pod in chuggy-apply from Tekton's controller"),
         lambda: refused(pod(), "admin", "creator", "a pod in chuggy-apply from an administrator"),
