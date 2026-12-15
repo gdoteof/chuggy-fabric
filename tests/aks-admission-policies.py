@@ -37,14 +37,33 @@ dry run, made as the account it names by impersonation:
 A policy takes effect a moment after it is created, so each check is retried
 until it holds or a minute passes.
 
+THE POLICIES OF `chuggy-apply` ARE RUN TOO (cluster/aks/azure-apply/
+admission.yaml), over Tekton's CRDs from the vendored release and Flux's
+GitRepository's from cluster/flux-system/gotk-components.yaml, each installed
+and `Established` before any policy is created, and `fabric-azure` as the
+layer renders it, holding a commit and a digest set through the status
+subresource. The run file is written from it as run-trigger.sh writes it:
+  - created as `build-trigger`, it is admitted;
+  - with `mode: apply`, another commit, another URL or another digest, a
+    `pipelineSpec` for its `pipelineRef`, or without its annotation, it is
+    refused;
+  - a pod there from Tekton's controller is admitted, and from an
+    administrator refused; a TaskRun from the controller in plan mode is
+    admitted, and from an administrator, or from the controller with
+    `mode: apply`, refused.
+Each refusal is held to its own rule's message, read off the policy: a
+policy whose param does not resolve refuses everything, and a refusal for
+that reason would otherwise pass for any of these.
+
 A LAYER WITH NO POLICY IS A RUN THAT DID NOT HAPPEN. The layers declare
 policies today; a render that finds none has stopped reading them, and that is
 refused rather than passed.
 
 WHAT THIS CANNOT SEE: policies a HelmRelease's chart renders, which are
-helm-controller's; and the type checking a policy's status reports against
-the schemas of the kinds it matches and its params, which warns and does not
-refuse, and needs the CRDs, Tekton's and Flux's, installed.
+helm-controller's; the type checking a policy's status reports against the
+schemas of the kinds it matches and its params, which warns and does not
+refuse; and Tekton's webhook, which in the cluster defaults a run before
+admission reads it, and is not run here.
 """
 
 import importlib.util
@@ -132,10 +151,16 @@ def layer_documents(layer):
 
 
 policies = []
+azure_source = None
 for layer in kustomize(AKS / "flux"):
     for document in layer_documents(layer):
         if document.get("apiVersion", "").startswith("admissionregistration.k8s.io/") and document.get("kind") in KINDS:
             policies.append((layer["metadata"]["name"], substituted(document, settings)))
+        metadata = document.get("metadata") or {}
+        if (document.get("kind"), metadata.get("namespace"), metadata.get("name")) == ("GitRepository", "flux-system", "fabric-azure"):
+            azure_source = substituted(document, settings)
+if azure_source is None:
+    cannot_run("no layer under cluster/aks/flux renders the GitRepository flux-system/fabric-azure")
 if not any(document["kind"] == "ValidatingAdmissionPolicy" for _, document in policies):
     cannot_run("no layer under cluster/aks/flux renders a ValidatingAdmissionPolicy")
 policies.sort(key=lambda found: KINDS.index(found[1]["kind"]))
@@ -304,6 +329,208 @@ def hosted_workers(kubectl, registry):
         time.sleep(2)
 
 
+# --- the runs in chuggy-apply ----------------------------------------------
+
+TEKTON_RELEASE = ROOT / "cluster" / "build-system" / "vendor" / "tekton-v1.12.0" / "release.yaml"
+FLUX_COMPONENTS = ROOT / "cluster" / "flux-system" / "gotk-components.yaml"
+RUN_FILE = AKS / "azure-apply" / "runs" / "apply-azure-run.yaml"
+APPLY = "chuggy-apply"
+BUILD_TRIGGER = "system:serviceaccount:chuggy-triggers:build-trigger"
+AZURE_COMMIT = "c" * 40
+AZURE_DIGEST = "sha256:" + "d" * 64
+
+
+def definitions():
+    """Tekton's CRDs, and Flux's GitRepository's."""
+    tekton = [d for d in yaml.safe_load_all(TEKTON_RELEASE.read_text()) if d and d.get("kind") == "CustomResourceDefinition"]
+    flux = [
+        d for d in yaml.safe_load_all(FLUX_COMPONENTS.read_text())
+        if d and d.get("kind") == "CustomResourceDefinition"
+        and d["metadata"]["name"] == "gitrepositories.source.toolkit.fluxcd.io"
+    ]
+    if not tekton or len(flux) != 1:
+        cannot_run(f"{TEKTON_RELEASE} or {FLUX_COMPONENTS} holds no CRD to install")
+    return tekton + flux
+
+
+def tekton_controller():
+    """The user Tekton's controller acts as: the account its Deployment in the
+    vendored release runs as."""
+    found = [
+        d for d in yaml.safe_load_all(TEKTON_RELEASE.read_text())
+        if d and d.get("kind") == "Deployment" and d["metadata"]["name"] == "tekton-pipelines-controller"
+    ]
+    if len(found) != 1:
+        cannot_run(f"{TEKTON_RELEASE} declares {len(found)} Deployments tekton-pipelines-controller")
+    account = found[0]["spec"]["template"]["spec"].get("serviceAccountName")
+    return f"system:serviceaccount:{found[0]['metadata']['namespace']}:{account}"
+
+
+def message(name, fragment):
+    """The message of the one validation of the policy whose expression holds
+    the fragment."""
+    policy = next((d for _, d in policies if d["kind"] == "ValidatingAdmissionPolicy" and d["metadata"]["name"] == name), None)
+    found = [v["message"] for v in (policy or {}).get("spec", {}).get("validations", []) if fragment in v["expression"]]
+    if len(found) != 1:
+        cannot_run(f"policy {name} has {len(found)} validations holding `{fragment}`, not one")
+    return " ".join(found[0].split())
+
+
+def azure_runs(kubectl):
+    """Each claim of the header's on `chuggy-apply`, as a list of what did not
+    hold; empty when all of them did."""
+    controller = tekton_controller()
+    url = azure_source["spec"]["url"]
+    rules = {
+        "mode": message("apply-azure-runs-the-run-file", 'param.value == "plan"'),
+        "source": message("apply-azure-runs-the-run-file", "params.status.artifact"),
+        "spec": message("apply-azure-runs-the-run-file", "variables.spec"),
+        "annotation": message("apply-azure-runs-the-run-file", "annotations.all("),
+        "creator": message("apply-azure-pods-are-tektons", "request.userInfo.username"),
+        "taskrun": message("apply-azure-pods-are-tektons", '"taskruns"'),
+    }
+
+    def dry_run(document, user):
+        result = subprocess.run(
+            kubectl + [f"--as={user}", "create", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(document),
+            capture_output=True,
+            text=True,
+        )
+        return result.returncode == 0, " ".join(result.stderr.split())
+
+    def admitted(document, user, what):
+        made, error = dry_run(document, user)
+        return [] if made else [f"{what} is refused: {error}"]
+
+    def refused(document, user, rule, what):
+        made, error = dry_run(document, user)
+        if made:
+            return [f"{what} is admitted"]
+        if rules[rule] not in error:
+            return [f"{what} is refused, but not by the rule `{rules[rule]}`: {error}"]
+        return []
+
+    def run(commit=AZURE_COMMIT, address=None, digest=AZURE_DIGEST):
+        text = (
+            RUN_FILE.read_text()
+            .replace("@source-url@", address or url)
+            .replace("@source-commit@", commit)
+            .replace("@source-inputs@", digest)
+        )
+        return yaml.safe_load(text)
+
+    def apply_mode():
+        found = run()
+        for param in found["spec"]["params"]:
+            if param["name"] == "mode":
+                param["value"] = "apply"
+        return found
+
+    def own_pipeline():
+        found = run()
+        del found["spec"]["pipelineRef"]
+        found["spec"]["pipelineSpec"] = {"tasks": [{"name": "apply", "taskRef": {"name": "apply-azure"}}]}
+        return found
+
+    def unannotated():
+        found = run()
+        del found["metadata"]["annotations"]
+        return found
+
+    def pod():
+        return {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"generateName": "apply-azure-", "namespace": APPLY},
+            "spec": {
+                "serviceAccountName": "azure-applier",
+                "automountServiceAccountToken": False,
+                "containers": [{"name": "step-plan", "image": "busybox" + DIGEST}],
+            },
+        }
+
+    def taskrun(mode="plan"):
+        return {
+            "apiVersion": "tekton.dev/v1",
+            "kind": "TaskRun",
+            "metadata": {"generateName": "apply-azure-apply-", "namespace": APPLY},
+            "spec": {
+                "taskRef": {"name": "apply-azure"},
+                "params": [
+                    {"name": "url", "value": url},
+                    {"name": "commit", "value": AZURE_COMMIT},
+                    {"name": "mode", "value": mode},
+                ],
+            },
+        }
+
+    checks = [
+        lambda: admitted(run(), BUILD_TRIGGER, "the run file, written from fabric-azure, as build-trigger"),
+        lambda: refused(apply_mode(), BUILD_TRIGGER, "mode", "the run file in apply mode"),
+        lambda: refused(run(commit="e" * 40), BUILD_TRIGGER, "source", "the run file at another commit"),
+        lambda: refused(run(address="https://github.com/example/elsewhere.git"), BUILD_TRIGGER, "source",
+                        "the run file at another URL"),
+        lambda: refused(run(digest="sha256:" + "e" * 64), BUILD_TRIGGER, "source", "the run file for other inputs"),
+        lambda: refused(own_pipeline(), BUILD_TRIGGER, "spec", "the run file with a pipelineSpec for its pipelineRef"),
+        lambda: refused(unannotated(), BUILD_TRIGGER, "annotation", "the run file without its annotation"),
+        lambda: admitted(pod(), controller, "a pod in chuggy-apply from Tekton's controller"),
+        lambda: refused(pod(), "admin", "creator", "a pod in chuggy-apply from an administrator"),
+        lambda: admitted(taskrun(), controller, "a TaskRun in plan mode from Tekton's controller"),
+        lambda: refused(taskrun(), "admin", "creator", "a TaskRun from an administrator"),
+        lambda: refused(taskrun("apply"), controller, "taskrun", "a TaskRun in apply mode from Tekton's controller"),
+    ]
+    deadline = time.monotonic() + 60
+    while True:
+        wrong = [finding for check in checks for finding in check()]
+        if not wrong or time.monotonic() > deadline:
+            return wrong
+        time.sleep(2)
+
+
+def install_kinds_and_source(kubectl):
+    """Tekton's and Flux's kinds, `Established`; then the namespaces, the
+    account a run's pods name, and `fabric-azure` holding a commit and a
+    digest."""
+    names = []
+    for definition in definitions():
+        created = subprocess.run(kubectl + ["create", "-f", "-"], input=json.dumps(definition), capture_output=True, text=True)
+        if created.returncode != 0:
+            cannot_run(f"CRD {definition['metadata']['name']} is refused: {created.stderr.strip()}")
+        names.append(f"crd/{definition['metadata']['name']}")
+    waited = subprocess.run(
+        kubectl + ["wait", "--for=condition=Established", "--timeout=60s"] + names, capture_output=True, text=True
+    )
+    if waited.returncode != 0:
+        cannot_run(f"the CRDs are not Established: {waited.stderr.strip()}")
+    for namespace in ("flux-system", APPLY):
+        subprocess.run(kubectl + ["create", "namespace", namespace], check=True, capture_output=True)
+    subprocess.run(kubectl + ["-n", APPLY, "create", "serviceaccount", "azure-applier"], check=True, capture_output=True)
+    source = {key: value for key, value in azure_source.items() if key != "status"}
+    created = subprocess.run(kubectl + ["create", "-f", "-"], input=json.dumps(source), capture_output=True, text=True)
+    if created.returncode != 0:
+        cannot_run(f"GitRepository fabric-azure is refused: {created.stderr.strip()}")
+    status = {
+        "status": {
+            "artifact": {
+                "revision": f"main@sha1:{AZURE_COMMIT}",
+                "digest": AZURE_DIGEST,
+                "path": "gitrepository/flux-system/fabric-azure/" + AZURE_COMMIT + ".tar.gz",
+                "url": "http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/fabric-azure/latest.tar.gz",
+                "lastUpdateTime": "2026-01-01T00:00:00Z",
+            }
+        }
+    }
+    patched = subprocess.run(
+        kubectl + ["-n", "flux-system", "patch", "gitrepositories.source.toolkit.fluxcd.io", "fabric-azure",
+                   "--subresource=status", "--type=merge", "-p", json.dumps(status)],
+        capture_output=True,
+        text=True,
+    )
+    if patched.returncode != 0:
+        cannot_run(f"GitRepository fabric-azure's status is refused: {patched.stderr.strip()}")
+
+
 # --- the server -------------------------------------------------------------
 
 wanted = re.search(r'^kubernetes_version\s*=\s*"(\d+\.\d+)"', TFVARS.read_text(), re.MULTILINE)
@@ -384,6 +611,7 @@ try:
         time.sleep(1)
 
     kubectl = ["kubectl", f"--server=https://127.0.0.1:{secure}", "--insecure-skip-tls-verify", f"--token={token}"]
+    install_kinds_and_source(kubectl)
     for layer, document in policies:
         created = subprocess.run(kubectl + ["create", "-f", "-"], input=json.dumps(document), capture_output=True, text=True)
         if created.returncode != 0:
@@ -392,6 +620,8 @@ try:
     if not failures:
         for finding in hosted_workers(kubectl, settings["REGISTRY_LOGIN_SERVER"]):
             refuse(f"hosted workers: {finding}")
+        for finding in azure_runs(kubectl):
+            refuse(f"chuggy-apply: {finding}")
 finally:
     # The server first: one whose etcd has gone waits on it and does not exit.
     for process in reversed(processes):

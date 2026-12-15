@@ -3,8 +3,9 @@
 # runs that are kept: gtr's image-trigger.sh, over KIND, with two rules a
 # line may add.
 #
-# triggers.sh runs this for each build `build-trigger` starts but chuggy's
-# release, which gtr's trigger.sh starts. Every rule but the two below is
+# triggers.sh runs this for each run `build-trigger` starts but chuggy's
+# release, which gtr's trigger.sh starts: the builds, and the plan of
+# infra/azure, whose `mode` is its SUBJECT_PARAM. Every rule but the two below is
 # image-trigger.sh's, and argued in its header: one source, at most one
 # unfinished run of the image, a run for the commit or the inputs the source
 # holds, a failed run retried after RETRY_DELAY_SECONDS, the newest KEEP_RUNS
@@ -30,7 +31,9 @@
 # run started first would run the new commit with the old Task. With it,
 # nothing is started until that Kustomization in `flux-system` has
 # `status.lastAppliedRevision` the revision the source holds. The read needs
-# `get` on it, which the line that first sets this grants in triggers.yaml.
+# `get` on it, which triggers.yaml grants on `azure-apply` alone, the one
+# layer a line waits for: a line that waits for another is refused by the
+# API server, and starts nothing.
 #
 # A line that sets neither is decided as image-trigger.sh decides it.
 set -eu

@@ -1,7 +1,13 @@
-# A run of infra/azure in plan mode, which a person starts: write the fabric's
-# URL and the full hash of main's tip for @source-url@ and @source-commit@,
-# the placeholders run-trigger.sh writes, and create it in `chuggy-apply`
-# (README.md, "Applying `infra/azure` after a merge"). NOT APPLIED.
+# A run of infra/azure in plan mode, the one shape of run admission takes in
+# `chuggy-apply` (../admission.yaml). `build-trigger` creates one after every
+# merge that changes what `fabric-azure` keeps, writing the source's URL, the
+# commit of its revision and its digest for @source-url@, @source-commit@ and
+# @source-inputs@ (../../build-system/run-trigger.sh), and a person creates one
+# with the same three values (README.md, "Applying `infra/azure` after a
+# merge"). NOT APPLIED: `trigger-runs` carries it to the trigger.
+#
+# NO DOLLAR-BRACE ANYWHERE, comments included: `build-system` substitutes
+# `trigger-runs` strictly.
 #
 # The tasks' 3h10m are the 165 minutes plan.sh and apply.sh allow their two
 # Terraform commands and room for the fetch, the download, `init`, `show` and
@@ -15,6 +21,8 @@ kind: PipelineRun
 metadata:
   generateName: apply-azure-
   namespace: chuggy-apply
+  annotations:
+    fabric.chuggy.dev/azure-inputs: "@source-inputs@"
 spec:
   pipelineRef:
     name: apply-azure
