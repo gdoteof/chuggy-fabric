@@ -527,6 +527,10 @@
         # and services where the NetworkPolicies expect them.
         azure-infra = azureInfra;
 
+        # And the guard a merged plan of it is read by before it is applied:
+        # what it refuses, its two lists pinned, and no value printed.
+        azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
+
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };

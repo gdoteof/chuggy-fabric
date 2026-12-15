@@ -1,0 +1,142 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "outputs": {
+      "registry_login_server": {
+        "sensitive": false,
+        "value": "value-of-registry_login_server"
+      },
+      "key_vault_uri": {
+        "sensitive": false
+      },
+      "storage_blob_endpoint": {
+        "sensitive": false,
+        "value": "value-of-storage_blob_endpoint"
+      },
+      "postgres_fqdn": {
+        "sensitive": false,
+        "value": "value-of-postgres_fqdn"
+      },
+      "external_secrets_client_id": {
+        "sensitive": false,
+        "value": "value-of-external_secrets_client_id"
+      },
+      "storage_account_name": {
+        "sensitive": false,
+        "value": "value-of-storage_account_name"
+      },
+      "loki_client_id": {
+        "sensitive": false,
+        "value": "value-of-loki_client_id"
+      },
+      "subscription_id": {
+        "sensitive": false,
+        "value": "value-of-subscription_id"
+      },
+      "token_minter_client_id": {
+        "sensitive": false,
+        "value": "value-of-token_minter_client_id"
+      },
+      "build_push_client_id": {
+        "sensitive": false,
+        "value": "value-of-build_push_client_id"
+      },
+      "release_publish_client_id": {
+        "sensitive": false,
+        "value": "value-of-release_publish_client_id"
+      },
+      "spend_check_client_id": {
+        "sensitive": false,
+        "value": "value-of-spend_check_client_id"
+      },
+      "logs_ingestion_endpoint": {
+        "sensitive": false,
+        "value": "value-of-logs_ingestion_endpoint"
+      },
+      "spend_check_rule_id": {
+        "sensitive": false,
+        "value": "value-of-spend_check_rule_id"
+      },
+      "registry_front_client_id": {
+        "sensitive": false,
+        "value": "value-of-registry_front_client_id"
+      },
+      "postgres_backup_client_id": {
+        "sensitive": false,
+        "value": "value-of-postgres_backup_client_id"
+      },
+      "postgres_backup_rule_id": {
+        "sensitive": false,
+        "value": "value-of-postgres_backup_rule_id"
+      }
+    },
+    "root_module": {}
+  },
+  "resource_changes": [
+    {
+      "address": "data.azurerm_client_config.current",
+      "mode": "data",
+      "type": "azurerm_client_config",
+      "name": "current",
+      "provider_name": "registry.terraform.io/hashicorp/azurerm",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "value": "SECRET-BEFORE-OR-AFTER-data",
+          "name": "secret-data"
+        }
+      }
+    },
+    {
+      "address": "azurerm_subnet.nodes",
+      "mode": "managed",
+      "type": "azurerm_subnet",
+      "name": "nodes",
+      "provider_name": "registry.terraform.io/hashicorp/azurerm",
+      "change": {
+        "actions": [
+          "no-op"
+        ],
+        "before": {
+          "value": "SECRET-BEFORE-OR-AFTER-noop",
+          "name": "secret-noop"
+        },
+        "after": {
+          "value": "SECRET-BEFORE-OR-AFTER-noop",
+          "name": "secret-noop"
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.extra.azurerm_storage_container.dumps",
+      "mode": "managed",
+      "type": "azurerm_storage_container",
+      "name": "dumps",
+      "provider_name": "registry.terraform.io/hashicorp/azurerm",
+      "module_address": "module.extra",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "value": "SECRET-BEFORE-OR-AFTER-module",
+          "name": "secret-module"
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ],
+  "output_changes": {},
+  "errored": false,
+  "complete": true
+}
