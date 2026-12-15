@@ -372,15 +372,16 @@ move `user` off 1000 rather than rely on either.
 
 ### Generated credentials
 
-PostgreSQL role passwords, the API's idempotency keying material and two
+PostgreSQL role passwords, the API's idempotency keying material and three
 report tokens are generated once on the host, under a root-only directory
 outside the Nix store, and synchronised into Kubernetes Secrets in the `chuggy`
 namespace.
 
 A report token is what a report of a declared action is proved with:
-`chuggy-report-flux` holds a key a report is signed under, `chuggy-report-build`
-a bearer one presents, each under the key `token`. The bearer alone is
-synchronised into `chuggy-build` as well, where a build's pods run. Everything
+`chuggy-report-flux` holds a key a report is signed under,
+`chuggy-report-build` and `chuggy-report-azure` each a bearer one presents,
+each under the key `token`. The build's bearer alone is synchronised into
+`chuggy-build` as well, where a build's pods run. Everything
 below holds for that copy: host state is the one value, each namespace's
 Secret is compared with it, and none is written over.
 
@@ -953,6 +954,16 @@ or one that did not arrive, is an error in notification-controller's log and,
 while the cluster keeps the event, a Warning on its Alert:
 
     kubectl -n chuggy get events --field-selector involvedObject.kind=Alert
+
+The reporter `fabric-azure`, verified by the bearer in the Secret
+`chuggy-report-azure`, may report `plan-azure` and `apply-azure`, the actions
+this repository declares in `.chug/actions`. Nothing presents its bearer yet.
+Chuggy accepts a report only of an action a repository bound to the project
+declares, and refuses every declaration of a commit with one file it refuses,
+so `tests/declared-actions.py` holds those files to its rules. What that check
+cannot see is the rest of the project: an action's name is the project's, and
+one another repository bound to it already declares refuses every declaration
+of this one.
 
 A trigger that is not suspended and has stopped succeeding fires
 `TriggerNotSucceeding`, from `cluster/apps/release-trigger-alert.yaml`, which
@@ -1590,6 +1601,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-api-idempotency-keying` | `chuggy` | `chuggy-api` | `idempotency-keying` |
 | `chuggy-report-flux-token` | `chuggy` | `chuggy-report-flux` | `token` |
 | `chuggy-report-build-token` | `chuggy`, `chuggy-build`, `chuggy-publish` | `chuggy-report-build` | `token` |
+| `chuggy-report-azure-token` | `chuggy` | `chuggy-report-azure` | `token` |
 | `chuggy-github-app-portal-private-key` | `chuggy` | `chuggy-github-app-portal` | `private-key` |
 | `chuggy-github-app-worker-private-key` | `chuggy` | `chuggy-github-app-worker` | `private-key` |
 | `chuggy-github-app-portal-client-client-secret` | `chuggy` | `chuggy-github-app-portal-client` | `client-secret` |
@@ -1634,7 +1646,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
 | `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
 
-The first fifteen are what `chuggy-secrets-sync` writes on gtr, and what
+The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
 vault's value: a Postgres password is the vault's and the role's, and changing
 the first changes nothing in Postgres. The two App keys are the ones the api,
@@ -1684,6 +1696,16 @@ moves the new key first no sooner than fifteen minutes later, once those who
 verify have fetched the published keys carrying it, and drops the old one
 only after its tokens have expired, an hour after the last one it signed. As
 with every row, the vault's secret exists before `infra/azure` is applied.
+
+`chuggy-report-azure-token` is new, and not gtr's value: nothing on gtr
+presents it. It is generated in the command that loads it, so it is never
+printed and never left in a file:
+
+    openssl rand -hex 32 | tr -d '\n' |
+      az keyvault secret set --vault-name chuggy-production-kv \
+        --name chuggy-report-azure-token --file /dev/stdin --output none
+
+As with every row, the vault's secret exists before `infra/azure` is applied.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -2907,6 +2929,31 @@ since the credential could have planted one:
 against a local PostgreSQL and a local S3 store, dumping as a role made as
 `postgres_backup` is, and holds the bucket's two rules to the prefix the pods
 write.
+
+### Applying `infra/azure` after a merge
+
+A Tekton run is to apply `infra/azure` after a merge; nothing runs it yet.
+Before it applies, `cluster/aks/azure-apply/guard.py` reads the plan it made,
+`terraform show -json`, and refuses the whole plan where applying it is not
+safe unattended, printing each refused change's address, actions and rule and
+never a `before` or `after` value. It refuses a plan that errored or is
+incomplete, a resource in a module, and a plan missing an output
+`cluster/aks/settings.py` reads. Of each managed change:
+
+- one to a resource on `PROTECTED`, what the run itself stands on (the
+  cluster, its identity and role assignments, its egress address, the
+  resource group, the network, its subnets, private endpoints and their DNS),
+  or on `BY_HAND`, what the applier's identity has no right to write (the two
+  custom role definitions, the spend check's role assignment and the delete
+  lock), is refused unless it is an unmoved no-op, whatever is approved;
+- a create, an update or a no-op is allowed;
+- a delete, a replace or a deposed object is allowed only where its address is
+  approved, and nothing is approved yet;
+- `forget`, and any action the guard does not know, is refused.
+
+`tests/azure-apply-guard.py` pins both lists, holds each to a resource
+`infra/azure` declares, and runs every rule over plans in the documented
+shape; a change that weakens the guard is a change to that test.
 
 ### Bootstrap
 

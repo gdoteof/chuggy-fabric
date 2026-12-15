@@ -1,0 +1,1 @@
+-plan.json has the action "-plan", which is not 1 to 128 ASCII letters and digits with `.`, `_` and `-` only between them

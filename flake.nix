@@ -338,6 +338,11 @@
         # written in two places, and a report answered 404 when they differ.
         action-reporters = actionReporters;
 
+        # And the actions this repository declares, held to the rules chuggy
+        # reads them by: one file it refuses and no action of the commit is
+        # declared, so every report of one is ignored without a word.
+        declared-actions = import ./tests/declared-actions.nix { inherit pkgs; };
+
         # A roster the worker plane reads and the Secret each file it names is
         # projected from: a file nothing projects is a plane that does not
         # start, and a file projected from another Secret is that Secret
@@ -521,6 +526,10 @@
         # The Azure environment's Terraform: formatted, and addressing pods
         # and services where the NetworkPolicies expect them.
         azure-infra = azureInfra;
+
+        # And the guard a merged plan of it is read by before it is applied:
+        # what it refuses, its two lists pinned, and no value printed.
+        azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
 
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
