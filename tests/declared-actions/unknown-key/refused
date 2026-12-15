@@ -1,0 +1,1 @@
+plan.json has the key kind, which is not one of ['action', 'name', 'version']

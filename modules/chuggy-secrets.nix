@@ -173,15 +173,19 @@ let
     "chuggy-api" = {
       "idempotency-keying" = "keyset";
     };
-    # What a report of a declared action is proved with, one Secret a scheme:
-    # the first is the key a report is signed under, the second a bearer. The
-    # key is `token` because that is the key Flux's notification-controller
-    # reads a Provider's Secret by, and neither has a second half anywhere: a
-    # report verifies when its two readers read the same bytes.
+    # What a report of a declared action is proved with, one Secret a
+    # reporter: the first is the key a report is signed under, the others are
+    # bearers. The key is `token` because that is the key Flux's
+    # notification-controller reads a Provider's Secret by, and none has a
+    # second half anywhere: a report verifies when its two readers read the
+    # same bytes.
     "chuggy-report-flux" = {
       "token" = "token";
     };
     "chuggy-report-build" = {
+      "token" = "token";
+    };
+    "chuggy-report-azure" = {
       "token" = "token";
     };
   };

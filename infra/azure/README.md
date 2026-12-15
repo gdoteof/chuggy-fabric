@@ -233,7 +233,8 @@ List prices in Central US, before credits:
 | `postgres-backup` | `postgres-backup/postgres-backup` | `chuggy-production records writer` on the backup's data collection rule, and no other: it sends the record of a run's copy, and reads nothing |
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
-A mapping added there needs its secret loaded, then its name added here.
+A mapping added there adds its name here, and its secret is in the vault
+before `infra/azure` is next applied.
 
 ## Settings the cluster reads from here
 
