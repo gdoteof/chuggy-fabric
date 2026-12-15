@@ -2209,6 +2209,25 @@ other, and the Mac takes no part. No cache is shared between builds
 not rebuilt (`image.sh`), so an image first built for one platform needs a
 new commit to be built for two.
 
+**Two rules a trigger line may add.** `run-trigger.sh` decides a line of
+`runs/build-triggers` as gtr's `image-trigger.sh` does, unless the line sets
+either of these; no line sets them yet.
+
+- `NO_RETRY=true`: a failed run for the commit or the inputs the source holds
+  is never started again, at any age, where otherwise it is retried after
+  `RETRY_DELAY_SECONDS`. A run that applies something must not be repeated
+  by a timer. Another commit or other inputs start a run as before; a person
+  retries by deleting the failed run.
+- `WAIT_FOR_LAYER=<Kustomization>`: nothing is started until that
+  Kustomization in `flux-system` has `status.lastAppliedRevision` the
+  revision the source holds, so a run never runs a new commit with the
+  previous commit's Task and scripts. `build-trigger` is granted no read of
+  Kustomizations; the line that first sets this brings that `get` in
+  `triggers.yaml`.
+
+`tests/run-trigger.py` runs the script as `triggers.sh` runs a line, with
+each, both and neither.
+
 **Secrets.** The `chuggy-report-build` mapping adds `chuggy-publish`, whose
 report Task reads it as `chuggy-build`'s does; no other mapping adds a
 namespace. The minter writes the three release tokens into `chuggy-publish`
