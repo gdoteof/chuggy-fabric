@@ -2197,8 +2197,9 @@ allowed.
 **Nothing a build can reach starts anything in `chuggy-publish`.** No service
 account in `chuggy-build` mounts an API token or is bound to any role, and
 the build pods' egress excludes the node's metadata service. The triggers run
-in `chuggy-triggers`: `build-trigger` may create runs in `chuggy-build` alone,
-and `publish-trigger`, which reads of a run in `chuggy-build` only its
+in `chuggy-triggers`: `build-trigger` may create runs in `chuggy-build`, and
+in `chuggy-apply`, where the `azure-apply` layer grants it and holds what it
+creates (under "Applying `infra/azure` after a merge"), and `publish-trigger`, which reads of a run in `chuggy-build` only its
 parameters, annotations and success, all of them admission's, is the only subject, with Tekton's
 controller, that may create a pod or a run in `chuggy-publish`. What each
 creates is held by admission to a run file under `runs/`.
@@ -2216,7 +2217,7 @@ new commit to be built for two.
 
 **Two rules a trigger line may add.** `run-trigger.sh` decides a line of
 `runs/build-triggers` as gtr's `image-trigger.sh` does, unless the line sets
-either of these; no line sets them yet.
+either of these; the `apply-azure` line sets both.
 
 - `NO_RETRY=true`: a failed run for the commit or the inputs the source holds
   is never started again, at any age, where otherwise it is retried after
@@ -2226,9 +2227,9 @@ either of these; no line sets them yet.
 - `WAIT_FOR_LAYER=<Kustomization>`: nothing is started until that
   Kustomization in `flux-system` has `status.lastAppliedRevision` the
   revision the source holds, so a run never runs a new commit with the
-  previous commit's Task and scripts. `build-trigger` is granted no read of
-  Kustomizations; the line that first sets this brings that `get` in
-  `triggers.yaml`.
+  previous commit's Task and scripts. `build-trigger` is granted `get` on the
+  Kustomization `azure-apply` alone (`triggers.yaml`), so a line that waits
+  for another fails, and starts nothing.
 
 `tests/run-trigger.py` runs the script as `triggers.sh` runs a line, with
 each, both and neither.
@@ -2957,11 +2958,13 @@ write.
 
 ### Applying `infra/azure` after a merge
 
-A Tekton run is to apply `infra/azure` after a merge. Today a person starts it,
-in plan mode only; the trigger, the admission rules and turning apply on are
-still to come. The layer `azure-apply` holds the run and everything it stands
-in, and is a layer of its own, so a fault in it stops it alone and suspending
-it is one object:
+A Tekton run is to apply `infra/azure` after a merge. Today it plans only:
+`build-trigger` starts a run in plan mode after every merge that changes
+`infra/azure/` or `cluster/aks/settings.py`, a person may start one too, and
+admission refuses any run but that one; turning apply on is still to come, and
+is the change that loosens the mode rule. The layer `azure-apply` holds the
+run and everything it stands in, and is a layer of its own, so a fault in it
+stops it alone and suspending it is one object:
 
 - the namespace `chuggy-apply`, which enforces `restricted`, and in it the
   service account `azure-applier`, annotated with `AZURE_APPLIER_CLIENT_ID`
@@ -2981,11 +2984,14 @@ it is one object:
   with, as under "Settings from Terraform"; it may not create the ConfigMap,
   which is an operator's to make.
 - the source `fabric-azure`, `fabric` read again keeping only `infra/azure/`
-  and `cluster/aks/settings.py`, which a trigger will start a run from when
+  and `cluster/aks/settings.py`, which `build-trigger` starts a run from when
   its digest moves. It is not the reporter of that name, which chuggy verifies
   by `chuggy-report-azure`; that Secret is mapped into `chuggy-apply` too,
   where the run reports with it.
 - the Task `apply-azure` and the Pipeline of that name, below.
+- `build-trigger`'s grant here, to list, create and delete PipelineRuns and
+  nothing else, and the two admission policies below that hold what it, or
+  anyone, creates.
 
 The identity, its federation with
 `system:serviceaccount:chuggy-apply:azure-applier` and every right it holds in
@@ -3033,11 +3039,26 @@ own use on arm64 is unmeasured, taken as 1Gi for `apply` and 1Gi beside the
 providers `init` writes into the memory volume, about 300 MB, for `plan`. The
 steps' requests together stay under 1Gi, the room a `core` node has.
 
-A person starts a run in plan mode, at main's tip, from a checkout of it:
+**The trigger.** The line `apply-azure` of `runs/build-triggers` reads
+`fabric-azure` each minute and compares its digest, which moves only when a
+file the source keeps does, with the annotation `fabric.chuggy.dev/azure-inputs`
+of the newest run in `chuggy-apply`; where they differ it starts a run from
+`runs/apply-azure-run.yaml` at the commit the source holds, once the layer
+`azure-apply` has applied that commit, so the run uses that commit's Task and
+scripts. A change to `cluster/aks/azure-apply/` alone starts nothing. A run
+that failed is never retried by the trigger: a person reads it, then deletes
+it, and the next minute starts another for what the source then holds.
 
-    commit=$(git ls-remote https://github.com/gdoteof/chuggy-fabric.git refs/heads/main | cut -f1)
-    sed -e 's|@source-url@|https://github.com/gdoteof/chuggy-fabric.git|' \
-        -e "s|@source-commit@|$commit|" \
+A person starts a run the same way, from a checkout of main, with the three
+values `fabric-azure` holds:
+
+    IFS='|' read -r url revision digest <<EOF
+    $(kubectl -n flux-system get gitrepository fabric-azure \
+        -o jsonpath='{.spec.url}{"|"}{.status.artifact.revision}{"|"}{.status.artifact.digest}')
+    EOF
+    sed -e "s|@source-url@|$url|" \
+        -e "s|@source-commit@|${revision##*@sha1:}|" \
+        -e "s|@source-inputs@|$digest|" \
         cluster/aks/azure-apply/runs/apply-azure-run.yaml |
       kubectl create -f -
 
@@ -3049,9 +3070,26 @@ cluster:
     kubectl -n chuggy-apply logs <pod> -c step-plan
     kubectl -n chuggy-apply logs <pod> -c step-guard
 
-UNTIL THE ADMISSION RULES ARRIVE, NOTHING BUT WHO MAY CREATE A RUN IN
-`chuggy-apply` HOLDS A RUN TO `plan`. The run file says `mode: plan`, and a
-run created with `mode: apply` applies whatever the guard allows.
+ADMISSION HOLDS EVERY RUN IN `chuggy-apply` TO THE RUN FILE, IN PLAN MODE, AT
+WHAT WAS MERGED (`cluster/aks/azure-apply/admission.yaml`). A PipelineRun
+there, whoever creates it, is refused unless its spec is the run file's but
+its params, its params are `url`, `commit` and `mode: plan`, in that order,
+and its URL, commit and inputs annotation are what `fabric-azure` holds;
+where that source is not there, every run is refused. A plan runs the
+commit's Terraform with the applier's token, and `fetch.sh` fetches any hash
+the remote serves, a ticket's unmerged branch among them, so plan mode is
+safe only at what was merged. A pod or a TaskRun there is refused unless
+Tekton's controller creates it, and a TaskRun's `mode` is `plan`.
+`tests/aks-azure-apply.py` refuses a binding in any layer that grants more
+than a read in `chuggy-apply` but `build-trigger`'s and Tekton's controller's:
+writing the Task, the Pipeline or `apply-scripts`, or a token for
+`azure-applier`, is acting as the applier as surely as a run is. Three others
+are exempt for what the check holds of each: the token minter's, whose
+writes its admission policy holds to named `Opaque` Secrets, none in
+`chuggy-apply`; Tekton's events controller's, writing `events` alone; and
+Tekton's resolvers', writing `resolutionrequests` alone, which a run naming
+its Pipeline never makes. It cannot see AKS's own bindings, Flux's
+`cluster-reconciler-flux-system` or the kube-system controllers'.
 
 ### Bootstrap
 

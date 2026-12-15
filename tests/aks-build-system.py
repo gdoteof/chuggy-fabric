@@ -6,10 +6,12 @@ and README.md.
     aks-build-system.py <repository root>
 
 EACH PIPELINE AND TASK RUNS IN ITS NAMESPACE, AS ITS ACCOUNT. A run file
-under runs/ is the only manifest for a run: one in `chuggy-build` runs as
-`builder`, one in `chuggy-publish` as `release-publisher`, each of a Pipeline
-or Task its own namespace declares, which is the only namespace a reference
-resolves in. Neither account and neither namespace's `default` mounts an API
+under runs/ is the only manifest for a run in the layer's namespaces. The
+trigger lists name one other, the `apply-azure` line's plan of infra/azure in
+`chuggy-apply`, which is read apart: that line and its run file are
+tests/aks-azure-apply.py's to hold. One in `chuggy-build` runs as `builder`,
+one in `chuggy-publish` as `release-publisher`, each of a Pipeline or Task its
+own namespace declares, which is the only namespace a reference resolves in. Neither account and neither namespace's `default` mounts an API
 token, and no run file's pods ask for one.
 
 NOTHING IN `chuggy-build` CAN START ANYTHING IN `chuggy-publish`. Whatever may
@@ -226,11 +228,15 @@ def variable(policy, name):
     return next(v["expression"] for v in policy["spec"]["variables"] if v["name"] == name)
 
 
+# The line of the plan of infra/azure, in `chuggy-apply`: tests/aks-azure-apply.py's.
+APART = {"apply-azure"}
+
+
 def run_files(listing):
     return [
         re.search(r"RUN_MANIFEST=/runs/(\S+)", line).group(1)
         for line in (LAYER / "runs" / listing).read_text().splitlines()
-        if line.strip() and not line.startswith("#")
+        if line.strip() and not line.startswith("#") and line.split()[0] not in APART
     ]
 
 

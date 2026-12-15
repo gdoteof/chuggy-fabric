@@ -14,12 +14,11 @@ are stood in for as image-trigger.py's header argues: only the calls the
 script makes, only where a Role bound to the pod's ServiceAccount grants
 them, the script's own `jsonpath` evaluated over whole objects.
 
-ONE GRANT IS THE FIXTURE'S. The render grants the trigger nothing on Flux's
-Kustomizations, since no line waits for a layer yet; the line that first does
-brings its own. The stand-in adds `get` on
-`kustomizations.kustomize.toolkit.fluxcd.io` in `flux-system`, and one case
-runs without it, to hold that a read the API server refuses is a failure and
-not a wait.
+THE GRANTS ARE THE RENDER'S. The render grants the trigger `get` on one
+Kustomization in `flux-system`, `azure-apply`, the layer the `apply-azure`
+line waits for, and a render that grants any other is refused. The cases wait
+for that layer, and one for another, to hold that a read the API server
+refuses is a failure and not a wait.
 
 THE CASES:
 
@@ -53,7 +52,8 @@ LINE = "contract"
 CRONJOB = "build-trigger"
 SOURCES = "gitrepositories.source.toolkit.fluxcd.io"
 LAYERS = "kustomizations.kustomize.toolkit.fluxcd.io"
-LAYER = "infra"
+LAYER = "azure-apply"
+UNGRANTED_LAYER = "infra"
 REGISTRY = "registry.example.invalid"
 
 COMMIT = "a" * 40
@@ -334,17 +334,18 @@ class Pod:
                         "names": rule.get("resourceNames", []),
                     }
                 )
-        if any("kustomizations" in grant["resources"] for grant in self.grants):
-            refuse("the render grants the trigger Kustomizations, and this suite's fixture is what does")
+        layers = [grant for grant in self.grants if "kustomizations" in grant["resources"] or "*" in grant["resources"]]
+        if layers != [READS_LAYERS]:
+            refuse(f"the render grants the trigger {layers} on Kustomizations, not {READS_LAYERS}")
 
 
-# The fixture's grant, and only the fixture's.
+# What the render grants the trigger of Kustomizations.
 READS_LAYERS = {
     "namespace": "flux-system",
     "groups": ["kustomize.toolkit.fluxcd.io"],
     "resources": ["kustomizations"],
     "verbs": ["get"],
-    "names": [],
+    "names": [LAYER],
 }
 
 
@@ -358,13 +359,13 @@ def source(name, commit=COMMIT, digest=DIGEST):
     }
 
 
-def layer(commit=COMMIT):
+def layer(commit=COMMIT, name=LAYER):
     """The Kustomization WAIT_FOR_LAYER names, having last applied the commit,
     or nothing yet where it is None."""
     found = {
         "apiVersion": "kustomize.toolkit.fluxcd.io/v1",
         "kind": "Kustomization",
-        "metadata": {"name": LAYER, "namespace": "flux-system"},
+        "metadata": {"name": name, "namespace": "flux-system"},
         "spec": {"sourceRef": {"kind": "GitRepository", "name": "flux-system"}},
     }
     if commit:
@@ -408,7 +409,7 @@ class Suite:
             }
         return found
 
-    def case(self, name, runs=(), held=None, layers=(), granted=True, **variables):
+    def case(self, name, runs=(), held=None, layers=(), **variables):
         """Run triggers.sh over a list of the line, with the variables added
         to it, once."""
         pod = self.pod
@@ -416,7 +417,7 @@ class Suite:
         case.mkdir(parents=True)
         held = held or source(pod.source)
         state = {
-            "grants": pod.grants + ([READS_LAYERS] if granted else []),
+            "grants": pod.grants,
             "objects": {
                 SOURCES: {pod.sources: {held["metadata"]["name"]: held}},
                 LAYERS: {"flux-system": {found["metadata"]["name"]: found for found in layers}},
@@ -566,7 +567,9 @@ def main():
     )
     suite.expect(suite.case("layer-not-there", runs=for_another, WAIT_FOR_LAYER=LAYER), fails=True, says="NotFound")
     suite.expect(
-        suite.case("layer-read-refused", runs=for_another, layers=[layer()], granted=False, WAIT_FOR_LAYER=LAYER),
+        suite.case(
+            "layer-read-refused", runs=for_another, layers=[layer(name=UNGRANTED_LAYER)], WAIT_FOR_LAYER=UNGRANTED_LAYER
+        ),
         fails=True,
         says="Forbidden",
     )

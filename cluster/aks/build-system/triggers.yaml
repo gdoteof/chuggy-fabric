@@ -6,9 +6,13 @@
 # own. Two service accounts, so that what each token can do is said once:
 #
 # - `build-trigger` gets the sources it compares, by name, in `flux-system`,
-#   and lists, creates and deletes runs in `chuggy-build`. It runs
-#   runs/build-triggers: gtr's trigger.sh for chuggy's release, run-trigger.sh
-#   for every other build.
+#   and the Kustomization `azure-apply`, which a line waits for; and lists,
+#   creates and deletes runs in `chuggy-build`. It runs runs/build-triggers:
+#   gtr's trigger.sh for chuggy's release, run-trigger.sh for every other
+#   build and for the plan of infra/azure. Its grant on runs in `chuggy-apply`
+#   is the azure-apply layer's, beside that namespace, and so is the
+#   admission that holds a run there: a Role here would fail this layer's
+#   apply on a cluster without that namespace.
 # - `publish-trigger` lists runs in `chuggy-build`, and lists, creates and
 #   deletes runs in `chuggy-publish`. It runs runs/publish-triggers,
 #   follow-trigger.sh for each, and it is the only subject anywhere that may
@@ -20,7 +24,8 @@
 # run whose `spec` is one of the run files' under runs/, with the parameters
 # a file fixes, and from `build-trigger` one for the address, the commit and
 # the inputs its source holds. tests/aks-build-system.py writes the first
-# two from the run files and refuses a difference.
+# two from the run files and refuses a difference. A run in `chuggy-apply`,
+# whoever creates it, is held by ../azure-apply/admission.yaml instead.
 #
 # RUNNING SINCE THE CUTOVER. gtr built, published, reported and admitted
 # every one of these until chuggy moved to AKS, and its CronJobs in
@@ -58,7 +63,13 @@ metadata:
 rules:
   - apiGroups: [source.toolkit.fluxcd.io]
     resources: [gitrepositories]
-    resourceNames: [chuggy, fabric-release, chuggy-worker, chug-gy, chuggy-docs, chuggy-linux, chuggy-darwin]
+    resourceNames: [chuggy, fabric-release, chuggy-worker, chug-gy, chuggy-docs, chuggy-linux, chuggy-darwin, fabric-azure]
+    verbs: [get]
+  # The layer the `apply-azure` line waits for (run-trigger.sh,
+  # WAIT_FOR_LAYER), and no other.
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    resourceNames: [azure-apply]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -326,7 +337,9 @@ spec:
 ---
 # A RUN, LESS WHAT ITS TRIGGER WRITES INTO IT, as gtr's policies of this shape
 # say: as the API server will store it, after Tekton's webhook, in
-# tekton.dev/v1 only, and asked of nobody but the trigger.
+# tekton.dev/v1 only, and asked of nobody but the trigger. Not in
+# `chuggy-apply`, whose runs ../azure-apply/admission.yaml holds, from
+# whoever creates them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -334,6 +347,9 @@ metadata:
 spec:
   failurePolicy: Fail
   matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - { key: kubernetes.io/metadata.name, operator: NotIn, values: [chuggy-apply] }
     resourceRules:
       - apiGroups: [tekton.dev]
         apiVersions: ["*"]

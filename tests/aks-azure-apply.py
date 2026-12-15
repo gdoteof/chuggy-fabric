@@ -67,19 +67,62 @@ with no `retries`, and a `finally` reporting `$(params.mode)-azure
 $(tasks.apply.status)` at the run's commit through `report-actions`, which
 reads `chuggy-report-azure`.
 
-A PERSON'S RUN IS IN PLAN MODE. runs/apply-azure-run.yaml, which the layer
-does not render, starts `apply-azure` with run-trigger.sh's two placeholders
-and `mode: plan`, as `azure-applier` with no API token, on the `core` pool
-with no toleration, under timeouts of 3h30m, 3h10m and 15m.
+THE RUN FILE IS IN PLAN MODE. runs/apply-azure-run.yaml, which the layer
+does not render, starts `apply-azure` with run-trigger.sh's three
+placeholders, the inputs' as its one annotation, and `mode: plan`, as
+`azure-applier` with no API token, on the `core` pool with no toleration,
+under timeouts of 3h30m, 3h10m and 15m. It holds no `${` anywhere, since
+`build-system` substitutes `trigger-runs` strictly.
+
+`build-trigger` STARTS IT, AND NOTHING ELSE REACHES THE NAMESPACE. Of every
+line of every trigger list `trigger-runs` carries, one names `chuggy-apply`,
+and it is LINE, whose INPUTS_ANNOTATION is the run file's annotation and
+IMAGE its mode; `trigger-runs` carries the run file as the tree has it, under
+the name the line's RUN_MANIFEST reads. `build-trigger-reads-sources` gets
+`fabric-azure` and the Kustomization `azure-apply` by name. This layer binds
+`build-trigger` to `build-trigger-runs` in `chuggy-apply`, which lists,
+creates and deletes PipelineRuns and nothing else. Across every layer, no
+other binding grants a verb but get, list and watch on anything in
+`chuggy-apply`, the account `azure-applier` included, whose token and
+impersonation are verbs on `serviceaccounts` there, but Tekton's
+controller's two ClusterRoles bound to its account: writing the Task, the
+Pipeline or `apply-scripts` is the applier's identity as surely as a run is.
+Three ClusterRoleBindings are exempt by name, each for what this holds of it:
+`github-app-token-minter`, which writes Secrets alone, every write of its
+account held by `github-app-token-minter-writes-its-tokens`, bound to deny,
+to named Secrets none of them in `chuggy-apply`, and `Opaque`, so never a
+token Secret of `azure-applier`; `tekton-events-controller-cluster-access`,
+writing `events` alone; and `tekton-pipelines-resolvers`, writing
+`resolutionrequests` alone, which a `pipelineRef` by name never makes.
+A ClusterRoleBinding reaches every namespace; a rule reaches `chuggy-apply`
+unless every resource it names is cluster-scoped. A binding to a role no
+layer renders grants everything but `view`'s, which reads: `edit` and
+`admin` aggregate `tekton-aggregate-edit`, which creates runs. Headlamp's
+chart binds its account to `cluster-admin` unless its values set
+`clusterRoleBinding.create: false`.
+
+ADMISSION HOLDS EVERY RUN THERE TO THE FILE. `apply-azure-runs-the-run-file`
+matches the PipelineRuns created in `chuggy-apply`, of anyone, and holds
+their spec but params to the run file's, their param names and order to the
+file's, `mode` to the file's, and their annotations to the file's; its binding
+denies, and reads `flux-system/fabric-azure`, refusing every run where it is
+not there. `apply-azure-pods-are-tektons` matches the pods and TaskRuns
+created there and admits those of the account the vendored release's
+controller Deployment runs as. `build-trigger-creates-a-run-file` does not
+match `chuggy-apply`. That each refuses what it says is
+tests/aks-admission-policies.py's.
 
 WHAT THIS CANNOT SEE: that Azure honours the token-expiration annotation;
 that the identity's federated subject is this account, which is the account
-layer's to state (chuggy-ai/chuggy-azure); and a binding a HelmRelease
-renders, which `kubectl kustomize` never shows.
+layer's to state (chuggy-ai/chuggy-azure); a binding a HelmRelease renders,
+which `kubectl kustomize` never shows, but Headlamp's; and the bindings no
+layer renders: AKS's own, Flux's `cluster-reconciler-flux-system`, which
+binds its controllers to `cluster-admin`, and the kube-system controllers'.
 """
 
 import importlib.util
 import ipaddress
+import json
 import posixpath
 import re
 import subprocess
@@ -333,6 +376,7 @@ KUBE_API = "/var/run/secrets/kubernetes.io/serviceaccount"
 REPORT_SECRET = "chuggy-report-azure"
 STATUSES = "$(params.mode)-azure $(tasks.apply.status)"
 RUN_FILE = AKS / LAYER / "runs" / "apply-azure-run.yaml"
+RUN_ANNOTATIONS = {"fabric.chuggy.dev/azure-inputs": "@source-inputs@"}
 RUN_PARAMS = [
     {"name": "url", "value": "@source-url@"},
     {"name": "commit", "value": "@source-commit@"},
@@ -567,9 +611,382 @@ else:
         refuse(f"{where} selects {pod.get('nodeSelector')} with {pod.get('tolerations')}, not the core pool {CORE} untolerated")
     if spec.get("taskRunSpecs"):
         refuse(f"{where} gives a task its own pod template")
+    if metadata.get("annotations") != RUN_ANNOTATIONS:
+        refuse(f"{where} carries the annotations {metadata.get('annotations')}, not {RUN_ANNOTATIONS}")
+if "${" in RUN_FILE.read_text():
+    refuse(f"{RUN_FILE.relative_to(ROOT)} holds `${{`, which `build-system`'s strict substitution reads as a setting")
+
+# --- the trigger ------------------------------------------------------------
+
+TRIGGER = ("ServiceAccount", "chuggy-triggers", "build-trigger")
+LINE = (
+    "apply-azure run-trigger.sh SOURCE=fabric-azure RUNS_NAMESPACE=chuggy-apply KIND=pipelineruns "
+    "TASK=apply-azure SUBJECT_PARAM=mode IMAGE=plan INPUTS_ANNOTATION=fabric.chuggy.dev/azure-inputs "
+    "RUN_MANIFEST=/runs/apply-azure-run.yaml NO_RETRY=true WAIT_FOR_LAYER=azure-apply"
+)
+RUNS_ROLE = [{"apiGroups": ["tekton.dev"], "resources": ["pipelineruns"], "verbs": ["list", "create", "delete"]}]
+
+# The ConfigMap is hashed, and found by the CronJob's volume of it.
+cronjob = next((d for d in build_system if key(d) == ("CronJob", "chuggy-triggers", "build-trigger")), None)
+mounted = [
+    (volume.get("configMap") or {}).get("name")
+    for volume in ((((cronjob or {}).get("spec") or {}).get("jobTemplate") or {}).get("spec", {}).get("template") or {}).get("spec", {}).get("volumes") or []
+    if volume.get("name") == "runs"
+]
+trigger_runs = next((d for d in build_system if mounted and key(d) == ("ConfigMap", "chuggy-triggers", mounted[0])), None)
+if trigger_runs is None:
+    refuse("the build-system layer renders no ConfigMap the build-trigger CronJob mounts as `runs`")
+else:
+    data = trigger_runs.get("data") or {}
+    lines = [
+        line.split()
+        for name, text in data.items()
+        if not name.endswith(".yaml")
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    naming = [words for words in lines if any(NAMESPACE in word for word in words)]
+    if naming != [LINE.split()]:
+        refuse(f"the trigger lists name {NAMESPACE} in {[' '.join(w) for w in naming]}, not in `{LINE}` alone")
+    if [words for words in lines if f"SOURCE={SOURCE}" in words] != [LINE.split()]:
+        refuse(f"a trigger line other than `{LINE.split()[0]}` reads {SOURCE}")
+    variables = dict(word.split("=", 1) for word in LINE.split()[2:])
+    if run and isinstance(run, dict):
+        annotations = list(((run.get("metadata") or {}).get("annotations") or {}))
+        if annotations != [variables["INPUTS_ANNOTATION"]]:
+            refuse(f"the line compares {variables['INPUTS_ANNOTATION']}, and the run file carries {annotations}")
+        mode = [p.get("value") for p in (run.get("spec") or {}).get("params") or [] if p.get("name") == variables["SUBJECT_PARAM"]]
+        if mode != [variables["IMAGE"]]:
+            refuse(f"the line's runs are those with {variables['SUBJECT_PARAM']} {variables['IMAGE']}, and the run file's is {mode}")
+    carried = posixpath.basename(variables["RUN_MANIFEST"])
+    if data.get(carried) != RUN_FILE.read_text():
+        refuse(f"trigger-runs does not carry {RUN_FILE.relative_to(ROOT)} as {carried}, as the tree has it")
+
+reads = next((d for d in build_system if key(d) == ("Role", "flux-system", "build-trigger-reads-sources")), None)
+rules = (reads or {}).get("rules") or []
+if not any(
+    r.get("apiGroups") == ["source.toolkit.fluxcd.io"] and r.get("resources") == ["gitrepositories"]
+    and SOURCE in (r.get("resourceNames") or []) and r.get("verbs") == ["get"]
+    for r in rules
+):
+    refuse(f"build-trigger-reads-sources does not get GitRepository {SOURCE} by name")
+if {"apiGroups": ["kustomize.toolkit.fluxcd.io"], "resources": ["kustomizations"], "resourceNames": [LAYER], "verbs": ["get"]} not in rules:
+    refuse(f"build-trigger-reads-sources does not get the Kustomization {LAYER} by name")
+
+runs_role = objects.get(("Role", NAMESPACE, "build-trigger-runs"))
+runs_binding = objects.get(("RoleBinding", NAMESPACE, "build-trigger-runs"))
+if runs_role is None or runs_role.get("rules") != RUNS_ROLE:
+    refuse(f"layer {LAYER} does not declare Role {NAMESPACE}/build-trigger-runs as {RUNS_ROLE}")
+if runs_binding is None or runs_binding.get("roleRef") != {
+    "apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "build-trigger-runs"
+} or [(s.get("kind"), s.get("namespace"), s.get("name")) for s in runs_binding.get("subjects") or []] != [TRIGGER]:
+    refuse(f"layer {LAYER} does not bind {TRIGGER} alone to Role {NAMESPACE}/build-trigger-runs")
+
+# --- nothing else writes there ----------------------------------------------
+
+CONTROLLER_DEPLOYMENT = ("Deployment", "tekton-pipelines", "tekton-pipelines-controller")
+CONTROLLER_ROLES = {"tekton-pipelines-controller-cluster-access", "tekton-pipelines-controller-tenant-access"}
+# Kinds no namespace holds, of Kubernetes itself; a CustomResourceDefinition
+# a layer renders says its own scope.
+CLUSTER_SCOPED = {
+    "nodes", "namespaces", "persistentvolumes", "componentstatuses",
+    "customresourcedefinitions", "apiservices",
+    "mutatingwebhookconfigurations", "validatingwebhookconfigurations",
+    "validatingadmissionpolicies", "validatingadmissionpolicybindings",
+    "mutatingadmissionpolicies", "mutatingadmissionpolicybindings",
+    "clusterroles", "clusterrolebindings", "certificatesigningrequests",
+    "tokenreviews", "subjectaccessreviews", "selfsubjectaccessreviews", "selfsubjectrulesreviews",
+    "storageclasses", "csidrivers", "csinodes", "volumeattachments", "priorityclasses",
+    "runtimeclasses", "ingressclasses", "flowschemas", "prioritylevelconfigurations",
+}
+CLUSTER_SCOPED |= {
+    (d.get("spec") or {}).get("names", {}).get("plural")
+    for d in everything
+    if d.get("kind") == "CustomResourceDefinition" and (d.get("spec") or {}).get("scope") == "Cluster"
+}
+
+controller = next((d for d in build_system if key(d) == CONTROLLER_DEPLOYMENT), None)
+controller_account = None
+if controller is None:
+    refuse(f"the build-system layer renders no {CONTROLLER_DEPLOYMENT}")
+else:
+    controller_account = (
+        "ServiceAccount",
+        controller["metadata"]["namespace"],
+        ((controller.get("spec") or {}).get("template") or {}).get("spec", {}).get("serviceAccountName"),
+    )
+
+
+def reaches_here(rule):
+    """Whether a rule bound across the cluster names something `chuggy-apply`
+    holds."""
+    if "resources" not in rule:
+        return False
+    return any(r == "*" or r.split("/")[0] not in CLUSTER_SCOPED for r in rule.get("resources") or [])
+
+
+def writes(rules):
+    return [rule for rule in rules if set(rule.get("verbs") or []) - READS]
+
+
+def writes_alone(group, resource):
+    """That every write granted is of the resource, or its status, in the
+    group."""
+    def held(granted, subjects):
+        others = [
+            rule for rule in granted
+            if rule.get("apiGroups") != [group]
+            or any(r not in (resource, f"{resource}/status") for r in rule.get("resources") or [])
+        ]
+        return [f"writes {others}, not {resource} alone"] if others else []
+    return held
+
+
+MINTER_POLICY = "github-app-token-minter-writes-its-tokens"
+
+
+def minter_held(granted, subjects):
+    """That the minter writes Secrets alone, and that its policy holds every
+    write of its account to named Secrets, none here, and Opaque."""
+    reasons = []
+    if any(rule.get("apiGroups") != [""] or rule.get("resources") != ["secrets"] for rule in granted):
+        reasons.append(f"writes {granted}, not Secrets alone")
+    if len(subjects) != 1 or subjects[0][0] != "ServiceAccount":
+        return reasons + [f"binds {subjects}, not one account"]
+    user = f"system:serviceaccount:{subjects[0][1]}:{subjects[0][2]}"
+    policy = next((d for d in everything if key(d) == ("ValidatingAdmissionPolicy", None, MINTER_POLICY)), None)
+    found = [
+        d for d in everything
+        if d.get("kind") == "ValidatingAdmissionPolicyBinding" and (d.get("spec") or {}).get("policyName") == MINTER_POLICY
+    ]
+    if len(found) != 1 or (found[0].get("spec") or {}) != {"policyName": MINTER_POLICY, "validationActions": ["Deny"]}:
+        reasons.append(f"{MINTER_POLICY} is not bound once, denying, everywhere it matches")
+    if policy is None:
+        return reasons + [f"no layer renders {MINTER_POLICY}"]
+    spec = policy.get("spec") or {}
+    constraints = spec.get("matchConstraints") or {}
+    matched = [
+        rule for rule in constraints.get("resourceRules") or []
+        if rule.get("apiGroups") == [""] and rule.get("resources") == ["secrets"]
+        and {"CREATE", "UPDATE"} <= set(rule.get("operations") or [])
+    ]
+    if spec.get("failurePolicy") != "Fail" or not matched or set(constraints) - {"resourceRules"}:
+        reasons.append(f"{MINTER_POLICY} does not fail closed on every create and update of a Secret")
+    conditions = [c.get("expression", "").strip() for c in spec.get("matchConditions") or []]
+    if conditions != [f'request.userInfo.username == "{user}"']:
+        reasons.append(f"{MINTER_POLICY} matches {conditions}, not the writes of {user}")
+    validations = [" ".join(v.get("expression", "").split()) for v in spec.get("validations") or []]
+    names = [
+        re.findall(r'"([^"/]+)/([^"]+)"', v) for v in validations
+        if "request.namespace" in v and "object.metadata.name" in v
+    ]
+    if len(names) != 1 or not names[0]:
+        reasons.append(f"{MINTER_POLICY} does not hold the minter to named Secrets")
+    elif any(namespace == NAMESPACE for namespace, _ in names[0]):
+        reasons.append(f"{MINTER_POLICY} lets the minter write {[n for ns, n in names[0] if ns == NAMESPACE]} in {NAMESPACE}")
+    if 'object.type == "Opaque"' not in validations:
+        reasons.append(f"{MINTER_POLICY} does not hold a Secret the minter writes to Opaque")
+    return reasons
+
+
+# Bindings that write where `chuggy-apply` is, each exempt for what this holds
+# of it: none writes what a run of infra/azure is, or acts as `azure-applier`.
+EXEMPT = {
+    "github-app-token-minter": minter_held,
+    "tekton-events-controller-cluster-access": writes_alone("", "events"),
+    # A `pipelineRef` by name makes no ResolutionRequest.
+    "tekton-pipelines-resolvers": writes_alone("resolution.tekton.dev", "resolutionrequests"),
+}
+
+bindings = [d for d in everything if d.get("kind") in ("RoleBinding", "ClusterRoleBinding")]
+headlamp =[d for d in everything if d.get("kind") == "HelmRelease" and ((d.get("spec") or {}).get("chart") or {}).get("spec", {}).get("chart") == "headlamp"]
+if len(headlamp) != 1:
+    refuse(f"the AKS layers release headlamp {len(headlamp)} times, not once")
+elif (((headlamp[0].get("spec") or {}).get("values") or {}).get("clusterRoleBinding") or {}).get("create") is not False:
+    bindings.append({
+        "kind": "ClusterRoleBinding",
+        "metadata": {"name": "headlamp (its chart's, which its values do not turn off)"},
+        "roleRef": {"kind": "ClusterRole", "name": "cluster-admin"},
+        "subjects": [{"kind": "ServiceAccount", "name": "headlamp", "namespace": "headlamp"}],
+    })
+
+for binding in bindings:
+    metadata = binding.get("metadata") or {}
+    scope = metadata.get("namespace") if binding["kind"] == "RoleBinding" else None
+    if binding["kind"] == "RoleBinding" and scope != NAMESPACE:
+        continue
+    where = f"{binding['kind']} {scope or ''}/{metadata.get('name')}"
+    reference = role_of(binding)
+    role = roles.get(reference)
+    if role is not None:
+        granted = [rule for rule in writes(role.get("rules") or []) if scope == NAMESPACE or reaches_here(rule)]
+    elif reference[2] == "view" and reference[0] == "ClusterRole":
+        granted = []
+    else:
+        granted = [{"resources": ["*"], "verbs": ["*"], "role": f"{reference}, which no layer renders"}]
+    if not granted:
+        continue
+    subjects = [(s.get("kind"), s.get("namespace") or scope, s.get("name")) for s in binding.get("subjects") or []]
+    if binding["kind"] == "RoleBinding" and metadata.get("name") == "build-trigger-runs" and reference == ("Role", NAMESPACE, "build-trigger-runs"):
+        continue
+    if binding["kind"] == "ClusterRoleBinding" and reference[2] in CONTROLLER_ROLES and controller_account and subjects == [controller_account]:
+        continue
+    if binding["kind"] == "ClusterRoleBinding" and metadata.get("name") in EXEMPT:
+        for reason in EXEMPT[metadata["name"]](granted, subjects):
+            refuse(f"{where} is exempt for what it writes, and {reason}")
+        continue
+    refuse(f"{where} grants {subjects} more than a read in {NAMESPACE}: {granted}")
+
+# --- admission --------------------------------------------------------------
+
+RUNS_POLICY = "apply-azure-runs-the-run-file"
+PODS_POLICY = "apply-azure-pods-are-tektons"
+HERE = {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}
+
+
+def cel_literal(text):
+    """A CEL literal of maps, lists, strings and booleans, each value maybe in
+    dyn(), as JSON: tests/aks-build-system.py's reading."""
+    out, stack, i = [], [], 0
+    while i < len(text):
+        if text[i] == '"':
+            end = i + 1
+            while text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[i : end + 1])
+            i = end + 1
+        elif text.startswith("dyn(", i):
+            stack.append("dyn")
+            i += 4
+        elif text[i] == "(":
+            stack.append("(")
+            out.append("(")
+            i += 1
+        elif text[i] == ")":
+            if stack.pop() != "dyn":
+                out.append(")")
+            i += 1
+        else:
+            out.append(text[i])
+            i += 1
+    return json.loads("".join(out))
+
+
+def selects(selector, labels):
+    """Whether a label selector of matchLabels and In and NotIn expressions
+    selects the labels."""
+    if any(labels.get(k) != v for k, v in (selector.get("matchLabels") or {}).items()):
+        return False
+    for expression in selector.get("matchExpressions") or []:
+        value, values = labels.get(expression.get("key")), expression.get("values") or []
+        operator = expression.get("operator")
+        if (operator == "In" and value not in values) or (operator == "NotIn" and value in values):
+            return False
+        if operator not in ("In", "NotIn"):
+            refuse(f"a policy selects namespaces with {operator}, which this does not read")
+    return True
+
+
+def policy_of(name):
+    return next((d for d in everything if key(d) == ("ValidatingAdmissionPolicy", None, name)), None)
+
+
+def binding_of(name):
+    found = [
+        d for d in everything
+        if d.get("kind") == "ValidatingAdmissionPolicyBinding" and (d.get("spec") or {}).get("policyName") == name
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def held(policy, resources):
+    """Whether the policy fails closed on CREATE of the resources in this
+    namespace and nowhere else, as publish.yaml's policies match theirs."""
+    spec = policy.get("spec") or {}
+    constraints = spec.get("matchConstraints") or {}
+    matched = sorted(
+        resource
+        for rule in constraints.get("resourceRules") or []
+        if rule.get("operations") == ["CREATE"]
+        for resource in rule.get("resources") or []
+    )
+    return (
+        spec.get("failurePolicy") == "Fail"
+        and constraints.get("namespaceSelector") == HERE
+        and matched == sorted(resources)
+        and not spec.get("matchConditions")
+    )
+
+
+runs_policy, pods_policy = policy_of(RUNS_POLICY), policy_of(PODS_POLICY)
+if runs_policy is None or objects.get(key(runs_policy)) is None:
+    refuse(f"layer {LAYER} declares no ValidatingAdmissionPolicy {RUNS_POLICY}")
+else:
+    spec = runs_policy.get("spec") or {}
+    if not held(runs_policy, ["pipelineruns"]):
+        refuse(f"{RUNS_POLICY} does not fail closed on every PipelineRun created in {NAMESPACE}, of anyone")
+    if spec.get("paramKind") != {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "GitRepository"}:
+        refuse(f"{RUNS_POLICY} does not take a GitRepository as its param")
+    expressions = {v.get("name"): v.get("expression", "") for v in spec.get("variables") or []}
+    validations = [v.get("expression", "") for v in spec.get("validations") or []]
+    if isinstance(run, dict):
+        file_spec = dict(run.get("spec") or {})
+        file_params = file_spec.pop("params", [])
+        try:
+            policy_spec = cel_literal(expressions.get("spec", ""))
+        except (ValueError, IndexError) as error:
+            refuse(f"{RUNS_POLICY}'s `spec` is not a literal this reads: {error}")
+            policy_spec = None
+        if policy_spec != file_spec:
+            refuse(f"{RUNS_POLICY} holds a run's spec to {policy_spec}, and the run file's is {file_spec}")
+        names = next((json.loads(m.group(1)) for v in validations for m in [re.search(r"param\.name\) == (\[[^\]]*\])", v)] if m), None)
+        if names != [p.get("name") for p in file_params]:
+            refuse(f"{RUNS_POLICY} holds a run's params to {names}, and the run file passes {[p.get('name') for p in file_params]}")
+        modes = [
+            m.group(1) for v in validations if '"mode"' in v for m in [re.search(r'param\.value == "([^"]*)"', v)] if m
+        ]
+        file_mode = [p.get("value") for p in file_params if p.get("name") == "mode"]
+        if modes != file_mode:
+            refuse(f"{RUNS_POLICY} holds a run's mode to {modes}, and the run file's is {file_mode}")
+        allowed = next(
+            (json.loads(m.group(1)) for v in validations
+             for m in [re.search(r"name in\s+(\[[^\]]*\])", v)] if m and "annotations" in v),
+            None,
+        )
+        if allowed != list(RUN_ANNOTATIONS):
+            refuse(f"{RUNS_POLICY} allows the annotations {allowed}, and the run file carries {list(RUN_ANNOTATIONS)}")
+    binding = binding_of(RUNS_POLICY)
+    if binding is None or (binding.get("spec") or {}).get("validationActions") != ["Deny"] or (binding.get("spec") or {}).get("paramRef") != {
+        "name": SOURCE, "namespace": "flux-system", "parameterNotFoundAction": "Deny"
+    } or (binding.get("spec") or {}).get("matchResources"):
+        refuse(f"{RUNS_POLICY} is not bound once, denying, to flux-system/{SOURCE}, refusing where it is not there")
+
+if pods_policy is None or objects.get(key(pods_policy)) is None:
+    refuse(f"layer {LAYER} declares no ValidatingAdmissionPolicy {PODS_POLICY}")
+else:
+    if not held(pods_policy, ["pods", "taskruns"]):
+        refuse(f"{PODS_POLICY} does not fail closed on every pod and TaskRun created in {NAMESPACE}, of anyone")
+    account = f"system:serviceaccount:{controller_account[1]}:{controller_account[2]}" if controller_account else None
+    if not any(
+        v.get("expression", "").strip() == f'request.userInfo.username == "{account}"'
+        for v in (pods_policy.get("spec") or {}).get("validations") or []
+    ):
+        refuse(f"{PODS_POLICY} does not admit the account Tekton's controller runs as, {account}, alone")
+    binding = binding_of(PODS_POLICY)
+    if binding is None or (binding.get("spec") or {}).get("validationActions") != ["Deny"] or set(binding.get("spec") or {}) - {"policyName", "validationActions"}:
+        refuse(f"{PODS_POLICY} is not bound once, denying, everywhere it matches")
+
+build_policy = policy_of("build-trigger-creates-a-run-file")
+if build_policy is None:
+    refuse("no layer renders build-trigger-creates-a-run-file")
+elif selects(
+    ((build_policy.get("spec") or {}).get("matchConstraints") or {}).get("namespaceSelector") or {},
+    {"kubernetes.io/metadata.name": NAMESPACE},
+):
+    refuse(f"build-trigger-creates-a-run-file matches {NAMESPACE}, and refuses every run there")
 
 for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it")
+print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it, in plan mode, when build-trigger does")

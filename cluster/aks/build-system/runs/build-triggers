@@ -1,6 +1,16 @@
-# What `build-trigger` starts in `chuggy-build`, one line a build:
-# <name> <script> <VARIABLE=value>... (triggers.sh). The CronJob gives every
-# line SOURCES_NAMESPACE, RUNS_NAMESPACE, RETRY_DELAY_SECONDS and KEEP_RUNS.
+# What `build-trigger` starts, one line a build: <name> <script>
+# <VARIABLE=value>... (triggers.sh). The CronJob gives every line
+# SOURCES_NAMESPACE, RUNS_NAMESPACE, RETRY_DELAY_SECONDS and KEEP_RUNS, and a
+# line's own value of one replaces the CronJob's.
+#
+# Every line starts a build in `chuggy-build` but `apply-azure`, which starts
+# a plan of infra/azure in `chuggy-apply` when what `fabric-azure` keeps has
+# changed (../../azure-apply/source.yaml). Its INPUTS_ANNOTATION, because that
+# source's revision moves with every fabric commit and its digest only when a
+# file it keeps does; NO_RETRY, because a failed run is read by a person
+# before another starts; WAIT_FOR_LAYER, so the run uses the Task and scripts
+# of its own commit. Its run file is the azure-apply layer's, and so are its
+# grants in `chuggy-apply` and the admission that holds the run to plan mode.
 release trigger.sh PIPELINE=build-chuggy-release RUN_MANIFEST=/runs/build-chuggy-release-run.yaml
 worker run-trigger.sh SOURCE=chuggy-worker KIND=pipelineruns TASK=build-two-platform-image IMAGE=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker INPUTS_ANNOTATION=fabric.chuggy.dev/worker-inputs RUN_MANIFEST=/runs/build-worker-run.yaml
 worker-runtime run-trigger.sh SOURCE=chuggy-worker KIND=pipelineruns TASK=build-two-platform-image IMAGE=${REGISTRY_LOGIN_SERVER}/staging/chuggy/worker-runtime INPUTS_ANNOTATION=fabric.chuggy.dev/worker-inputs RUN_MANIFEST=/runs/build-worker-runtime-run.yaml
@@ -10,3 +20,4 @@ chuggy-docs run-trigger.sh SOURCE=chuggy-docs KIND=pipelineruns TASK=build-two-p
 contract run-trigger.sh SOURCE=chuggy KIND=taskruns TASK=stage-worker-contract IMAGE=${REGISTRY_LOGIN_SERVER}/staging/chuggy/contract RUN_MANIFEST=/runs/stage-worker-contract-run.yaml
 chuggy-linux run-trigger.sh SOURCE=chuggy-linux KIND=taskruns TASK=stage-runner-release IMAGE=${REGISTRY_LOGIN_SERVER}/staging/chuggy-linux/release RUN_MANIFEST=/runs/stage-runner-release-chuggy-linux-run.yaml
 chuggy-darwin run-trigger.sh SOURCE=chuggy-darwin KIND=taskruns TASK=stage-runner-release IMAGE=${REGISTRY_LOGIN_SERVER}/staging/chuggy-darwin/release RUN_MANIFEST=/runs/stage-runner-release-chuggy-darwin-run.yaml
+apply-azure run-trigger.sh SOURCE=fabric-azure RUNS_NAMESPACE=chuggy-apply KIND=pipelineruns TASK=apply-azure SUBJECT_PARAM=mode IMAGE=plan INPUTS_ANNOTATION=fabric.chuggy.dev/azure-inputs RUN_MANIFEST=/runs/apply-azure-run.yaml NO_RETRY=true WAIT_FOR_LAYER=azure-apply

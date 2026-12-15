@@ -1,8 +1,10 @@
 # What cluster/aks/azure-apply/ declares: the namespace a run that plans and
 # applies infra/azure after a merge stands in, the account it signs in to
 # Azure as, where its pods may go, the one thing that account may write in the
-# cluster, the source a trigger will read, and the run itself, which a person
-# starts in plan mode; no trigger does yet.
+# cluster, `build-trigger`'s grant on runs there, the source it reads, the run
+# itself, and the admission that holds every run to the run file in plan
+# mode. `build-trigger` starts a run after a merge that changes what the
+# source keeps, once this layer has applied that commit.
 #
 # A LAYER OF ITS OWN, and not part of `build-system`, so that a fault here
 # stops this layer alone and suspending it is one object.
@@ -11,6 +13,8 @@
 # `secrets` layer once this has made it, and the report mounts it optionally.
 # The Task and Pipeline are Tekton's kinds, which `build-system` installs; on a
 # cluster without them this layer's apply fails, and is retried, until it has.
+# `build-system`'s trigger line waits for this layer; until both have applied
+# a commit, the trigger's Job may fail, and starts nothing.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

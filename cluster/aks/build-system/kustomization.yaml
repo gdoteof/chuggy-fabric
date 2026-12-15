@@ -13,7 +13,9 @@
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. runs/ holds the run files
 # and the trigger lists, which `trigger-runs` carries and the triggers create
 # from; runs/build-track-record-run.yaml, runs/build-sirdocalot-run.yaml and
-# runs/build-chuggy-git-run.yaml are a person's to create.
+# runs/build-chuggy-git-run.yaml are a person's to create. `trigger-runs` also
+# carries ../azure-apply/runs/apply-azure-run.yaml, the plan of infra/azure
+# `build-trigger` starts, which is that layer's file.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -196,7 +198,8 @@ configMapGenerator:
       annotations:
         kustomize.toolkit.fluxcd.io/substitute: disabled
   # What they start, and the lists of what each starts. Substituted, for the
-  # registry's name.
+  # registry's name, and strictly: no file here holds a `$` and a brace that
+  # is not a setting, comments included.
   - name: trigger-runs
     namespace: chuggy-triggers
     files:
@@ -226,6 +229,7 @@ configMapGenerator:
       - runs/publish-worker-contract-run.yaml
       - runs/publish-runner-release-chuggy-linux-run.yaml
       - runs/publish-runner-release-chuggy-darwin-run.yaml
+      - ../azure-apply/runs/apply-azure-run.yaml
   # gtr's admits' scripts, as gtr generates them.
   - name: worker-admit
     namespace: chuggy-admit
