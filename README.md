@@ -2442,8 +2442,9 @@ The API's audience is `https://app.chug.gy/api` and the tool server's
 `https://mcp.chug.gy/mcp`. Kratos's session cookie is on `chug.gy`, and its
 return URLs and CORS, and Hydra's, admit `app.chug.gy`. Ory's files are gtr's;
 the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
-`aks-entry-point` holds every vteng.io URL gtr's `hydra.yaml` and
-`kratos.yaml` name to an override. Ory's UI's welcome page is a copy of gtr's
+`aks-entry-point` holds every value naming a vteng.io host that gtr's
+`hydra.yaml` and `kratos.yaml` give, a URL or the passkey's relying party, to
+an override. Ory's UI's welcome page is a copy of gtr's
 with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
 
 **DNS.** Each of the nine is a proxied CNAME to this cluster's tunnel, by
@@ -3791,8 +3792,8 @@ they are sent to `https://chuggy.vteng.io/invite` with the flow's id and no
 identity. Registering with a password asks the same gate with no token and is
 always refused.
 
-An identity also holds an account because its owner, signed in by password,
-pressed `Link GitHub` on `https://id.vteng.io/settings`, or because whoever
+An identity also holds an account because its owner, signed in by password or
+by passkey, pressed `Link GitHub` on `https://id.vteng.io/settings`, or because whoever
 wrote it through Kratos's admin API gave it
 `credentials.oidc.config.providers` with `provider: github` and the account's
 numeric id as `subject` — the `id` that `https://api.github.com/users/<login>`
@@ -3804,6 +3805,31 @@ a credential written through the admin API leaves none.
 `tests/kratos-github.py` holds it. `cluster/apps/ory/ui/login.hbs` draws the
 card over one image's markup, and `tests/ory-ui-view.py` refuses another image
 until the view names it.
+
+**A passkey is enrolled at the id host's `/settings` and offered on the card
+that confirms a signed-in person, not on the card that signs one in.** That
+card is the fresh sign-in a destructive approval asks for (`prompt=login`),
+which a round trip to GitHub cannot answer. Registering with a passkey asks
+the gate with no token and is always refused, as a password is, and leaves the
+credential the browser made in the person's passkey manager. The relying party
+is `id.chug.gy`, restated for AKS over the `id.vteng.io` gtr's `kratos.yaml`
+names, and it cannot move: a browser binds a passkey to it, and another id
+strands every enrolment. Kratos at the pinned version asks the browser, and
+nothing in `kratos.yaml` sets, for a platform authenticator, which leaves a
+security key out; for a discoverable credential; and for user verification
+preferred, not required, so `amr` naming `passkey` does not say the person was
+verified. Once an identity holds a passkey its settings page offers `Unlink
+GitHub`. A person who unlinks it signs in at the ordinary card by following
+`Use a password` and taking the passkey their browser offers in the E-Mail
+field's autofill; a browser that offers none leaves them no way in there, and
+that is accepted.
+
+This was run against the pinned Kratos, Hydra and UI images with this tree's
+views, `localhost` as the relying party, a virtual authenticator in a headless
+browser and no edge; `Unlink GitHub` only on an identity written through the
+admin API. It was not run on `id.chug.gy` in a real browser, with a real
+authenticator and its autofill, through the console's `/invite` page, or on a
+refresh through GitHub.
 
 **Three things come before the merge that deploys it, and nothing here can
 enforce the order.** Two are in the App's settings at GitHub,

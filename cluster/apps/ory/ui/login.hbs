@@ -35,7 +35,8 @@
     asked for, and its GitHub button is filled. The element and the link above
     close and open the fields, and the rest is the rules below, each under its
     reason. The script presses the GitHub button for a browser that came from
-    an invite link, and is the paragraph under PRESSED below.
+    an invite link, and is the paragraph under PRESSED below. A passkey is
+    offered only on the card where a signed-in person confirms it is them.
 
     READ AGAINST THE IMAGE
     sha256:46a7bac1ad0c67c692b37d0380613fd4618fd751afac2c5314aa8d3ae77ef1f0
@@ -180,6 +181,22 @@
   #login
     form:has(button[name="provider"])
     div:has(input[name="identifier"]):not(:has(button[name="provider"])) {
+    display: none;
+  }
+
+  {{! A PASSKEY ONLY WHERE A PERSON CONFIRMS IT IS THEM. The image draws the
+      passkey form on the card that signs a person in as well as on the one
+      that confirms a signed-in person, and on the first it is a third answer
+      for a person new here, who has no passkey. That card is known by its
+      E-Mail field, an identifier of a type a person fills in; a refresh
+      carries the identity's address in fields of the hidden type, or none.
+      One :has() cannot hold another, so the rule is keyed on the element that
+      holds the visible field, and hides the form that holds the passkey's
+      trigger and no other.
+
+      HIDDEN IS NOT OFF. Kratos accepts a passkey posted to that flow, and a
+      browser may offer one in the E-Mail field's autofill. }}
+  #login div:has(input[name="identifier"]:not([type="hidden"])) form:has([name="passkey_login_trigger"]) {
     display: none;
   }
 

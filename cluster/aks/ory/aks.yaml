@@ -8,7 +8,8 @@
 # app.chug.gy, where gtr's files (cluster/apps/ory/) say auth.vteng.io,
 # id.vteng.io and chuggy.vteng.io. Ory reads a setting from a variable named
 # for its path over the file's, so gtr's files are mounted unchanged and every
-# URL in them that names a host is restated below; a list as JSON.
+# value in them that names a host, a URL or the passkey's relying party, is
+# restated below; a list as JSON.
 # tests/aks-entry-point.py holds that none of gtr's hosts is left.
 #
 # ONE SESSION FOR id.chug.gy AND app.chug.gy. Kratos's session cookie is set
@@ -101,6 +102,8 @@ spec:
             - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://app.chug.gy/invite' }
             - { name: SELFSERVICE_FLOWS_SETTINGS_UI_URL, value: 'https://id.chug.gy/settings' }
             - { name: SELFSERVICE_FLOWS_LOGOUT_AFTER_DEFAULT_BROWSER_RETURN_URL, value: 'https://id.chug.gy/login' }
+            - { name: SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ID, value: 'id.chug.gy' }
+            - { name: SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ORIGINS, value: '["https://id.chug.gy"]' }
             - { name: SESSION_COOKIE_DOMAIN, value: 'chug.gy' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }

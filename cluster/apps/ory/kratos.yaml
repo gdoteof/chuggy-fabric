@@ -37,14 +37,30 @@ selfservice:
       enabled: false
     link:
       enabled: false
-    # OFF, AND SAID. Each can register an identity where it is on, and Kratos's
-    # default for both is off; tests/kratos-github.py reads this document and
-    # not Kratos's defaults, so each says so here. `flows.registration` below
+    # OFF, AND SAID. It can register an identity where it is on, and Kratos's
+    # default for it is off; tests/kratos-github.py reads this document and
+    # not Kratos's defaults, so it says so here. `flows.registration` below
     # argues what a method that registers has to carry.
     webauthn:
       enabled: false
+    # A PASSKEY IS A FIRST FACTOR HERE, enrolled on the settings page and
+    # offered on the card that confirms a person who is already signed in;
+    # login.hbs keeps it off the card that signs one in. The method can
+    # register an identity, so `flows.registration` below gives it the
+    # refusal.
+    #
+    # THE RELYING PARTY IS THE ID HOST AND CANNOT MOVE. A browser binds a
+    # passkey to `rp.id`, so changing the id strands every passkey enrolled
+    # under it. The one that serves is the host cluster/aks/ory/aks.yaml
+    # restates for this.
     passkey:
-      enabled: false
+      enabled: true
+      config:
+        rp:
+          display_name: chuggy
+          id: id.vteng.io
+          origins:
+            - https://id.vteng.io
     # SIGN-IN WITH GITHUB, AND AN IDENTITY FOR AN ACCOUNT THE GATE ADMITS.
     # Kratos looks the account's numeric id up among the credentials its
     # identities carry, as `github:<id>`, and signs in the one that holds it.
@@ -56,10 +72,12 @@ selfservice:
     # every GitHub account that asks.
     #
     # An identity comes to hold an account by being registered with it, past
-    # that gate; by its owner, signed in by password, linking it on the
-    # settings page; or by whoever writes the identity through the admin API
-    # giving it the `oidc` credential. The settings page does not unlink an
-    # account from an identity it is the only way into.
+    # that gate; by its owner, signed in by password or by passkey, linking it
+    # on the settings page; or by whoever writes the identity through the
+    # admin API giving it the `oidc` credential. The settings page does not
+    # unlink an account from an identity it is the only way into; a passkey is
+    # a second way in, so it offers to unlink GitHub from an identity that
+    # holds one.
     #
     # REGISTERING AND LINKING KEEP A TOKEN, WHICH SIGNING IN DOES NOT. Kratos
     # stores the GitHub access token a registration or a link was made with in
@@ -140,8 +158,9 @@ selfservice:
     # that run before it stores an identity from the registering method's own
     # list, and does not fall back to a list for the whole flow. So every
     # method that can register is either off above or hooked here:
-    # `code`, `webauthn` and `passkey` are off, `oidc` carries the gate, and
-    # `password`, which signing in needs on, carries the refusal.
+    # `code` and `webauthn` are off, `oidc` carries the gate, and `password`,
+    # which signing in needs on, and `passkey`, which confirming a signed-in
+    # person needs on, carry the refusal.
     # tests/kratos-github.py holds each, and refuses a method it does not
     # know.
     #
@@ -150,7 +169,9 @@ selfservice:
     # one link admits each account that presents it until the link is used,
     # revoked or expired. And for anyone at all, the work of being refused: a
     # flow row for each one started, and for a password a hash and a breach
-    # lookup before the refusal is asked for.
+    # lookup before the refusal is asked for. A refused passkey registration
+    # has already made a credential in the browser, so the person's passkey
+    # manager keeps one for an account that does not exist.
     #
     # What an identity does NOT grant in chuggy is the reason that cost is
     # bearable: access is a relation tuple in Keto, and registering writes
@@ -173,7 +194,8 @@ selfservice:
       # hand. The stock page at id.vteng.io/registration is still served by
       # ory-ui, and Kratos sends nobody to it. Handed a flow's id by someone
       # who carried it there, it draws that flow's form, a password's fields
-      # among them, and what refuses that form is the `password` hook below.
+      # among them and a passkey's button beside them, and what refuses each
+      # is its method's hook below.
       # tests/kratos-github.py refuses a `ui_url` on the host Kratos serves.
       ui_url: https://chuggy.vteng.io/invite
       lifespan: 10m
@@ -234,6 +256,18 @@ selfservice:
             # Nothing reaches this while the refusal stands in front of it.
             # Kept against that changing, for what the `oidc` list says its
             # absence costs.
+            - hook: session
+        passkey:
+          hooks:
+            # THE REFUSAL, as `password` carries it: a passkey makes an
+            # identity that holds no GitHub account.
+            - hook: web_hook
+              config:
+                url: http://chuggy-access-plane.chuggy.svc.cluster.local:3003/hooks/v1/registration
+                method: POST
+                body: file:///etc/config/registration.refusal.jsonnet
+                response:
+                  parse: true
             - hook: session
     settings:
       ui_url: https://id.vteng.io/settings
