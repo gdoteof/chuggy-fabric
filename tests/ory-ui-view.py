@@ -9,7 +9,10 @@ draws a card otherwise the tree evaluates as it does now.
 `cluster/apps/ory/ui/login.hbs` closes the password form and leaves the GitHub
 button by where the image draws each. An image that drew the two in one form
 would have the view hide both: the card a person new here meets would offer the
-link to a password and nothing else.
+link to a password and nothing else. It also hides the passkey form on the card
+that signs a person in, by that card's visible E-Mail field and the form's
+`passkey_login_trigger`, and leaves it on the card that confirms a signed-in
+person; nothing here holds that rule to the image's markup.
 
 ITS SCRIPT PRESSES THE GITHUB BUTTON AND NOTHING ELSE. For a browser that
 came from an invite link `login.hbs` presses the card's one answer, which is the
@@ -150,7 +153,8 @@ VIEWS = {
             "The view hides parts of the login card by where that image draws them, so drive "
             "the card under the new image first -- as it arrives, after `Use a password`, after "
             "a refused password, after an expired flow, after a Cancel at GitHub -- and see the "
-            "GitHub button on every one."
+            "GitHub button on every one, and no passkey button on any; then confirm a signed-in "
+            "person who holds a passkey (`prompt=login`) and see one there."
         ),
     ),
     "consent.hbs": View(

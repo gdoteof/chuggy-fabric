@@ -32,7 +32,9 @@
 #
 # Kratos's admin API is on another port entirely and is not in `kratos-public`;
 # its `/schemas` and `/.well-known/ory` endpoints are reached by this app over
-# the cluster network, so a browser has no reason to and does not.
+# the cluster network. A browser does fetch `/.well-known/ory/webauthn.js`,
+# the script a passkey's button runs, and fetches it from this app, which
+# serves it from Kratos; nothing of Kratos's is routed for it.
 #
 # --------------------------------------------------------------- the consent ----
 #
