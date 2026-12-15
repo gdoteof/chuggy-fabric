@@ -531,6 +531,12 @@
         # what it refuses, its two lists pinned, and no value printed.
         azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
 
+        # And the scripts the applier's steps run: the plan, its apply under
+        # one interrupt, the settings rendered and applied after it, the
+        # workload identity Terraform is given, and its binary fetched by a
+        # pinned hash.
+        azure-apply-steps = import ./tests/azure-apply-steps.nix { inherit pkgs; };
+
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
