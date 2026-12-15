@@ -27,13 +27,12 @@ worker_amd64_vm_size = "Standard_D8as_v7"
 worker_amd64_zones   = ["1", "2", "3"]
 worker_max_count     = 3
 
-# gtr runs Postgres 18.3, so the move is a dump and restore. Burstable, two
-# cores and 4GiB: over two weeks gtr's Postgres peaked at 0.9GiB and 0.4
-# cores, and 0.4 of a core is what a B2s sustains without spending the
-# credits it banks while idle. It runs without a standby until signup opens;
-# then it moves to General Purpose and gains a zone-redundant standby
-# (postgres_standby_zone). 32GiB is the least storage the service offers.
+# gtr runs Postgres 18.3, so the move is a dump and restore. General
+# Purpose, two cores and 8GiB: chuggy's steady load is above what a Burstable
+# B2s sustains without credits. It runs without a standby until signup opens,
+# when postgres_standby_zone gives it a zone-redundant one. 32GiB is the least
+# storage the service offers.
 postgres_version    = "18"
-postgres_sku        = "B_Standard_B2s"
+postgres_sku        = "GP_Standard_D2ds_v5"
 postgres_storage_mb = 32768
 postgres_zone       = "1"

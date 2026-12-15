@@ -161,11 +161,11 @@ Azure role assignment the account layer makes; anyone else needs one too.
   one role assignment a secret.
 - A storage account (StorageV2, zone-redundant) that accepts no shared key and
   serves nothing anonymously, with one container, `loki`.
-- Postgres 18 Flexible Server, Burstable `B2s`, in zone 1, reached only from
-  inside the virtual network. It keeps 14 days of point-in-time restore,
-  grows its storage on its own, and allows the extensions Ory's migrations
-  make. It runs without a standby until signup opens; then it moves to
-  General Purpose and `postgres_standby_zone` gives it a zone-redundant one.
+- Postgres 18 Flexible Server, General Purpose `D2ds_v5`, in zone 1, reached
+  only from inside the virtual network. It keeps 14 days of point-in-time
+  restore, grows its storage on its own, and allows the extensions Ory's
+  migrations make. It runs without a standby until signup opens, when
+  `postgres_standby_zone` gives it a zone-redundant one.
 - A Log Analytics workspace keeping a year of audit logs:
   - the Kubernetes API's (`kube-audit-admin`, which leaves out reads);
   - Postgres's, with pgaudit logging DDL and role changes;
