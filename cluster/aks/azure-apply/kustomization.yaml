@@ -1,0 +1,14 @@
+# What the `azure-apply` layer applies: the namespace a run of infra/azure
+# stands in and who it is there (platform.yaml), the one thing its account may
+# write in the cluster (settings.yaml), and the source a trigger will start a
+# run from (source.yaml). No Task, Pipeline or trigger yet, so nothing runs in
+# `chuggy-apply`.
+#
+# A FILE THAT IS NOT IN `resources` IS NOT APPLIED. guard.py and the scripts
+# beside it are what a run's steps will run, and no object here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform.yaml
+  - settings.yaml
+  - source.yaml

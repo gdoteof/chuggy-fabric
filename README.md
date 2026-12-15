@@ -1464,6 +1464,9 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/milestone/          the credit milestone's daily spend check
     cluster/aks/build-system/       Tekton, every build and publish, their
                                     triggers and their admission
+    cluster/aks/azure-apply/        where a run applying `infra/azure`
+                                    after a merge stands, its guard and
+                                    the scripts its steps will run
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/registry-public/    the read-only registry front members'
@@ -1602,7 +1605,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-api-idempotency-keying` | `chuggy` | `chuggy-api` | `idempotency-keying` |
 | `chuggy-report-flux-token` | `chuggy` | `chuggy-report-flux` | `token` |
 | `chuggy-report-build-token` | `chuggy`, `chuggy-build`, `chuggy-publish` | `chuggy-report-build` | `token` |
-| `chuggy-report-azure-token` | `chuggy` | `chuggy-report-azure` | `token` |
+| `chuggy-report-azure-token` | `chuggy`, `chuggy-apply` | `chuggy-report-azure` | `token` |
 | `chuggy-github-app-portal-private-key` | `chuggy` | `chuggy-github-app-portal` | `private-key` |
 | `chuggy-github-app-worker-private-key` | `chuggy` | `chuggy-github-app-worker` | `private-key` |
 | `chuggy-github-app-portal-client-client-secret` | `chuggy` | `chuggy-github-app-portal-client` | `client-secret` |
@@ -2954,10 +2957,41 @@ write.
 ### Applying `infra/azure` after a merge
 
 A Tekton run is to apply `infra/azure` after a merge; nothing runs it yet.
-Before it applies, `cluster/aks/azure-apply/guard.py` reads the plan it made,
-`terraform show -json`, and refuses the whole plan where applying it is not
-safe unattended, printing each refused change's address, actions and rule and
-never a `before` or `after` value. It refuses a plan that errored or is
+The layer `azure-apply` holds everything it stands in but the run itself, and
+is a layer of its own, so a fault in it stops it alone and suspending it is one
+object:
+
+- the namespace `chuggy-apply`, which enforces `restricted`, and in it the
+  service account `azure-applier`, annotated with `AZURE_APPLIER_CLIENT_ID`
+  and asking for a token of a day, the longest Azure's workload identity
+  takes: Terraform reads the token once in each process and presents it again
+  at every later sign-in, and the kubelet replaces it only at four fifths of
+  its life. It is the namespace's one identity, alone there because whatever
+  may create a pod in a namespace may run it as any account there. Neither it
+  nor `default` mounts an API token by default; the run's last step will be
+  given one.
+- its network policy: nothing in, and out only what a publish's pods have,
+  DNS and HTTPS at public addresses and at private ones outside the pod and
+  service ranges, never 169.254.0.0/16 or 168.63.129.16.
+- the one thing `azure-applier` may do in the cluster: patch the ConfigMap
+  `flux-system/azure-settings`, which is to say rewrite the settings every
+  layer here substitutes from. That is what the run's last step applies them
+  with, as under "Settings from Terraform"; it may not create the ConfigMap,
+  which is an operator's to make.
+- the source `fabric-azure`, `fabric` read again keeping only `infra/azure/`
+  and `cluster/aks/settings.py`, which a trigger will start a run from when
+  its digest moves. It is not the reporter of that name, which chuggy verifies
+  by `chuggy-report-azure`; that Secret is mapped into `chuggy-apply` too.
+
+The identity, its federation with
+`system:serviceaccount:chuggy-apply:azure-applier` and every right it holds in
+Azure are the account layer's (chuggy-ai/chuggy-azure); nothing here can widen
+them. `tests/aks-azure-apply.py` holds the layer as it renders.
+
+Before the run applies, `cluster/aks/azure-apply/guard.py` reads the plan it
+made, `terraform show -json`, and refuses the whole plan where applying it is
+not safe unattended, printing each refused change's address, actions and rule
+and never a `before` or `after` value. It refuses a plan that errored or is
 incomplete, a resource in a module, and a plan missing an output
 `cluster/aks/settings.py` reads. Of each managed change:
 

@@ -1,0 +1,95 @@
+# Where a run that plans and applies infra/azure after a merge stands, and who
+# it is there: the namespace `chuggy-apply`, and in it `azure-applier`, the one
+# identity a pod there signs in to Azure as.
+#
+# ONE IDENTITY, ALONE IN ITS NAMESPACE, because whatever may create a pod in a
+# namespace may run it as any service account there
+# (../build-system/platform.yaml). `azure-applier` writes infra/azure's
+# resources, so nothing else runs beside it. The identity, its federation with
+# `system:serviceaccount:chuggy-apply:azure-applier` and every grant it holds
+# in Azure are the account layer's (chuggy-ai/chuggy-azure); nothing here can
+# widen them.
+#
+# NEITHER ACCOUNT MOUNTS AN API TOKEN BY DEFAULT. That is the accounts'
+# default and not a claim about every pod: the run's last step will be given
+# one, to apply `azure-settings` (settings.yaml).
+#
+# WHERE A POD MAY GO is where a publish's pods may (../build-system/
+# platform.yaml): the cluster's DNS, and HTTPS at every public address, which
+# is Azure Resource Manager, Entra, the state's storage account, HashiCorp's
+# releases and registry, GitHub, chuggy's API and the cluster's own; and HTTPS
+# at the private addresses outside the pod and service ranges, where the Key
+# Vault's private endpoint is. Never the instance metadata service or Azure's
+# host address, 169.254.169.254 and 168.63.129.16, through which a pod would
+# act as its node. Nothing may reach a pod here.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-apply
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: azure-applier
+  namespace: chuggy-apply
+  annotations:
+    azure.workload.identity/client-id: "${AZURE_APPLIER_CLIENT_ID}"
+    # The longest life Azure's workload identity takes, in seconds. Terraform
+    # reads the token's file once in each process, and presents that same
+    # token whenever it next asks Entra for an access token, for a resource
+    # it has not asked for yet or to renew one; the kubelet replaces a token
+    # only once four fifths of its life has gone. Under the default hour a
+    # process can start with minutes left on its token and fail part-way
+    # through an apply (environment.sh).
+    azure.workload.identity/service-account-token-expiration: "86400"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-apply
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chuggy-apply
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: apply-egress
+  namespace: chuggy-apply
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: tekton.dev/taskRun, operator: Exists }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }

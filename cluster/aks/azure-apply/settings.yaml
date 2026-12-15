@@ -1,0 +1,31 @@
+# What `azure-applier` may do in the cluster: rewrite `azure-settings`, the
+# ConfigMap every layer substitutes from, and nothing else. The run's last
+# step applies it with settings.sh, whose `kubectl apply --server-side` sends
+# one PATCH and reads nothing first. No `create`, because a create cannot be
+# held to a name; the ConfigMap is an operator's to make (README.md,
+# "Settings from Terraform").
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: azure-applier-writes-settings
+  namespace: flux-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [azure-settings]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: azure-applier-writes-settings
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: azure-applier-writes-settings
+subjects:
+  - kind: ServiceAccount
+    name: azure-applier
+    namespace: chuggy-apply

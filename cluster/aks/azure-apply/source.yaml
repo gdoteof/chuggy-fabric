@@ -1,0 +1,22 @@
+# `fabric-azure`: `fabric` read again, keeping only infra/azure/ and
+# cluster/aks/settings.py, what a run applies, as `fabric-release` keeps its
+# two directories (../build-system/sources.yaml). No Kustomization reads it: a
+# trigger will start a run when its artifact's digest moves, so a run starts
+# only when what it applies changed.
+#
+# A Flux source, and not the reporter of the same name that chuggy's api
+# verifies by `chuggy-report-azure` (cluster/chuggy/chuggy-api.yaml).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: fabric-azure
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/gdoteof/chuggy-fabric.git
+  ref:
+    branch: main
+  ignore: |
+    /*
+    !/infra/azure/
+    !/cluster/aks/settings.py

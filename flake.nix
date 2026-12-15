@@ -538,6 +538,11 @@
         # pinned hash.
         azure-apply-steps = import ./tests/azure-apply-steps.nix { inherit pkgs; };
 
+        # And the layer its run stands in: one identity alone in its
+        # namespace, which may patch azure-settings and nothing else, reaching
+        # only DNS and HTTPS, and the source a trigger will read.
+        aks-azure-apply = import ./tests/aks-azure-apply.nix { inherit pkgs; };
+
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
