@@ -1,0 +1,345 @@
+# What a run of infra/azure is: the Task `apply-azure`, seven steps in one pod
+# as `azure-applier`, and the Pipeline that runs it once and reports how it
+# ended as the action `plan-azure` or `apply-azure` at the fabric's commit.
+# runs/apply-azure-run.yaml is what a person starts one from, in plan mode.
+#
+# THE GUARD IS A GATE BECAUSE NO STEP SETS `onError`. A step that fails stops
+# every step after it, so a plan guard.py refuses is never applied, and an
+# apply that failed renders and applies no settings.
+#
+# WHAT HOLDS A SECRET STAYS IN MEMORY. The checkout and the work directory are
+# one `medium: Memory` volume: the saved plan, its JSON, the outputs and the
+# errored.tfstate a failed state write leaves in infra/azure hold the Postgres
+# administrator's password, and never reach a node's disk. Terraform's binary
+# is no secret, and is on disk.
+#
+# EACH CREDENTIAL REACHES ITS STEPS ALONE. Azure's token is injected into every
+# container but those `skip-containers` names, which leaves `step-plan` and
+# `step-apply`: Tekton's `prepare` is the pod's one init container while no
+# step has a `script:` or a relative `workingDir`. The pod mounts no API token;
+# `settings` mounts the one it applies `azure-settings` with.
+#
+# THE LIMITS ARE ESTIMATES (README.md, "Applying `infra/azure` after a
+# merge"). `init` writes the providers into the memory volume from `plan`,
+# whose limit is charged with them.
+#
+# RESTRICTED. Every step runs as a user, with no capability, on a read-only
+# root: the namespace's pod security enforces it (platform.yaml).
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: apply-azure
+  namespace: chuggy-apply
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: "prepare;step-fetch;step-terraform;step-guard;step-render;step-settings"
+    cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+spec:
+  params:
+    - { name: url, type: string, description: The fabric repository. }
+    - { name: commit, type: string, description: The full hash of the fabric commit whose infra/azure is planned. }
+    - { name: mode, type: string, description: "`plan`, which applies nothing, or `apply` (apply.sh)." }
+  volumes:
+    - name: scripts
+      configMap:
+        name: apply-scripts
+        items:
+          - { key: fetch.sh, path: fetch.sh }
+          - { key: fetch-terraform.py, path: azure-apply/fetch-terraform.py }
+          - { key: environment.sh, path: azure-apply/environment.sh }
+          - { key: plan.sh, path: azure-apply/plan.sh }
+          - { key: guard.py, path: azure-apply/guard.py }
+          - { key: apply.sh, path: azure-apply/apply.sh }
+          - { key: render.sh, path: azure-apply/render.sh }
+          - { key: settings.sh, path: azure-apply/settings.sh }
+          - { key: settings.py, path: settings.py }
+    - name: apply
+      emptyDir:
+        medium: Memory
+        sizeLimit: 512Mi
+    - name: tools
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: kube-api
+      projected:
+        sources:
+          - serviceAccountToken: { path: token }
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - { key: ca.crt, path: ca.crt }
+          - downwardAPI:
+              items:
+                - { path: namespace, fieldRef: { fieldPath: metadata.namespace } }
+  steps:
+    - name: fetch
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /apply/source }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply }
+        - { name: tmp, mountPath: /tmp }
+    - name: terraform
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [python3, -I, -B, /scripts/azure-apply/fetch-terraform.py]
+      env:
+        - { name: TOOLS_DIR, value: /tools }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tools, mountPath: /tools }
+    - name: plan
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/azure-apply/plan.sh]
+      env:
+        - { name: SOURCE_DIR, value: /apply/source }
+        - { name: WORK_DIR, value: /apply/work }
+        - { name: TOOLS_DIR, value: /tools }
+        - { name: ARM_SUBSCRIPTION_ID, value: "${SUBSCRIPTION_ID}" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        # Terraform's own use, an estimate of 1Gi, and the providers `init`
+        # writes into the memory volume, about 300 MB.
+        requests: { cpu: 250m, memory: 384Mi }
+        limits: { memory: 1344Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply }
+        - { name: tools, mountPath: /tools, readOnly: true }
+    - name: guard
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [python3, -I, -B, /scripts/azure-apply/guard.py, /apply/work/plan.json]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 512Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply, readOnly: true }
+    - name: apply
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/azure-apply/apply.sh]
+      env:
+        - { name: MODE, value: $(params.mode) }
+        - { name: SOURCE_DIR, value: /apply/source }
+        - { name: WORK_DIR, value: /apply/work }
+        - { name: TOOLS_DIR, value: /tools }
+        - { name: ARM_SUBSCRIPTION_ID, value: "${SUBSCRIPTION_ID}" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        # Terraform's own use, an estimate.
+        requests: { cpu: 250m, memory: 256Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply }
+        - { name: tools, mountPath: /tools, readOnly: true }
+    - name: render
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/azure-apply/render.sh]
+      env:
+        - { name: WORK_DIR, value: /apply/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply }
+    - name: settings
+      image: alpine/k8s:1.33.1@sha256:7f8133af0dd210cb5b168f889c5bc77dd65ecc935f3e3cb72d1b98ff96bfed40
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/azure-apply/settings.sh]
+      env:
+        # kubectl keeps a discovery cache under it.
+        - { name: HOME, value: /tmp }
+        - { name: WORK_DIR, value: /apply/work }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 25m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: kube-api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+---
+# A run of infra/azure at one fabric commit: `apply` once, never retried,
+# since a run that failed is read by a person before another starts; then
+# the report of how it ended, as the action named by the mode.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: apply-azure
+  namespace: chuggy-apply
+spec:
+  params:
+    - { name: url, type: string, description: The fabric repository. }
+    - { name: commit, type: string, description: The full hash of the fabric commit whose infra/azure is planned. }
+    - { name: mode, type: string, description: "`plan` or `apply`." }
+  tasks:
+    - name: apply
+      taskRef: { name: apply-azure }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: mode, value: $(params.mode) }
+  finally:
+    - name: report
+      timeout: 5m0s
+      onError: continue
+      taskRef: { name: report-actions }
+      params:
+        - { name: actions, value: https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions }
+        - { name: commit, value: $(params.commit) }
+        - { name: detail, value: $(context.pipelineRun.name) }
+        - name: link
+          value: https://grafana.chug.gy/d/chuggy-releases?var-run=$(context.pipelineRun.name)
+        - name: statuses
+          value: |
+            $(params.mode)-azure $(tasks.apply.status)
+---
+# What a run tells chuggy of how it ended, as publish.yaml's `report-actions`
+# does for a publish, with the bearer of the reporter `fabric-azure`.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: report-actions
+  namespace: chuggy-apply
+spec:
+  params:
+    - name: actions
+      description: The address a project's actions are under. A report is posted to `/<action>/reports` below it.
+      type: string
+    - name: commit
+      description: The full hash of the commit the tasks ran at.
+      type: string
+    - name: detail
+      description: What names the run to a person.
+      type: string
+    - name: link
+      description: Where a person reads more of the run.
+      type: string
+    - name: statuses
+      description: One line a task, the action it is reported as and then how it ended.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: apply-scripts
+        items:
+          - { key: report.sh, path: report.sh }
+    - name: tmp
+      emptyDir: {}
+    - name: bearer
+      secret:
+        secretName: chuggy-report-azure
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
+  steps:
+    - name: report
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/report.sh]
+      env:
+        - { name: ACTIONS, value: $(params.actions) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DETAIL, value: $(params.detail) }
+        - { name: LINK, value: $(params.link) }
+        - { name: STATUSES, value: $(params.statuses) }
+        - { name: BEARER, value: /var/run/chuggy/reporter/token }
+        - { name: ANSWER, value: /tmp/answer }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: bearer, mountPath: /var/run/chuggy/reporter, readOnly: true }

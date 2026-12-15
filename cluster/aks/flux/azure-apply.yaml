@@ -1,13 +1,16 @@
 # What cluster/aks/azure-apply/ declares: the namespace a run that plans and
 # applies infra/azure after a merge stands in, the account it signs in to
 # Azure as, where its pods may go, the one thing that account may write in the
-# cluster, and the source a trigger will read. No run exists yet.
+# cluster, the source a trigger will read, and the run itself, which a person
+# starts in plan mode; no trigger does yet.
 #
 # A LAYER OF ITS OWN, and not part of `build-system`, so that a fault here
 # stops this layer alone and suspending it is one object.
 #
 # NO `dependsOn`. `chuggy-report-azure` is written into its namespace by the
-# `secrets` layer once this has made it.
+# `secrets` layer once this has made it, and the report mounts it optionally.
+# The Task and Pipeline are Tekton's kinds, which `build-system` installs; on a
+# cluster without them this layer's apply fails, and is retried, until it has.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

@@ -957,7 +957,8 @@ while the cluster keeps the event, a Warning on its Alert:
 
 The reporter `fabric-azure`, verified by the bearer in the Secret
 `chuggy-report-azure`, may report `plan-azure` and `apply-azure`, the actions
-this repository declares in `.chug/actions`. Nothing presents its bearer yet.
+this repository declares in `.chug/actions`. A run of `apply-azure` presents
+it, as the action its mode names ("Applying `infra/azure` after a merge").
 Chuggy accepts a report only of an action a repository bound to the project
 declares, and refuses every declaration of a commit with one file it refuses,
 so `tests/declared-actions.py` holds those files to its rules. What that check
@@ -1464,9 +1465,9 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/milestone/          the credit milestone's daily spend check
     cluster/aks/build-system/       Tekton, every build and publish, their
                                     triggers and their admission
-    cluster/aks/azure-apply/        where a run applying `infra/azure`
-                                    after a merge stands, its guard and
-                                    the scripts its steps will run
+    cluster/aks/azure-apply/        the run that plans and applies
+                                    `infra/azure` after a merge, where it
+                                    stands, its guard and its steps' scripts
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/registry-public/    the read-only registry front members'
@@ -2956,10 +2957,11 @@ write.
 
 ### Applying `infra/azure` after a merge
 
-A Tekton run is to apply `infra/azure` after a merge; nothing runs it yet.
-The layer `azure-apply` holds everything it stands in but the run itself, and
-is a layer of its own, so a fault in it stops it alone and suspending it is one
-object:
+A Tekton run is to apply `infra/azure` after a merge. Today a person starts it,
+in plan mode only; the trigger, the admission rules and turning apply on are
+still to come. The layer `azure-apply` holds the run and everything it stands
+in, and is a layer of its own, so a fault in it stops it alone and suspending
+it is one object:
 
 - the namespace `chuggy-apply`, which enforces `restricted`, and in it the
   service account `azure-applier`, annotated with `AZURE_APPLIER_CLIENT_ID`
@@ -2968,7 +2970,7 @@ object:
   at every later sign-in, and the kubelet replaces it only at four fifths of
   its life. It is the namespace's one identity, alone there because whatever
   may create a pod in a namespace may run it as any account there. Neither it
-  nor `default` mounts an API token by default; the run's last step will be
+  nor `default` mounts an API token by default; the run's last step is
   given one.
 - its network policy: nothing in, and out only what a publish's pods have,
   DNS and HTTPS at public addresses and at private ones outside the pod and
@@ -2981,7 +2983,9 @@ object:
 - the source `fabric-azure`, `fabric` read again keeping only `infra/azure/`
   and `cluster/aks/settings.py`, which a trigger will start a run from when
   its digest moves. It is not the reporter of that name, which chuggy verifies
-  by `chuggy-report-azure`; that Secret is mapped into `chuggy-apply` too.
+  by `chuggy-report-azure`; that Secret is mapped into `chuggy-apply` too,
+  where the run reports with it.
+- the Task `apply-azure` and the Pipeline of that name, below.
 
 The identity, its federation with
 `system:serviceaccount:chuggy-apply:azure-applier` and every right it holds in
@@ -3009,6 +3013,45 @@ incomplete, a resource in a module, and a plan missing an output
 `tests/azure-apply-guard.py` pins both lists, holds each to a resource
 `infra/azure` declares, and runs every rule over plans in the documented
 shape; a change that weakens the guard is a change to that test.
+
+The run is the Pipeline `apply-azure` (`cluster/aks/azure-apply/run.yaml`):
+the Task of that name, once and never retried, then a report to chuggy of how
+it ended, as the action `<mode>-azure` at the fabric commit it ran. The Task
+is seven steps in one pod as `azure-applier`, and a step that fails stops every
+step after it, which is what makes the guard a gate: `fetch` checks the commit
+out, `terraform` downloads Terraform by its pinned hash, `plan` plans, `guard`
+reads the plan, `apply` applies it in `apply` mode and does nothing in `plan`
+mode, and `render` and `settings` write `azure-settings` from the outputs
+where something was applied. Azure's token reaches `plan` and `apply` alone,
+and the API's `settings` alone. The checkout and the plan, which hold the
+Postgres administrator's password, are on a memory volume and never on a
+node's disk. The pod runs on the `core` pool, which the guard refuses to
+change, and the autoscaler does not take its node while it runs.
+
+THE MEMORY LIMITS ARE ESTIMATES, to be read off the first runs: Terraform's
+own use on arm64 is unmeasured, taken as 1Gi for `apply` and 1Gi beside the
+providers `init` writes into the memory volume, about 300 MB, for `plan`. The
+steps' requests together stay under 1Gi, the room a `core` node has.
+
+A person starts a run in plan mode, at main's tip, from a checkout of it:
+
+    commit=$(git ls-remote https://github.com/gdoteof/chuggy-fabric.git refs/heads/main | cut -f1)
+    sed -e 's|@source-url@|https://github.com/gdoteof/chuggy-fabric.git|' \
+        -e "s|@source-commit@|$commit|" \
+        cluster/aks/azure-apply/runs/apply-azure-run.yaml |
+      kubectl create -f -
+
+How it ended is the action `plan-azure` on that commit in chuggy, and in the
+cluster:
+
+    kubectl -n chuggy-apply get pipelinerun <run>
+    kubectl -n chuggy-apply get pods -l tekton.dev/pipelineRun=<run>,tekton.dev/pipelineTask=apply
+    kubectl -n chuggy-apply logs <pod> -c step-plan
+    kubectl -n chuggy-apply logs <pod> -c step-guard
+
+UNTIL THE ADMISSION RULES ARRIVE, NOTHING BUT WHO MAY CREATE A RUN IN
+`chuggy-apply` HOLDS A RUN TO `plan`. The run file says `mode: plan`, and a
+run created with `mode: apply` applies whatever the guard allows.
 
 ### Bootstrap
 

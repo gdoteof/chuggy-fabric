@@ -11,8 +11,8 @@
 # widen them.
 #
 # NEITHER ACCOUNT MOUNTS AN API TOKEN BY DEFAULT. That is the accounts'
-# default and not a claim about every pod: the run's last step will be given
-# one, to apply `azure-settings` (settings.yaml).
+# default and not a claim about every pod: the run's last step is given one,
+# to apply `azure-settings` (settings.yaml, run.yaml).
 #
 # WHERE A POD MAY GO is where a publish's pods may (../build-system/
 # platform.yaml): the cluster's DNS, and HTTPS at every public address, which

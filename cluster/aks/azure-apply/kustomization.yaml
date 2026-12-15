@@ -1,14 +1,41 @@
 # What the `azure-apply` layer applies: the namespace a run of infra/azure
 # stands in and who it is there (platform.yaml), the one thing its account may
-# write in the cluster (settings.yaml), and the source a trigger will start a
-# run from (source.yaml). No Task, Pipeline or trigger yet, so nothing runs in
-# `chuggy-apply`.
+# write in the cluster (settings.yaml), the source a trigger will start a run
+# from (source.yaml), and the run itself, the Task and Pipeline `apply-azure`
+# (run.yaml). A person starts one, in plan mode, from runs/apply-azure-run.yaml;
+# no trigger does yet.
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. guard.py and the scripts
-# beside it are what a run's steps will run, and no object here.
+# beside it are what the run's steps run, from `apply-scripts` below, and
+# runs/apply-azure-run.yaml is a person's to create.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - platform.yaml
   - settings.yaml
   - source.yaml
+  - run.yaml
+
+configMapGenerator:
+  # What the run's steps run. No hash, because a Task is not a kind kustomize
+  # rewrites a ConfigMap's name in. The Task's `items` put the scripts of this
+  # directory in one directory, where plan.sh and apply.sh source
+  # environment.sh, and settings.py beside it, where guard.py and render.sh
+  # look.
+  - name: apply-scripts
+    namespace: chuggy-apply
+    files:
+      - ../../build-system/fetch.sh
+      - ../../build-system/report.sh
+      - fetch-terraform.py
+      - plan.sh
+      - guard.py
+      - apply.sh
+      - render.sh
+      - settings.sh
+      - environment.sh
+      - ../settings.py
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
