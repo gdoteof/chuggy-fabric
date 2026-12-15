@@ -1,4 +1,9 @@
 {
+  "azure_applier_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "55555555-5555-5555-5555-555555555555"
+  },
   "build_push_client_id": {
     "sensitive": false,
     "type": "string",

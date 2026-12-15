@@ -69,8 +69,9 @@ moves under the same rule and stays inside `versions.tf`'s `required_version`.
 **Work from an operator's address.** The AKS API, and the data planes of the
 Key Vault, registry and storage account, admit only the addresses in the
 account layer's `operator_ip_ranges`, which this reads from that layer's state
-(`account.tf`). The account layer is applied first, and exports that list and
-`operators_action_group_id`; without them a plan here fails before proposing
+(`account.tf`). The account layer is applied first, and exports that list,
+`operators_action_group_id` and `azure_applier_client_id`, the client ID of the
+identity the run that applies this layer after a merge signs in as; without them a plan here fails before proposing
 anything. The API also admits the cluster's own outbound address,
 `chuggy-production-egress` (`aks.tf`), which its pods reach it from.
 
@@ -229,7 +230,7 @@ List prices in Central US, before credits:
 
 ## Workload identities
 
-`identities.tf` makes one Entra identity for each workload that calls Azure. Each is federated with a single Kubernetes service account, and holds only the roles listed here.
+`identities.tf` makes one Entra identity for each workload that calls Azure, except `azure-applier`, which applies this layer and is the account layer's, so that nothing applied here can widen its grants. Each is federated with a single Kubernetes service account, and holds only the roles listed here.
 
 | Identity | Service account | Role |
 |---|---|---|

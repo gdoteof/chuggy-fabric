@@ -1527,6 +1527,7 @@ empty or sensitive: a credential goes in a Secret.
 | `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 | `POSTGRES_BACKUP_CLIENT_ID` | `postgres_backup_client_id` | the client ID of the identity the Postgres backup's report sends its record as |
 | `POSTGRES_BACKUP_RULE_ID` | `postgres_backup_rule_id` | the immutable ID of the data collection rule the Postgres backup's records go in by |
+| `AZURE_APPLIER_CLIENT_ID` | `azure_applier_client_id` | the client ID of the identity the run that applies `infra/azure` after a merge will sign in as, which the account layer makes |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. Every output a layer

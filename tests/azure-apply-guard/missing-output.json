@@ -65,6 +65,10 @@
       "postgres_backup_rule_id": {
         "sensitive": false,
         "value": "value-of-postgres_backup_rule_id"
+      },
+      "azure_applier_client_id": {
+        "sensitive": false,
+        "value": "value-of-azure_applier_client_id"
       }
     },
     "root_module": {}

@@ -137,3 +137,8 @@ output "postgres_backup_rule_id" {
   description = "The immutable ID of the data collection rule the Postgres backup's records go in by, as the ingestion API names it."
   value       = azurerm_monitor_data_collection_rule.postgres_backup.immutable_id
 }
+
+output "azure_applier_client_id" {
+  description = "The client ID the run that applies infra/azure after a merge signs in with. The identity is the account layer's, not this one's."
+  value       = local.azure_applier_client_id
+}
