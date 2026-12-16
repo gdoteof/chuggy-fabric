@@ -1650,6 +1650,11 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `postgres-backup-r2-endpoint` | `postgres-backup` | `postgres-backup-r2` | `endpoint` |
 | `postgres-backup-r2-access-key-id` | `postgres-backup` | `postgres-backup-r2` | `access-key-id` |
 | `postgres-backup-r2-secret-access-key` | `postgres-backup` | `postgres-backup-r2` | `secret-access-key` |
+| `spicedb-owner-password` | `spicedb`, `postgres-setup` | `spicedb` | `owner-password` |
+| `spicedb-app-password` | `spicedb`, `postgres-setup` | `spicedb` | `app-password` |
+| `spicedb-read-password` | `spicedb`, `postgres-setup` | `spicedb` | `read-password` |
+| `spicedb-write-key` | `spicedb` | `spicedb-write` | `key` |
+| `spicedb-read-key` | `spicedb` | `spicedb-read` | `key` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1677,6 +1682,17 @@ the R2 credential, which `infra/cloudflare` writes. The nine rows after
 AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
+
+SpiceDB's five rows are new, none of them gtr's, and mapped before anything
+reads them. `spicedb` carries the passwords of the three roles on database
+`spicedb`: `spicedb_owner`, which runs SpiceDB's migrations,
+`spicedb_app_login`, which its read-write deployment serves as, and
+`spicedb_read_login`, which its read-only one serves as, with SELECT only.
+Its ExternalSecret composes `migrate-dsn`, `dsn` and `read-dsn` from them as
+Ory's compose their DSNs, and the three also land in `postgres-setup`,
+without the DSNs. `spicedb-write` and `spicedb-read` are the two
+deployments' preshared keys, one each. An operator loads all five as
+[Bootstrap](#bootstrap) says.
 
 `chuggy-identity-keys` holds the keys the worker plane signs a job's
 identity token with, which a cloud provider exchanges for its own credential
@@ -3148,6 +3164,19 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+
+SpiceDB's are new too, generated in the command that loads them as Ory's
+are: hex for a password, which the DSN carries unescaped, and for a preshared
+key:
+
+    for name in spicedb-owner-password spicedb-app-password spicedb-read-password; do
+      openssl rand -hex 24 | vault "$name"
+    done
+    for name in spicedb-write-key spicedb-read-key; do
+      openssl rand -hex 32 | vault "$name"
+    done
+
+As with every row, the vault's secret exists before `infra/azure` is applied.
 
 The API server checks Headlamp's id_tokens through a JWT authenticator that
 mirrors gtr's `chuggy.k3s.jwtAuthenticators`, under the prefix AKS requires.

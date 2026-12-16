@@ -144,6 +144,11 @@ locals {
     "postgres-backup-r2-secret-access-key",
     "sirdocalot-agent-key",
     "sirdocalot-password",
+    "spicedb-app-password",
+    "spicedb-owner-password",
+    "spicedb-read-key",
+    "spicedb-read-password",
+    "spicedb-write-key",
     "track-record-chuggy-runners-token",
     "track-record-chuggy-token",
   ])
