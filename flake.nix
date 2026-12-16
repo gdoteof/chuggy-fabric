@@ -538,6 +538,12 @@
         # pinned hash.
         azure-apply-steps = import ./tests/azure-apply-steps.nix { inherit pkgs; };
 
+        # And the plan a ticket changing it is shown for approval: made by
+        # main's script from the ticket's Terraform, read-only, refused where
+        # the ticket's tree could reach past its resources, and summarised
+        # without a value; and the catalog's workloads and plan for it.
+        plan-azure = import ./tests/plan-azure.nix { inherit pkgs; };
+
         # And the layer its run stands in: one identity alone in its
         # namespace, which may patch azure-settings and nothing else, reaching
         # only DNS and HTTPS, and the source a trigger will read.

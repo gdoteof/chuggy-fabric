@@ -72,6 +72,32 @@
           "mayCompleteTask": false
         }
       },
+      "plan-azure": {
+        "runner": "Commands",
+        "route": "Pool",
+        "commands": [
+          "git fetch --quiet --no-tags origin main; main=$(git rev-parse --verify 'FETCH_HEAD^{commit}'); tasks=$(mktemp -d); git archive \"$main\" .chug/tasks cluster/aks/azure-apply | tar -x -C \"$tasks\"; sh \"$tasks/.chug/tasks/plan-azure.sh\" \"$main\""
+        ],
+        "handoffs": ["azure-plan/plan.md", "azure-plan/changes.json"],
+        "authority": {
+          "credentials": ["chuggy.connector.azure"],
+          "network": true,
+          "filesystem": "WriteWorkspace"
+        }
+      },
+      "approval-azure": {
+        "runner": "Approval",
+        "approvers": "Developer",
+        "shows": {
+          "evaluator": "plan-azure",
+          "document": "azure-plan/plan.md",
+          "changes": "azure-plan/changes.json"
+        },
+        "destructive": {
+          "approvers": "Admin"
+        },
+        "instructions": "main is live, so this merge is a deployment, and it changes infra/azure. The document is main's plan of the ticket's Terraform, read-only and without refreshing state, at the two commits it names: read each change's address and effect against the ticket's diff, and approve only what you would apply yourself. A Delete or a Replace you approve is one the applier will carry out once this lands. A single Replace of infra/azure means no plan was made, and the document says why: read the diff of infra/azure instead. Run the nix flake check entries the review named on the change's head."
+      },
       "approval": {
         "runner": "Approval",
         "instructions": "main is live, so this merge is a deployment. Run the nix flake check entries the review named on the change's head, read the change, and approve only what you would merge yourself."
@@ -91,6 +117,24 @@
           "name": "approval",
           "evaluators": ["approval"]
         }
+      ],
+      "azure": [
+        {
+          "name": "checks",
+          "evaluators": ["ci"]
+        },
+        {
+          "name": "review",
+          "evaluators": ["review"]
+        },
+        {
+          "name": "plan",
+          "evaluators": ["plan-azure"]
+        },
+        {
+          "name": "approval",
+          "evaluators": ["approval-azure"]
+        }
       ]
     },
     "finalizers": {
@@ -106,6 +150,14 @@
       "work": "build",
       "evaluation": "approved",
       "finalization": "stacked"
-    }
+    },
+    "outputs": [
+      {
+        "name": "Azure plan",
+        "path": "azure-plan/plan.md",
+        "renderer": "Markdown",
+        "mediaType": "text/markdown"
+      }
+    ]
   }
 }
