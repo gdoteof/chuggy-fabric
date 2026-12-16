@@ -296,9 +296,9 @@
           unauthenticated = self.nixosConfigurations.example;
         };
 
-        # Who Grafana lets in: a person it already holds an account for, and
-        # no account made at a sign-in, no form, no anonymous viewer and no
-        # account found by an address.
+        # Who Grafana lets in: a sign-in only by the Kratos identity ids
+        # Headlamp's company binding names, no form, no anonymous viewer and
+        # no account found by an address.
         grafana-sign-in = import ./tests/grafana-sign-in.nix { inherit pkgs; };
 
         # The rendered cluster, which must carry no per-repository token at

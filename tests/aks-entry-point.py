@@ -57,6 +57,12 @@ LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID. Alloy
 tolerates the build pools' taint. Headlamp's binding names
 users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
+GRAFANA ADMITS WHOM GTR'S DOES, AND WHOM HEADLAMP DOES. tests/grafana-sign-in.py
+holds who signs in on gtr's render of cluster/apps/monitoring.yaml, the file
+this release is built from, and nothing here changes a setting it holds or an
+arm that hands Grafana a variable. Headlamp's binding names, by Kratos
+identity id, the people Grafana's sign-in admits.
+
 CHUGGY RUNS HERE AS GTR RUNS IT, ON chug.gy. Every literal value a
 container of the release layers is given is gtr's, read off gtr's release
 rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
@@ -137,6 +143,9 @@ K3S_REGISTRY = "registry.chuggy.internal/"
 _spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
 release_layer = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(release_layer)
+_spec = importlib.util.spec_from_file_location("grafana_sign_in", ROOT / "tests" / "grafana-sign-in.py")
+grafana_sign_in = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(grafana_sign_in)
 
 # gtr's hosts and AKS's, longest first where one contains another.
 HOSTS = [
@@ -909,6 +918,19 @@ if (dig(grafana_ini, "server", "root_url"), dig(grafana_ini, "auth.generic_oauth
     "https://auth.chug.gy/oauth2/auth",
 ):
     refuse("Grafana is not grafana.chug.gy signing in at auth.chug.gy")
+gtr_grafana = next(
+    dig(document, "spec", "values", "grafana") or {}
+    for document in yaml.safe_load_all((ROOT / "cluster" / "apps" / "monitoring.yaml").read_text())
+    if document
+    and document.get("kind") == "HelmRelease"
+    and document["metadata"]["name"] == grafana_sign_in.RELEASE
+)
+for section, key in grafana_sign_in.HELD:
+    if dig(grafana_ini, section, key) != dig(gtr_grafana, "grafana.ini", section, key):
+        refuse(f"Grafana's grafana.ini [{section}] {key} is not gtr's, which tests/grafana-sign-in.py holds")
+for arm in grafana_sign_in.NAMED + grafana_sign_in.WHOLE:
+    if dig(stack, "grafana", arm) != gtr_grafana.get(arm):
+        refuse(f"Grafana's {arm} is not gtr's, which tests/grafana-sign-in.py holds")
 
 # Every public host an Ingress serves is chug.gy's and routed by the tunnel to
 # Traefik, which routes it by that Ingress; the tunnel routes nothing an
@@ -1053,9 +1075,18 @@ if not any(
 
 # AKS's JWT authenticator names every user `aks:jwt:...`; a binding to any
 # other name grants no one.
-for subject in dig(one("ClusterRoleBinding", None, "chuggy-company-view"), "subjects") or []:
+# Grafana's sign-in admits the same people, by the ids after that prefix.
+company_view = dig(one("ClusterRoleBinding", None, "chuggy-company-view"), "subjects") or []
+for subject in company_view:
     if not subject.get("name", "").startswith("aks:jwt:chuggy:"):
         refuse(f"chuggy-company-view binds {subject.get('name')}, whom AKS never names")
+admitted = grafana_sign_in.EXPRESSION.fullmatch(
+    str(dig(grafana_ini, grafana_sign_in.OAUTH, "groups_attribute_path"))
+)
+if not admitted or set(json.loads(admitted["ids"])) != {
+    subject.get("name", "").removeprefix("aks:jwt:chuggy:") for subject in company_view
+}:
+    refuse("chuggy-company-view does not name the people Grafana's sign-in admits")
 
 # The git service is a standing pod, so it runs on the core pool: the worker
 # pool holds code agents wrote, alone, and scales to none between runs, which

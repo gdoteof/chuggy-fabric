@@ -155,14 +155,15 @@ spec:
       limits: { memory: 512Mi }
 ---
 # The company's own people read every namespace, each a user by their Kratos
-# identity id, and another is admitted by adding theirs. Every member is
-# still authenticated and still in `chuggy:members`, and the group is bound to
-# nothing, so any other member reaches Headlamp and is refused every read but
-# what every authenticated caller is given. `view` carries no Secret, no
-# write, and no `pods/exec`, `pods/attach`, `pods/portforward` or
-# `services/proxy`; it does carry `pods/log` and every ConfigMap. The README's
-# "Headlamp" section says what that exposes here, and tests/headlamp.py holds
-# this binding to users.
+# identity id, and another is admitted by adding theirs, here and to Grafana's
+# list in cluster/apps/monitoring.yaml, which tests/grafana-sign-in.py holds
+# to this binding. Every member is still authenticated and still in
+# `chuggy:members`, and the group is bound to nothing, so any other member
+# reaches Headlamp and is refused every read but what every authenticated
+# caller is given. `view` carries no Secret, no write, and no `pods/exec`,
+# `pods/attach`, `pods/portforward` or `services/proxy`; it does carry
+# `pods/log` and every ConfigMap. The README's "Headlamp" section says what
+# that exposes here, and tests/headlamp.py holds this binding to users.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

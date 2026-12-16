@@ -3329,14 +3329,17 @@ cloudflared tunnel secret. It is a Secret created out of band:
 
 Without `admin.existingSecret` the chart falls back to the well-known default
 `prom-operator`, which on a publicly reachable Grafana is the same as no
-password at all. Anonymous access and sign-up are both off.
+password at all. Anonymous access and sign-up at the form are both off.
 
-**A person Grafana holds an account for also signs in, through Hydra**, and it
-holds them for the company's own people. That sign-in makes no account, so
-every other chuggy member who signs in is refused; `monitoring.yaml` says how
-another person is admitted. A Viewer queries every data source: all of
-Prometheus and every pod's logs in Loki, whatever tenant they belong to. The
-sign-in needs a Hydra client and a second Secret holding its secret:
+**The company's own people also sign in, through Hydra**, each by their
+Kratos identity id: Grafana gives a group to the `sub` of a token on its list,
+and refuses a sign-in without it, so every other chuggy member who signs in is
+refused whether or not Grafana holds an account for them. A person on the list
+is given an account at their first sign-in, so a Grafana whose database is new
+lets them in; `monitoring.yaml` says how another person is admitted. A Viewer
+queries every data source: all of Prometheus and every pod's logs in Loki,
+whatever tenant they belong to. The sign-in needs a Hydra client and a second
+Secret holding its secret:
 
     kubectl -n ory exec deploy/hydra -c hydra -- hydra create oauth2-client \
       --endpoint http://127.0.0.1:4445 --id chuggy-grafana --name Grafana \
@@ -3393,7 +3396,7 @@ you follow one.
 `cluster/headlamp/headlamp.yaml` runs Headlamp 0.46 at `headlamp.vteng.io`, in
 a layer of its own that no other layer waits on. **The company's own people
 sign in, through Hydra, and see the cluster as ClusterRole `view`** — the
-people Grafana holds an account for, and for the same reason it is no wider: a
+people Grafana admits, and for the same reason it is no wider: a
 Grafana Viewer already reads every pod's logs through Loki. Every other chuggy
 member signs in too, and is refused every read but what every authenticated
 caller is given: the API's discovery, and Tekton's version in ConfigMap
@@ -3406,7 +3409,9 @@ by the JWT authenticator gtr declares (`chuggy.k3s.jwtAuthenticators` in
 identity id — in group `chuggy:members`, and RBAC decides: one
 ClusterRoleBinding gives `view` to the company's own people, each a `User` by
 that name, and nothing is bound to the group. Another person is admitted by
-adding a `User` `chuggy:<their Kratos identity id>` to that binding.
+adding a `User` `chuggy:<their Kratos identity id>` to that binding, and their
+id to Grafana's list in `monitoring.yaml`, which `tests/grafana-sign-in.py`
+holds to it.
 Headlamp's own ServiceAccount is bound to nothing; the chart's default binding
 of it to `cluster-admin` is off, and so is acting as it on a person's behalf.
 The authenticator accepts only tokens whose audience is `chuggy-headlamp`,
@@ -3761,8 +3766,8 @@ once](#that-secret-is-only-read-once-and-the-sidecars-pay-for-it).
 
 Nothing new is exposed and there is no second credential. Loki has no ingress:
 Grafana proxies the queries in-cluster and the browser only ever talks to
-Grafana, so whoever Grafana admits reads every stream: the admin and each
-person Grafana holds an account for.
+Grafana, so whoever Grafana admits reads every stream: the admin and the
+company's own people.
 
 Query it in Grafana under **Explore → Loki**. Each stream carries `namespace`,
 `pod`, `container`, and `app` — the last so a log query names a workload the
