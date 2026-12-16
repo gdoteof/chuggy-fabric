@@ -1,0 +1,25 @@
+# Prometheus's scrape of both deployments' metrics, on the Services
+# ./spicedb.yaml and ./spicedb-read.yaml give them, as
+# cluster/apps/chuggy-pool-plane-monitor.yaml scrapes the pool plane.
+#
+# HERE, NOT IN `monitoring`, as ../track-record/ keeps its own: the
+# ServiceMonitor is a kind the `monitoring` layer's chart installs, so this
+# layer fails until that chart has, and Flux applies it again.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: spicedb
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames: [spicedb]
+  selector:
+    matchExpressions:
+      - { key: app, operator: In, values: [spicedb-metrics, spicedb-read-metrics] }
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

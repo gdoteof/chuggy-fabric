@@ -1,0 +1,145 @@
+# SpiceDB's read-write deployment, `spicedb:50051`: what writes relationships
+# and the schema, and checks where a caller needs to read its own write. It
+# signs in as `spicedb_app_login`, which may read and write the tables and
+# make none (../postgres-setup/spicedb.sql), with `dsn`, and accepts only the
+# key in `spicedb-write`. ./spicedb-read.yaml is the read-only one.
+#
+# SECRETS ARE ENVIRONMENT, NEVER ARGUMENTS. SpiceDB reads each flag from
+# `SPICEDB_` and its name in capitals, `-` as `_`; an argument is in the pod's
+# spec and the process's command line for anything that reads either.
+#
+# OFF: the HTTP gateway, Watch, cluster dispatch (each pod answers from its own
+# caches), telemetry to Authzed (an empty endpoint) and the release check
+# against GitHub, which egress refuses anyway. Logs are JSON; metrics are on
+# 9090, scraped by ./monitor.yaml.
+#
+# CONNECTIONS. Each pod opens at most 20 read and 10 write connections, 30;
+# each of ./spicedb-read.yaml's 25 and 1, 26. The four pods hold at most
+# 2 x 30 + 2 x 26 = 112 of the server's connections, under 120, and a rollout
+# replaces a pod before it adds one (`maxSurge: 0`), so a rollout holds no
+# more. tests/spicedb.py adds them up.
+#
+# MEMORY. GOMEMLIMIT is under the limit, and the caches are sized outright,
+# 128MiB between them, rather than as a share of a limit SpiceDB reads from
+# the cgroup: ns 16MiB, dispatch 64MiB, dispatch-cluster 16MiB (unused with
+# cluster dispatch off), lookup-resources-chunk 16MiB, stored-schema 16MiB.
+#
+# PROBES ARE THE KUBELET'S gRPC PROBE on 50051: SpiceDB's health service asks
+# for no key.
+#
+# TWO REPLICAS, spread across zones, as ../ory/aks.yaml spreads Ory's, and
+# ./disruption.yaml keeps one through a drain. No priority class: nothing
+# calls this yet.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spicedb
+  namespace: spicedb
+  labels: { app: spicedb }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+  selector:
+    matchLabels: { app: spicedb }
+  template:
+    metadata:
+      labels: { app: spicedb }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `nonroot` user.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: spicedb }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: spicedb
+          image: authzed/spicedb:v1.57.2@sha256:9b530a9e8690df4c7dfd5a663baac09b71864c3de7dde537200fe7f071bff384
+          args:
+            - serve
+            - --datastore-engine=postgres
+            - --grpc-addr=:50051
+            - --http-enabled=false
+            - --dispatch-cluster-enabled=false
+            - --datastore-disable-watch-support
+            - --metrics-addr=:9090
+            - --telemetry-endpoint=
+            - --skip-release-check
+            - --log-format=json
+            - --datastore-conn-pool-read-max-open=20
+            - --datastore-conn-pool-read-min-open=4
+            - --datastore-conn-pool-write-max-open=10
+            - --datastore-conn-pool-write-min-open=2
+            - --ns-cache-max-cost=16MiB
+            - --dispatch-cache-max-cost=64MiB
+            - --dispatch-cluster-cache-max-cost=16MiB
+            - --lookup-resources-chunk-cache-max-cost=16MiB
+            - --stored-schema-cache-max-cost=16MiB
+          env:
+            - name: GOMEMLIMIT
+              value: 400MiB
+            - name: SPICEDB_DATASTORE_CONN_URI
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: dsn }
+            - name: SPICEDB_GRPC_PRESHARED_KEY
+              valueFrom:
+                secretKeyRef: { name: spicedb-write, key: key }
+          ports:
+            - name: grpc
+              containerPort: 50051
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            grpc: { port: 50051 }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            grpc: { port: 50051 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb
+  namespace: spicedb
+spec:
+  selector: { app: spicedb }
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+      appProtocol: grpc
+---
+# The metrics port on a Service of its own, labelled for ./monitor.yaml, so
+# `spicedb` carries gRPC alone.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb-metrics
+  namespace: spicedb
+  labels: { app: spicedb-metrics }
+spec:
+  selector: { app: spicedb }
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics

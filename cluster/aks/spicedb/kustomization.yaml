@@ -1,0 +1,18 @@
+# What the `spicedb` layer applies on AKS: SpiceDB, against database `spicedb`
+# on the Azure Postgres server, as two deployments of two replicas each, one
+# that writes and one that only reads, and the Job that migrates the database
+# before either serves. Nothing calls either yet. README.md, "SpiceDB", says
+# what each is for, which login and key each uses, and how a key is rotated.
+#
+# ONE IMAGE, authzed/spicedb v1.57.2 by its multi-platform index digest, in
+# ./migrate.yaml and both deployments; tests/spicedb.py holds them equal.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - migrate.yaml
+  - spicedb.yaml
+  - spicedb-read.yaml
+  - network-policy.yaml
+  - disruption.yaml
+  - monitor.yaml

@@ -1,0 +1,74 @@
+# The Job that makes SpiceDB's database and roles on the Azure Postgres
+# server (./spicedb.sql), as the administrator, by ./ory.yaml's rules: its
+# image, its TLS and what its namespace allows are that Job's.
+#
+# Each role's password is the one SpiceDB's Secret carries in `spicedb`, the
+# same vault value written here into the Secret `spicedb`
+# (../secrets/postgres-setup.yaml): `owner-password`, `app-password` and
+# `read-password`, without the DSNs. So the DSN a server connects with and the
+# password its role is given are one vault value, as Ory's are.
+#
+# It grants CONNECT to `postgres_backup`, which `ory-database` makes, so it
+# fails and is run again until that Job has run once. SpiceDB's migration
+# Job waits on this layer (../flux/spicedb.yaml).
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: spicedb-database
+  namespace: postgres-setup
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: spicedb-database }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `postgres` user.
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          # ./ory.yaml's.
+          image: postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e
+          command: [psql, --no-psqlrc, --file=/etc/spicedb-database/setup.sql]
+          env:
+            - name: PGHOST
+              value: "${POSTGRES_HOST}"
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              value: chuggyadmin
+            - name: PGSSLMODE
+              value: require
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-admin, key: password }
+            - name: SPICEDB_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: owner-password }
+            - name: SPICEDB_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: app-password }
+            - name: SPICEDB_READ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: read-password }
+          volumeMounts:
+            - name: script
+              mountPath: /etc/spicedb-database
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap: { name: spicedb-database }

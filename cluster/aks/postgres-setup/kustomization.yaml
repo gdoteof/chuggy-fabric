@@ -1,7 +1,8 @@
 # What the `postgres-setup` layer applies on AKS: the namespace every Job that
 # makes a database on the Azure Postgres server runs in, and those Jobs: Ory's
 # (./ory.yaml), which also makes the role the backup dumps as, chuggy's
-# (./chuggy.yaml) and sirdocalot's (./sirdocalot.yaml).
+# (./chuggy.yaml), sirdocalot's (./sirdocalot.yaml) and SpiceDB's
+# (./spicedb.yaml).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -9,6 +10,7 @@ resources:
   - ory.yaml
   - chuggy.yaml
   - sirdocalot.yaml
+  - spicedb.yaml
 # Each Job's script. Hashed, so an edit to it is a new pod template, which a
 # Job refuses and the layer's `force` replaces: the Job runs again.
 configMapGenerator:
@@ -24,3 +26,7 @@ configMapGenerator:
     namespace: postgres-setup
     files:
       - setup.sql=sirdocalot.sql
+  - name: spicedb-database
+    namespace: postgres-setup
+    files:
+      - setup.sql=spicedb.sql

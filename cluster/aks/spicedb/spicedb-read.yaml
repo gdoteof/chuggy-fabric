@@ -1,0 +1,132 @@
+# SpiceDB's read-only deployment, `spicedb-read:50051`: what answers checks
+# and lookups that can read at a revision a moment old, for the callers that
+# only read. It signs in as `spicedb_read_login`, which may only SELECT and
+# whose transactions are read-only by default (../postgres-setup/spicedb.sql),
+# with `read-dsn`, and accepts only the key in `spicedb-read`. A write sent
+# here is refused by SpiceDB, and one that got past it by the server.
+#
+# AS ./spicedb.yaml, but for its DSN, its key and three settings:
+#   - `--datastore-readonly`, which refuses every write and turns garbage
+#     collection off, which would delete rows;
+#   - `--enable-revision-heartbeat=false`. The heartbeat writes a row on a
+#     write connection it holds for good; the read login may not write it,
+#     and a read-only server has no use for it;
+#   - one write connection at most, and none held open: SpiceDB makes the
+#     pool for any primary datastore, read-only or not, and with the two
+#     above nothing draws on it.
+# Its pools are 25 read and 1 write a pod; ./spicedb.yaml adds the four up.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spicedb-read
+  namespace: spicedb
+  labels: { app: spicedb-read }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+  selector:
+    matchLabels: { app: spicedb-read }
+  template:
+    metadata:
+      labels: { app: spicedb-read }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `nonroot` user.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: spicedb-read }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: spicedb
+          image: authzed/spicedb:v1.57.2@sha256:9b530a9e8690df4c7dfd5a663baac09b71864c3de7dde537200fe7f071bff384
+          args:
+            - serve
+            - --datastore-engine=postgres
+            - --grpc-addr=:50051
+            - --http-enabled=false
+            - --dispatch-cluster-enabled=false
+            - --datastore-disable-watch-support
+            - --metrics-addr=:9090
+            - --telemetry-endpoint=
+            - --skip-release-check
+            - --log-format=json
+            - --datastore-readonly
+            - --enable-revision-heartbeat=false
+            - --datastore-conn-pool-read-max-open=25
+            - --datastore-conn-pool-read-min-open=4
+            - --datastore-conn-pool-write-max-open=1
+            - --datastore-conn-pool-write-min-open=0
+            - --ns-cache-max-cost=16MiB
+            - --dispatch-cache-max-cost=64MiB
+            - --dispatch-cluster-cache-max-cost=16MiB
+            - --lookup-resources-chunk-cache-max-cost=16MiB
+            - --stored-schema-cache-max-cost=16MiB
+          env:
+            - name: GOMEMLIMIT
+              value: 400MiB
+            - name: SPICEDB_DATASTORE_CONN_URI
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: read-dsn }
+            - name: SPICEDB_GRPC_PRESHARED_KEY
+              valueFrom:
+                secretKeyRef: { name: spicedb-read, key: key }
+          ports:
+            - name: grpc
+              containerPort: 50051
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            grpc: { port: 50051 }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            grpc: { port: 50051 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb-read
+  namespace: spicedb
+spec:
+  selector: { app: spicedb-read }
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+      appProtocol: grpc
+---
+# The metrics port on a Service of its own, labelled for ./monitor.yaml, so
+# `spicedb-read` carries gRPC alone.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb-read-metrics
+  namespace: spicedb
+  labels: { app: spicedb-read-metrics }
+spec:
+  selector: { app: spicedb-read }
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics

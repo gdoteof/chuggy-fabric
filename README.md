@@ -1478,6 +1478,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/track-record/       gtr's Track Record, its scrape and its
                                     dashboard
     cluster/aks/sirdocalot/         sirdocalot, written here
+    cluster/aks/spicedb/            SpiceDB, read-write and read-only, and
+                                    its migration ([SpiceDB](#spicedb))
     cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
@@ -1683,8 +1685,9 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-SpiceDB's five rows are new, none of them gtr's, and mapped before anything
-reads them. `spicedb` carries the passwords of the three roles on database
+SpiceDB's five rows are new, none of them gtr's, and read by
+`cluster/aks/spicedb/` and its database's Job ([SpiceDB](#spicedb)).
+`spicedb` carries the passwords of the three roles on database
 `spicedb`: `spicedb_owner`, which runs SpiceDB's migrations,
 `spicedb_app_login`, which its read-write deployment serves as, and
 `spicedb_read_login`, which its read-only one serves as, with SELECT only.
@@ -1973,7 +1976,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   and to port 5432 outside the cluster, and its service account mounts no
   token. The Job `ory-database` makes Hydra's, Kratos's and Keto's databases
   and their two roles each as `cluster/apps/ory-namespace.yaml` describes,
-  and `postgres_backup`, the role the backup dumps as. The administrator is
+  and `postgres_backup`, the role the backup dumps as; `spicedb-database`
+  makes SpiceDB's and its three roles ([SpiceDB](#spicedb)). The administrator is
   no superuser on Azure, and a new database's `public` schema is
   `azure_pg_admin`'s: `cluster/aks/postgres-setup/ory.sql` says what that
   changes, and fails the Job when a grant on `public` granted nothing. Every
@@ -2628,6 +2632,50 @@ pull its worker image through `registry.chug.gy` and take the job.
 - Anything outside configured with one of gtr's hosts in the table above is
   pointed at its chug.gy host.
 
+### SpiceDB
+
+`cluster/aks/spicedb/` runs SpiceDB v1.57.2, from `authzed/spicedb` by its
+digest, against the database `spicedb` on the Azure server, in the
+namespace `spicedb`. **Nothing calls it yet**: no workload is given its
+address or a key, and no schema or relationship is written. It runs so that
+what moves onto it later finds it running, migrated and watched.
+
+**Two deployments, two replicas each**, because a reader needs nothing a
+writer holds:
+
+| Deployment | Serves | Signs in as | DSN | Accepts the key in |
+|---|---|---|---|---|
+| `spicedb` | `spicedb:50051`, reads and writes | `spicedb_app_login` | `dsn` | `spicedb-write` |
+| `spicedb-read` | `spicedb-read:50051`, reads alone | `spicedb_read_login` | `read-dsn` | `spicedb-read` |
+
+`spicedb_app_login` may read and write the tables and make none;
+`spicedb_read_login` may only read them, and its transactions are read-only
+by default. `spicedb-read` also runs with `--datastore-readonly`, which
+refuses writes and turns garbage collection off, without the revision
+heartbeat, which writes, and with a write pool of one connection opened on
+no demand. So the key for reads cannot write, and a read-only caller holds
+no key that could. `spicedb_owner` owns the database, and only the Job
+`spicedb-migrate`, which runs `spicedb datastore migrate head` before
+either serves and again on every new version, signs in as it. The three
+roles are made by `spicedb-database` in `postgres-setup`.
+
+`spicedb` admits the API and the access plane in `chuggy`; `spicedb-read`
+the scheduler and the pool plane in `chuggy` and the site in `chug-gy`;
+both admit Prometheus on 9090, and reach DNS and the server alone. The four
+pods hold at most 112 of the server's connections. `tests/spicedb.py` holds
+all of this.
+
+**To rotate a key**, set a new value of `spicedb-write-key` or
+`spicedb-read-key` in the vault. The External Secrets Operator writes it
+into the Secret within the hour, and SpiceDB reads its key only when it
+starts, so then restart the deployment that accepts it:
+`kubectl -n spicedb rollout restart deployment/spicedb` (or
+`spicedb-read`). From then it accepts the new key and refuses the old.
+Nothing holds either key yet, so a rotation now interrupts nothing. A role's password is rotated as Ory's
+are: set the vault value, let both Secrets refresh, delete the Job
+`spicedb-database` so it sets the password again, then restart both
+deployments.
+
 ### The job identity issuer
 
 The worker plane on AKS is chuggy's job identity issuer: a job whose workload
@@ -2956,7 +3004,7 @@ since the credential could have planted one:
    `age --decrypt --identity chuggy-postgres-backup.key <copy> | tar -x`.
 3. Before loading it anywhere that serves, restore it into a scratch server
    as the rehearsal does, and check its contents against what is known of the
-   lost one: the roles and databases are chuggy's and Ory's, and the newest
+   lost one: the roles and databases are chuggy's, Ory's and SpiceDB's, and the newest
    tickets and users are the ones last seen. A copy that disagrees is set
    aside, and the one received before it taken through these steps instead.
 4. Load the roles with `psql --file globals.sql`. Then, for each name in
@@ -2966,6 +3014,16 @@ since the credential could have planted one:
    `pg_restore --list postgres.dump | grep -Ev ' (EXTENSION -|COMMENT - EXTENSION) (azure|pgaadauth) ' >postgres.list`,
    then restore it with `--use-list postgres.list`.
 5. Give each role its password from the vault: the copy carries none.
+6. Once `spicedb` is restored and `spicedb_owner` has its password, and
+   before SpiceDB serves from it, run
+   `spicedb datastore repair transaction-ids --datastore-engine=postgres`,
+   with the image `cluster/aks/spicedb/` names, as `spicedb_owner`: its DSN
+   is the vault's `migrate-dsn` (`SPICEDB_DATASTORE_CONN_URI` in the
+   environment, never an argument). SpiceDB's revisions are the server's
+   transaction IDs, and a new server's count from below those the copy
+   holds, so a write after the restore would read as older than the data.
+   The repair advances the count past the highest the copy holds, and does
+   nothing where it is past already.
 
 `tests/postgres-backup.py` runs the scripts as the rendered pods give them
 against a local PostgreSQL and a local S3 store, dumping as a role made as

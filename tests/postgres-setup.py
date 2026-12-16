@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hold the AKS `postgres-setup` layer to what it renders, and run its Ory,
-chuggy and sirdocalot Jobs' scripts as the rendered pods give them, against a
-PostgreSQL made to answer as Azure's does.
+chuggy, sirdocalot and SpiceDB Jobs' scripts as the rendered pods give them,
+against a PostgreSQL made to answer as Azure's does.
 
     postgres-setup.py <repository root> <tofu output -json sample> <work directory>
 
@@ -44,6 +44,12 @@ THE CASES:
   makes its schema and a table in it, as the server does at start, which
   `postgres_backup` reads, and the administrator holds no CREATE on it
   afterwards;
+- SpiceDB's Job, run after Ory's for the same reason, makes `spicedb`,
+  `public` its owner's; the owner makes a table with a BIGSERIAL key, as its
+  migrations do; the app login inserts, updates, deletes and reads it and may
+  not create one; the read login reads it, may not write it, and its
+  transactions are read-only by default; the backup reads it, and the
+  administrator holds no CREATE on it afterwards;
 - a second run of each succeeds and changes none of it;
 - each script without its ALTER SCHEMA, on a new server's databases, fails
   its Job, at the check, rather than completing.
@@ -91,6 +97,14 @@ CHUGGY_LOGINS = {
 # sirdocalot's, after Ory's, whose Job makes the backup role it grants to. One
 # role, its owner, which the server signs in as and which makes its own schema.
 SIRDOCALOT = "sirdocalot-database"
+# SpiceDB's, after Ory's as well. Its owner migrates; the read-write servers
+# sign in as the app login, the read-only servers as the read login.
+SPICEDB = "spicedb-database"
+SPICEDB_LOGINS = {
+    "spicedb_owner": "SPICEDB_OWNER_PASSWORD",
+    "spicedb_app_login": "SPICEDB_APP_PASSWORD",
+    "spicedb_read_login": "SPICEDB_READ_PASSWORD",
+}
 BACKUP = "postgres_backup"
 WORKLOADS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
 
@@ -178,7 +192,7 @@ for document in DOCUMENTS:
         # script is a new name, so a new pod template.
         if name not in CONFIGMAPS or not re.fullmatch(r".+-[a-z0-9]{10}", name):
             refuse(f"{where(document)} mounts ConfigMap {name}, which is not one generated from its content")
-for name in (JOB, CHUGGY_JOB, SIRDOCALOT):
+for name in (JOB, CHUGGY_JOB, SIRDOCALOT, SPICEDB):
     if name not in jobs:
         stop(f"the layer renders no Job {name}")
 
@@ -374,6 +388,9 @@ def password_of(role):
     variable = {
         f"{d}_owner": f"{d.upper()}_OWNER_PASSWORD" for d in DATABASES
     } | {f"{d}_app_login": f"{d.upper()}_APP_PASSWORD" for d in DATABASES} | {BACKUP: "POSTGRES_BACKUP_PASSWORD"}
+    if role in SPICEDB_LOGINS:
+        ref = pod_of(SPICEDB)[2][SPICEDB_LOGINS[role]]["valueFrom"]["secretKeyRef"]
+        return secret_value(ref["name"], ref["key"])
     if role == "sirdocalot_owner":
         ref = pod_of(SIRDOCALOT)[2]["SIRDOCALOT_PASSWORD"]["valueFrom"]["secretKeyRef"]
         return secret_value(ref["name"], ref["key"])
@@ -469,6 +486,60 @@ def sirdocalot_cases(sockets):
         refuse(f"{database}: the administrator keeps CREATE on it")
 
 
+def spicedb_cases(sockets):
+    """SpiceDB's owner migrates; the app login reads and writes and makes
+    nothing; the read login reads and writes nothing, by grant and by its
+    default; the backup reads; the administrator keeps no CREATE."""
+    database = "spicedb"
+
+    def as_(role, statement):
+        return sql(sockets, statement, database=database, user=role, password=password_of(role), check=False)
+
+    public = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
+                 database=database).stdout.strip()
+    if public != "spicedb_owner":
+        refuse(f"{database}: public is {public}'s, not spicedb_owner's")
+    migrated = as_("spicedb_owner",
+                   "CREATE TABLE public.relation_tuple (id BIGSERIAL PRIMARY KEY, name text);"
+                   " INSERT INTO public.relation_tuple (name) VALUES ('first');")
+    if migrated.returncode != 0:
+        refuse(f"{database}: its owner cannot migrate: {migrated.stderr.strip()}")
+        return
+    served = as_("spicedb_app_login",
+                 "INSERT INTO public.relation_tuple (name) VALUES ('second'), ('third');"
+                 " UPDATE public.relation_tuple SET name = 'updated' WHERE name = 'second';"
+                 " DELETE FROM public.relation_tuple WHERE name = 'third';"
+                 " SELECT count(*) FROM public.relation_tuple;")
+    if served.returncode != 0 or served.stdout.strip() != "2":
+        refuse(f"{database}: its app login cannot serve: {served.stderr.strip()}")
+    for login in ("spicedb_app_login", "spicedb_read_login"):
+        if as_(login, "CREATE TABLE public.not_mine (id int);").returncode == 0:
+            refuse(f"{database}: {login} may create a table")
+    read = as_("spicedb_read_login", "SELECT count(*) FROM public.relation_tuple;")
+    if read.returncode != 0 or read.stdout.strip() != "2":
+        refuse(f"{database}: its read login cannot read: {read.stderr.strip()}")
+    # A read-only transaction refuses the write before the grants are asked,
+    # so each is tried alone: by default, and with the default set aside.
+    write = as_("spicedb_read_login", "INSERT INTO public.relation_tuple (name) VALUES ('read');")
+    if write.returncode == 0 or "read-only transaction" not in write.stderr:
+        refuse(f"{database}: its read login's write is not refused as read-only: {write.stderr.strip()}")
+    write = as_("spicedb_read_login", "SET default_transaction_read_only = off;"
+                " INSERT INTO public.relation_tuple (name) VALUES ('read');")
+    if write.returncode == 0 or "permission denied" not in write.stderr:
+        refuse(f"{database}: its read login's write, its read-only default aside, is not refused by its grants:"
+               f" {write.stderr.strip()}")
+    default = as_("spicedb_read_login", "SHOW default_transaction_read_only;").stdout.strip()
+    if default != "on":
+        refuse(f"{database}: its read login's transactions are not read-only by default: {default!r}")
+    backup = as_(BACKUP, "SELECT count(*) FROM public.relation_tuple;")
+    if backup.returncode != 0 or backup.stdout.strip() != "2":
+        refuse(f"{database}: {BACKUP} cannot read it: {backup.stderr.strip()}")
+    create = sql(sockets, f"SELECT has_database_privilege('{ADMIN}', '{database}', 'CREATE')",
+                 database=database).stdout.strip()
+    if create != "f":
+        refuse(f"{database}: the administrator keeps CREATE on it")
+
+
 def cases():
     data, sockets = server("azure")
     try:
@@ -484,8 +555,13 @@ def cases():
         if sirdocalot.returncode != 0:
             refuse(f"{SIRDOCALOT} failed on a server answering as Azure's:\n{sirdocalot.stdout}{sirdocalot.stderr}")
             return
+        spicedb = run_job("spicedb-first", sockets, job=SPICEDB)
+        if spicedb.returncode != 0:
+            refuse(f"{SPICEDB} failed on a server answering as Azure's:\n{spicedb.stdout}{spicedb.stderr}")
+            return
         after = state(sockets)
         sirdocalot_cases(sockets)
+        spicedb_cases(sockets)
         for database in DATABASES:
             owner = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
                         database=database).stdout.strip()
@@ -537,22 +613,25 @@ def cases():
         second = run_job("second", sockets)
         again = run_job("chuggy-again", sockets, job=CHUGGY_JOB)
         sirdocalot_again = run_job("sirdocalot-again", sockets, job=SIRDOCALOT)
+        spicedb_again = run_job("spicedb-again", sockets, job=SPICEDB)
         if second.returncode != 0:
             refuse(f"the Job does not run again:\n{second.stdout}{second.stderr}")
         elif again.returncode != 0:
             refuse(f"{CHUGGY_JOB} does not run again:\n{again.stdout}{again.stderr}")
         elif sirdocalot_again.returncode != 0:
             refuse(f"{SIRDOCALOT} does not run again:\n{sirdocalot_again.stdout}{sirdocalot_again.stderr}")
+        elif spicedb_again.returncode != 0:
+            refuse(f"{SPICEDB} does not run again:\n{spicedb_again.stdout}{spicedb_again.stderr}")
         elif state(sockets) != after:
             refuse(f"a second run changed the server:\n{after}\n{state(sockets)}")
     finally:
         stop_server(data)
 
-    for job in (JOB, CHUGGY_JOB, SIRDOCALOT):
+    for job in (JOB, CHUGGY_JOB, SIRDOCALOT, SPICEDB):
         data, sockets = server(f"unowned-{job}")
         try:
-            # sirdocalot's grants to the backup role Ory's Job makes.
-            if job == SIRDOCALOT and run_job(f"unowned-{job}-ory", sockets).returncode != 0:
+            # sirdocalot's and SpiceDB's grant to the backup role Ory's Job makes.
+            if job in (SIRDOCALOT, SPICEDB) and run_job(f"unowned-{job}-ory", sockets).returncode != 0:
                 refuse(f"{JOB} does not run on a new server before {job}")
                 continue
             script = CONFIGMAPS[pod_of(job)[0]["volumes"][0]["configMap"]["name"]]["data"]
@@ -573,4 +652,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB}, {JOB} and {SIRDOCALOT} each run twice on an Azure-like server, held")
+print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB}, {JOB}, {SIRDOCALOT} and {SPICEDB} each run twice on an Azure-like server, held")

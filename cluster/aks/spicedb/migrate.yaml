@@ -1,0 +1,53 @@
+# SpiceDB's migrations, run to head as `spicedb_owner`, the one role that may
+# make or alter a table in `spicedb` (../postgres-setup/spicedb.sql). Its DSN,
+# `migrate-dsn`, reaches this Job alone: neither deployment names it.
+#
+# IT RUNS AGAIN ON A NEW VERSION. A Job's pod template is immutable, and the
+# image is in it, so a new version is an apply the API server refuses; the
+# layer's `force` (../flux/spicedb.yaml) deletes the Job and makes it again,
+# as the `postgres-setup` layer does with its Jobs. A server of the new
+# version refuses to start until the migration has run, and is retried.
+#
+# Every SpiceDB command names its engine: the default is `memory`.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: spicedb-migrate
+  namespace: spicedb
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: spicedb-migrate }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `nonroot` user.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: authzed/spicedb:v1.57.2@sha256:9b530a9e8690df4c7dfd5a663baac09b71864c3de7dde537200fe7f071bff384
+          args:
+            - datastore
+            - migrate
+            - head
+            - --datastore-engine=postgres
+            - --log-format=json
+            - --skip-release-check
+          env:
+            - name: SPICEDB_DATASTORE_CONN_URI
+              valueFrom:
+                secretKeyRef: { name: spicedb, key: migrate-dsn }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
