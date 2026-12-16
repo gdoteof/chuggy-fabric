@@ -1,6 +1,6 @@
 # Prometheus's scrape of both deployments' metrics, on the Services
-# ./spicedb.yaml and ./spicedb-read.yaml give them, as
-# cluster/apps/chuggy-pool-plane-monitor.yaml scrapes the pool plane.
+# ../spicedb-serve/spicedb.yaml and ../spicedb-serve/spicedb-read.yaml give
+# them, as cluster/apps/chuggy-pool-plane-monitor.yaml scrapes the pool plane.
 #
 # HERE, NOT IN `monitoring`, as ../track-record/ keeps its own: the
 # ServiceMonitor is a kind the `monitoring` layer's chart installs, so this

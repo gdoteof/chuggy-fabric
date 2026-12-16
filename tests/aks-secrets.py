@@ -95,8 +95,9 @@ CONFINED = {
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until
-# it does, and refused here once something reads it. None is, now.
-AHEAD = set()
+# it does, and refused here once something reads it. SpiceDB's read key, for
+# the readers in `chuggy` that shadow mode gives it.
+AHEAD = {("chuggy", "spicedb-read")}
 WHOLE = "*"
 
 failures = []

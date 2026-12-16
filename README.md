@@ -1478,8 +1478,10 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/track-record/       gtr's Track Record, its scrape and its
                                     dashboard
     cluster/aks/sirdocalot/         sirdocalot, written here
-    cluster/aks/spicedb/            SpiceDB, read-write and read-only, and
-                                    its migration ([SpiceDB](#spicedb))
+    cluster/aks/spicedb/            SpiceDB's namespace, policies and
+                                    migration ([SpiceDB](#spicedb))
+    cluster/aks/spicedb-serve/      SpiceDB, read-write and read-only, after
+                                    its migration
     cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
@@ -1655,8 +1657,8 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `spicedb-owner-password` | `spicedb`, `postgres-setup` | `spicedb` | `owner-password` |
 | `spicedb-app-password` | `spicedb`, `postgres-setup` | `spicedb` | `app-password` |
 | `spicedb-read-password` | `spicedb`, `postgres-setup` | `spicedb` | `read-password` |
-| `spicedb-write-key` | `spicedb` | `spicedb-write` | `key` |
-| `spicedb-read-key` | `spicedb` | `spicedb-read` | `key` |
+| `spicedb-write-key` | `spicedb`, `chuggy` | `spicedb-write` | `key` |
+| `spicedb-read-key` | `spicedb`, `chuggy` | `spicedb-read` | `key` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1686,7 +1688,8 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
-`cluster/aks/spicedb/` and its database's Job ([SpiceDB](#spicedb)).
+`cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
+its callers in `chuggy` ([SpiceDB](#spicedb)).
 `spicedb` carries the passwords of the three roles on database
 `spicedb`: `spicedb_owner`, which runs SpiceDB's migrations,
 `spicedb_app_login`, which its read-write deployment serves as, and
@@ -1694,7 +1697,9 @@ SpiceDB's five rows are new, none of them gtr's, and read by
 Its ExternalSecret composes `migrate-dsn`, `dsn` and `read-dsn` from them as
 Ory's compose their DSNs, and the three also land in `postgres-setup`,
 without the DSNs. `spicedb-write` and `spicedb-read` are the two
-deployments' preshared keys, one each. An operator loads all five as
+deployments' preshared keys, one each, and also land in `chuggy`: the
+provision Jobs there read `spicedb-write`, and `spicedb-read` is there ahead
+of its first reader. An operator loads all five as
 [Bootstrap](#bootstrap) says.
 
 `chuggy-identity-keys` holds the keys the worker plane signs a job's
@@ -2636,9 +2641,10 @@ pull its worker image through `registry.chug.gy` and take the job.
 
 `cluster/aks/spicedb/` runs SpiceDB v1.57.2, from `authzed/spicedb` by its
 digest, against the database `spicedb` on the Azure server, in the
-namespace `spicedb`. **Nothing calls it yet**: no workload is given its
-address or a key, and no schema or relationship is written. It runs so that
-what moves onto it later finds it running, migrated and watched.
+namespace `spicedb`. **No running chuggy process calls it yet**: none is
+given its address or a key. Only the provision Jobs below, run by hand, write
+to it: the schema, and a copy of Keto's relations. Keto still answers every
+check.
 
 **Two deployments, two replicas each**, because a reader needs nothing a
 writer holds:
@@ -2655,15 +2661,67 @@ refuses writes and turns garbage collection off, without the revision
 heartbeat, which writes, and with a write pool of one connection opened on
 no demand. So the key for reads cannot write, and a read-only caller holds
 no key that could. `spicedb_owner` owns the database, and only the Job
-`spicedb-migrate`, which runs `spicedb datastore migrate head` before
-either serves and again on every new version, signs in as it. The three
-roles are made by `spicedb-database` in `postgres-setup`.
+`spicedb-migrate`, which runs `spicedb datastore migrate head` on every new
+version, signs in as it. The three roles are made by `spicedb-database` in
+`postgres-setup`.
 
-`spicedb` admits the API and the access plane in `chuggy`; `spicedb-read`
-the scheduler and the pool plane in `chuggy` and the site in `chug-gy`;
-both admit Prometheus on 9090, and reach DNS and the server alone. The four
-pods hold at most 112 of the server's connections. `tests/spicedb.py` holds
-all of this.
+**The servers start after their migration.** The `spicedb` layer holds the
+namespace, the policies, the budgets, the scrape and the migration Job, and
+waits on it; the two deployments are `cluster/aks/spicedb-serve/`'s, a layer
+that waits on `spicedb`, as `chuggy` waits on `chuggy-migrate`. No chuggy
+release waits on either.
+
+`spicedb` admits the API, the access plane and the provision Jobs in
+`chuggy`; `spicedb-read` the scheduler, the pool plane and the worker plane
+in `chuggy` and the site in `chug-gy`; both admit Prometheus on 9090, and
+reach DNS and the server alone. Each caller in `chuggy` is let out to the one
+it calls, on 50051, by `cluster/aks/chuggy-apps/spicedb.yaml`, and the
+provision Jobs to Keto's read port as well. The four pods hold at most 112 of
+the server's connections. `tests/spicedb.py` holds all of this.
+
+**The schema is written on demand while SpiceDB only shadows**: once before
+the first copy, then after any release that changes chuggy's `schema.zed`.
+A later change writes it in the release. Four suspended CronJobs in `chuggy`,
+`cluster/aks/chuggy-apps/spicedb.yaml`, each run one command of chuggy's API
+image against `spicedb` with the key in `spicedb-write`:
+
+| CronJob | Runs | Exit 0 | Exit 1 | Exit 2 |
+|---|---|---|---|---|
+| `spicedb-schema` | `provision:spicedb-schema` | written or unchanged | refused a removal or a change | could not run |
+| `spicedb-schema-force` | the same, `CHUG_PROVISION_SCHEMA_FORCE=1` | written or unchanged | refused | could not run |
+| `spicedb-copy` | `provision:spicedb-copy`, a dry run | Keto and SpiceDB agree | differences remain | could not run |
+| `spicedb-copy-apply` | the same, `CHUG_PROVISION_APPLY=1` | copied, and they agree | differences remain | could not run |
+
+`spicedb-schema-force` is for a release whose schema removes or changes a
+definition, once `spicedb-schema` has refused it and the change is meant, and
+for a rollback to an earlier release's schema, run with that release's image.
+The copy goes dry run, apply, then dry run again, which ends 0.
+
+**To run one**, run one at a time: a CronJob's `concurrencyPolicy` does not
+govern a Job made by hand, so first see that no provision pod is still
+running. Git holds no release, so the Job is given the image the API
+Deployment runs:
+
+    name=spicedb-schema    # or spicedb-schema-force, spicedb-copy, spicedb-copy-apply
+    kubectl -n chuggy get pods -l app=chuggy-spicedb-provision \
+      --field-selector=status.phase!=Succeeded,status.phase!=Failed
+    image=$(kubectl -n chuggy get deployment chuggy-api \
+      -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}')
+    job=$name-$(date -u +%Y%m%d%H%M)
+    kubectl -n chuggy create job --from=cronjob/$name "$job" --dry-run=client -o json |
+      jq --arg image "$image" '.spec.template.spec.containers[0].image = $image' |
+      kubectl -n chuggy create -f -
+    kubectl -n chuggy logs -f "job/$job"
+    kubectl -n chuggy get pods -l job-name="$job" \
+      -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}'
+
+The first command lists nothing when none is running. The last prints the
+exit code the table reads: the Job is Complete on 0 and Failed on either of
+the others, which only the code tells apart. Each Job runs one pod, with no
+retry, and is ended after an hour for the copy and ten minutes for the
+schema, which only a hang reaches. A Job made this way belongs to its
+CronJob, which keeps the last three of each outcome for the schema and ten
+for the copy.
 
 **To rotate a key**, set a new value of `spicedb-write-key` or
 `spicedb-read-key` in the vault. The External Secrets Operator writes it
@@ -2671,7 +2729,8 @@ into the Secret within the hour, and SpiceDB reads its key only when it
 starts, so then restart the deployment that accepts it:
 `kubectl -n spicedb rollout restart deployment/spicedb` (or
 `spicedb-read`). From then it accepts the new key and refuses the old.
-Nothing holds either key yet, so a rotation now interrupts nothing. A role's password is rotated as Ory's
+No running process holds either key yet, and a provision Job reads it when
+it starts, so a rotation now interrupts nothing. A role's password is rotated as Ory's
 are: set the vault value, let both Secrets refresh, delete the Job
 `spicedb-database` so it sets the password again, then restart both
 deployments.

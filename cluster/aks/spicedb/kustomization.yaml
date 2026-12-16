@@ -1,18 +1,23 @@
-# What the `spicedb` layer applies on AKS: SpiceDB, against database `spicedb`
-# on the Azure Postgres server, as two deployments of two replicas each, one
-# that writes and one that only reads, and the Job that migrates the database
-# before either serves. Nothing calls either yet. README.md, "SpiceDB", says
-# what each is for, which login and key each uses, and how a key is rotated.
+# What the `spicedb` layer applies on AKS: SpiceDB's namespace, its policies,
+# its disruption budgets and its scrape, and the Job that migrates database
+# `spicedb` on the Azure Postgres server. The two deployments that serve, one
+# that writes and one that only reads, are ../spicedb-serve/'s, a layer that
+# waits on this one (../flux/spicedb-serve.yaml), so a new version's server
+# starts once its migration has run. README.md, "SpiceDB", says what each is
+# for, which login and key each uses, who calls them, and how a key is
+# rotated.
 #
 # ONE IMAGE, authzed/spicedb v1.57.2 by its multi-platform index digest, in
 # ./migrate.yaml and both deployments; tests/spicedb.py holds them equal.
+#
+# THE NAMESPACE STAYS HERE, under the layer the servers wait on: a layer
+# taking it from this one would have it pruned, and everything in it, by
+# whichever reconciled the new revision first.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespace.yaml
   - migrate.yaml
-  - spicedb.yaml
-  - spicedb-read.yaml
   - network-policy.yaml
   - disruption.yaml
   - monitor.yaml

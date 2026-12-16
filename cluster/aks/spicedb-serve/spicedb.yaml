@@ -1,37 +1,52 @@
-# SpiceDB's read-only deployment, `spicedb-read:50051`: what answers checks
-# and lookups that can read at a revision a moment old, for the callers that
-# only read. It signs in as `spicedb_read_login`, which may only SELECT and
-# whose transactions are read-only by default (../postgres-setup/spicedb.sql),
-# with `read-dsn`, and accepts only the key in `spicedb-read`. A write sent
-# here is refused by SpiceDB, and one that got past it by the server.
+# SpiceDB's read-write deployment, `spicedb:50051`: what writes relationships
+# and the schema, and checks where a caller needs to read its own write. It
+# signs in as `spicedb_app_login`, which may read and write the tables and
+# make none (../postgres-setup/spicedb.sql), with `dsn`, and accepts only the
+# key in `spicedb-write`. ./spicedb-read.yaml is the read-only one.
 #
-# AS ./spicedb.yaml, but for its DSN, its key and three settings:
-#   - `--datastore-readonly`, which refuses every write and turns garbage
-#     collection off, which would delete rows;
-#   - `--enable-revision-heartbeat=false`. The heartbeat writes a row on a
-#     write connection it holds for good; the read login may not write it,
-#     and a read-only server has no use for it;
-#   - one write connection at most, and none held open: SpiceDB makes the
-#     pool for any primary datastore, read-only or not, and with the two
-#     above nothing draws on it.
-# Its pools are 25 read and 1 write a pod; ./spicedb.yaml adds the four up.
+# SECRETS ARE ENVIRONMENT, NEVER ARGUMENTS. SpiceDB reads each flag from
+# `SPICEDB_` and its name in capitals, `-` as `_`; an argument is in the pod's
+# spec and the process's command line for anything that reads either.
+#
+# OFF: the HTTP gateway, Watch, cluster dispatch (each pod answers from its own
+# caches), telemetry to Authzed (an empty endpoint) and the release check
+# against GitHub, which egress refuses anyway. Logs are JSON; metrics are on
+# 9090, scraped by ../spicedb/monitor.yaml.
+#
+# CONNECTIONS. Each pod opens at most 20 read and 10 write connections, 30;
+# each of ./spicedb-read.yaml's 25 and 1, 26. The four pods hold at most
+# 2 x 30 + 2 x 26 = 112 of the server's connections, under 120, and a rollout
+# replaces a pod before it adds one (`maxSurge: 0`), so a rollout holds no
+# more. tests/spicedb.py adds them up.
+#
+# MEMORY. GOMEMLIMIT is under the limit, and the caches are sized outright,
+# 128MiB between them, rather than as a share of a limit SpiceDB reads from
+# the cgroup: ns 16MiB, dispatch 64MiB, dispatch-cluster 16MiB (unused with
+# cluster dispatch off), lookup-resources-chunk 16MiB, stored-schema 16MiB.
+#
+# PROBES ARE THE KUBELET'S gRPC PROBE on 50051: SpiceDB's health service asks
+# for no key.
+#
+# TWO REPLICAS, spread across zones, as ../ory/aks.yaml spreads Ory's, and
+# ../spicedb/disruption.yaml keeps one through a drain. No priority class:
+# nothing that serves calls this yet.
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: spicedb-read
+  name: spicedb
   namespace: spicedb
-  labels: { app: spicedb-read }
+  labels: { app: spicedb }
 spec:
   replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   selector:
-    matchLabels: { app: spicedb-read }
+    matchLabels: { app: spicedb }
   template:
     metadata:
-      labels: { app: spicedb-read }
+      labels: { app: spicedb }
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -45,7 +60,7 @@ spec:
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
-            matchLabels: { app: spicedb-read }
+            matchLabels: { app: spicedb }
           matchLabelKeys: [pod-template-hash]
       containers:
         - name: spicedb
@@ -61,12 +76,10 @@ spec:
             - --telemetry-endpoint=
             - --skip-release-check
             - --log-format=json
-            - --datastore-readonly
-            - --enable-revision-heartbeat=false
-            - --datastore-conn-pool-read-max-open=25
+            - --datastore-conn-pool-read-max-open=20
             - --datastore-conn-pool-read-min-open=4
-            - --datastore-conn-pool-write-max-open=1
-            - --datastore-conn-pool-write-min-open=0
+            - --datastore-conn-pool-write-max-open=10
+            - --datastore-conn-pool-write-min-open=2
             - --ns-cache-max-cost=16MiB
             - --dispatch-cache-max-cost=64MiB
             - --dispatch-cluster-cache-max-cost=16MiB
@@ -77,10 +90,10 @@ spec:
               value: 400MiB
             - name: SPICEDB_DATASTORE_CONN_URI
               valueFrom:
-                secretKeyRef: { name: spicedb, key: read-dsn }
+                secretKeyRef: { name: spicedb, key: dsn }
             - name: SPICEDB_GRPC_PRESHARED_KEY
               valueFrom:
-                secretKeyRef: { name: spicedb-read, key: key }
+                secretKeyRef: { name: spicedb-write, key: key }
           ports:
             - name: grpc
               containerPort: 50051
@@ -106,26 +119,26 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: spicedb-read
+  name: spicedb
   namespace: spicedb
 spec:
-  selector: { app: spicedb-read }
+  selector: { app: spicedb }
   ports:
     - name: grpc
       port: 50051
       targetPort: grpc
       appProtocol: grpc
 ---
-# The metrics port on a Service of its own, labelled for ./monitor.yaml, so
-# `spicedb-read` carries gRPC alone.
+# The metrics port on a Service of its own, labelled for
+# ../spicedb/monitor.yaml, so `spicedb` carries gRPC alone.
 apiVersion: v1
 kind: Service
 metadata:
-  name: spicedb-read-metrics
+  name: spicedb-metrics
   namespace: spicedb
-  labels: { app: spicedb-read-metrics }
+  labels: { app: spicedb-metrics }
 spec:
-  selector: { app: spicedb-read }
+  selector: { app: spicedb }
   ports:
     - name: metrics
       port: 9090

@@ -13,7 +13,8 @@
 #
 # AKS'S OWN: ./workers.yaml, the admission policies that put the scheduler's
 # pods on the worker pool and pulling from the Container Registry, and keep
-# everything else off that pool.
+# everything else off that pool; and ./spicedb.yaml, the callers' way out to
+# SpiceDB and the Jobs that write its schema and copy Keto's relations.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -25,6 +26,7 @@ resources:
   - workers.yaml
   - traefik.yaml
   - release-source.yaml
+  - spicedb.yaml
 patches:
   # A pod that spoke to gtr's PostgreSQL pod speaks to the Azure server,
   # which is outside the pod network, in the virtual network's delegated

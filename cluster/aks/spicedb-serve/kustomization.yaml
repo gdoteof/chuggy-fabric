@@ -1,0 +1,10 @@
+# What the `spicedb-serve` layer applies on AKS: SpiceDB's two deployments
+# and their Services, `spicedb`, which writes, and `spicedb-read`, which only
+# reads, in the namespace ../spicedb/ makes, under its policies, budgets and
+# scrape. The layer waits on `spicedb` (../flux/spicedb-serve.yaml), whose
+# migration Job a new version's server refuses to start without.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - spicedb.yaml
+  - spicedb-read.yaml
