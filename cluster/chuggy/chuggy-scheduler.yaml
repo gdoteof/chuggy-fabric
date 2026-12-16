@@ -330,7 +330,7 @@ spec:
             # read-only and starts as the contract's job command. Named by
             # digest; the scheduler refuses to start without it.
             - name: CHUG_SCHEDULER_WORKER_RUNTIME
-              value: "registry.chuggy.internal/chuggy/worker-runtime@sha256:5edd5e865e6ceb0b0ca544e31ea37e6981a87cea35271146c16943d34b9b8d3c"
+              value: "registry.chuggy.internal/chuggy/worker-runtime@sha256:5826695ba3ab141f26127249dcc1254971378e10f617abaf4ff124793e17b0ea"
             # `CHUG_WORKER_REPOSITORIES` IS ONE ROW, AND IT IS THE ONE
             # REPOSITORY THIS FABRIC STILL MOUNTS A CREDENTIAL FOR. A pod asks
             # the plane to mint for the reference it was given; the plane mints
@@ -475,6 +475,14 @@ spec:
                     "image": "registry.chuggy.internal/chuggy/worker@sha256:f94957a258ff0c6d1b4d7cb8aa59cd842b8df03edb3da89b46cb704d5d886a4b",
                     "name": "chuggy-worker",
                     "version": "0.103",
+                    "operatingSystem": "Linux",
+                    "architecture": "Amd64",
+                    "capabilities": ["Agent:Claude", "Agent:Codex"]
+                  },
+                  {
+                    "image": "registry.chuggy.internal/chuggy/worker@sha256:b7705532827bf20146107f3a63f00da32d49b7c7ad4fa143e3acd624acecab4e",
+                    "name": "chuggy-worker",
+                    "version": "0.104",
                     "operatingSystem": "Linux",
                     "architecture": "Amd64",
                     "capabilities": ["Agent:Claude", "Agent:Codex"]
@@ -786,7 +794,7 @@ spec:
             - name: CHUG_SCHEDULER_SESSION_POLICY
               value: |
                 {
-                  "image": "registry.chuggy.internal/chuggy/worker@sha256:f94957a258ff0c6d1b4d7cb8aa59cd842b8df03edb3da89b46cb704d5d886a4b",
+                  "image": "registry.chuggy.internal/chuggy/worker@sha256:b7705532827bf20146107f3a63f00da32d49b7c7ad4fa143e3acd624acecab4e",
                   "profile": "chuggy-development",
                   "runtimeVersion": "claude-code-latest",
                   "grant": {
