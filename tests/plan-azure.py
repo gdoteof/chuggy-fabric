@@ -8,10 +8,10 @@ No Terraform, no network. Each case is named, and a failure prints its name.
 
 THE TREE (`tree:` cases), over copies of this tree's infra/azure as main and
 the ticket: each refusal, (a) a `terraform`, `provider`, `data`, `module`,
-`import` or `check` block changed, added or removed, one nested, one after a
-/* */ comment and one in a subdirectory; (b) a new call of `file`, a `file*`
-function, `templatefile` and `nonsensitive`, one inside a string's
-interpolation and one through `core::`; (c) each file kind left out, at the
+`import` or `check` block changed, added or removed, three with unquoted
+labels, one nested, one after a /* */ comment and one in a subdirectory; (b)
+a new call of `file`, a `file*` function, `templatefile` and `nonsensitive`,
+one inside a string's interpolation and one through `core::`; (c) each file kind left out, at the
 top and below it; and a symbolic link. Their neighbours are planned: a changed
 resource, a changed production.tfvars, a comment, a second call written as
 main's, and a ticket's own lock and backend file, which the built directory
@@ -21,7 +21,8 @@ THE SUMMARY (`summary:` cases), from a fixture `show -json` holding a create,
 an update, a delete, a replace in both orders, deposed objects, a data source
 and a no-op, with a value in every `before` and `after`: the changes, their
 order and deduplication, both handoffs as written and neither holding a value;
-and (d), each refused and its neighbour planned.
+and (d), each refused and its neighbour planned, the address bound in code
+points and not bytes.
 
 THE CATALOG (`catalog:` cases): `plan-azure`, `approval-azure`, the `azure`
 plan's stages in order, `approved` the default, and the output.
@@ -137,6 +138,10 @@ REFUSED = {
     "tree: (a) a data block removed": replace(
         "providers.tf", 'data "azurerm_client_config" "current" {}', ""),
     "tree: (a) a module block added": append("extra.tf", '\nmodule "m" {\n  source = "./m"\n}\n'),
+    "tree: (a) a data block with unquoted labels": append(
+        "extra.tf", '\ndata external x {\n  program = ["sh"]\n}\n'),
+    "tree: (a) a provider block with an unquoted label": append("extra.tf", '\nprovider random {}\n'),
+    "tree: (a) a module block with an unquoted label": append("extra.tf", '\nmodule m {\n  source = "./m"\n}\n'),
     "tree: (a) an import block added": append(
         "extra.tf", '\nimport {\n  to = azurerm_resource_group.main\n  id = "x"\n}\n'),
     "tree: (a) a check block added": append("extra.tf", '\ncheck "c" {\n  assert {\n    condition = true\n    error_message = "x"\n  }\n}\n'),
@@ -292,6 +297,7 @@ D_REFUSED = {
     "summary: (d) forget": [resource("azurerm_a.x", ["forget"])],
     "summary: (d) read of a managed resource": [resource("azurerm_a.x", ["read"])],
     "summary: (d) an address of 513 code points": [resource("azurerm_a." + "x" * 503, ["create"])],
+    "summary: (d) a non-ASCII address of 513 code points": [resource('azurerm_a.x["' + "é" * 498 + '"]', ["create"])],
     "summary: (d) an address holding a newline": [resource('azurerm_a.x["a\\nb"]', ["create"]) | {
         "address": 'azurerm_a.x["a\nb"]'}],
     "summary: (d) an address holding DEL": [resource("azurerm_a.x", ["create"]) | {"address": 'azurerm_a.x["\x7f"]'}],
@@ -301,6 +307,8 @@ D_REFUSED = {
 }
 D_PLANNED = {
     "summary: (d) an address of 512 code points": [resource("azurerm_a." + "x" * 502, ["create"])],
+    "summary: (d) a non-ASCII address of 512 code points, 1,009 bytes": [
+        resource('azurerm_a.x["' + "é" * 497 + '"]', ["create"])],
     "summary: (d) 1,024 changes, and duplicates beyond them": (
         [resource(f"azurerm_a.x{i}", ["create"]) for i in range(1024)] + [resource("azurerm_a.x0", ["create"])]),
 }
