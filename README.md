@@ -2703,13 +2703,15 @@ waits on it; the two deployments are `cluster/aks/spicedb-serve/`'s, a layer
 that waits on `spicedb`, as `chuggy` waits on `chuggy-migrate`. No chuggy
 release waits on either.
 
-`spicedb` admits the API, the access plane and the provision Jobs in
-`chuggy`; `spicedb-read` the scheduler, the pool plane and the worker plane
-in `chuggy` and the site in `chug-gy`; both admit Prometheus on 9090, and
-reach DNS and the server alone. Each caller in `chuggy` is let out to the one
-it calls, on 50051, by `cluster/aks/chuggy-apps/spicedb.yaml`, and the
-provision Jobs to Keto's read port as well. The four pods hold at most 112 of
-the server's connections. `tests/spicedb.py` holds all of this.
+`spicedb` admits the API, the access plane, the release's migration Job and
+the provision Jobs in `chuggy`; `spicedb-read` the scheduler, the pool plane
+and the worker plane in `chuggy` and the site in `chug-gy`; both admit
+Prometheus on 9090, and reach DNS and the server alone. Each caller in
+`chuggy` is let out to the one it calls, on 50051, by
+`cluster/aks/chuggy-apps/spicedb.yaml`, and the provision Jobs to Keto's read
+port as well. The release's migration Job is admitted and let out ahead of
+the schema write a later change gives it, and calls nothing yet. The four
+pods hold at most 112 of the server's connections. `tests/spicedb.py` holds all of this.
 
 **The schema is written on demand while SpiceDB only shadows**: once before
 the first copy, then after any release that changes chuggy's `schema.zed`.

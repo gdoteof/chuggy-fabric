@@ -17,8 +17,9 @@ ITS POD, as tests/keto.py folds Keto's: NetworkPolicies add up, so a second
 policy opening a port leaves the first reading as it did. A peer in another
 namespace is read as the rendered workloads it selects there, because that is
 the question: a selector on a label two workloads carry admits both.
-  - `spicedb:50051`, which writes, admits the API, the access plane and the
-    four provision CronJobs in `chuggy`, and nothing else;
+  - `spicedb:50051`, which writes, admits the API, the access plane, the
+    release's migration Job and the four provision CronJobs in `chuggy`, and
+    nothing else;
   - `spicedb-read:50051`, which only reads, the scheduler, the pool plane and
     the worker plane in `chuggy` and the site in `chug-gy`, and nothing else;
   - 9090 on both admits Prometheus alone, which the monitoring chart renders
@@ -50,9 +51,9 @@ class; two replicas each and a PodDisruptionBudget keeping one.
 
 EACH CALLER IN `chuggy` IS LET OUT TO ITS OWN DEPLOYMENT AND NOT THE OTHER,
 folded over every policy in `chuggy` that selects it for egress, the
-release's, gtr's and AKS's alike: a writer reaches `spicedb` and a reader
-`spicedb-read`, on 50051 alone, and neither reaches the other on any port. A
-caller no policy isolates for egress reaches everything, and is refused. The
+release's, gtr's and AKS's alike: a writer, the release's migration Job
+among them, reaches `spicedb` and a reader `spicedb-read`, on 50051 alone,
+and neither reaches the other on any port. A caller no policy isolates for egress reaches everything, and is refused. The
 provision pods also reach Keto in `ory` on 4466 alone, and nothing else but
 the resolver.
 
@@ -135,9 +136,14 @@ KETO_READ_URL = "CHUG_PROVISION_KETO_READ_URL"
 KETO = ("ory", "keto")
 KETO_READ = 4466
 
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
 # Who may reach each Service's gRPC port: (namespace, workload).
 CALLERS = {
-    WRITE: {(CONTROL, "chuggy-api"), (CONTROL, "chuggy-access-plane")} | {(CONTROL, name) for name in PROVISION},
+    WRITE: {(CONTROL, "chuggy-api"), (CONTROL, "chuggy-access-plane"), (CONTROL, release_layer.MIGRATE_JOB)}
+    | {(CONTROL, name) for name in PROVISION},
     READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), ("chug-gy", "chug-gy")},
 }
 # The long-running processes that shadow Keto: Deployment -> (prefix, the
@@ -201,10 +207,6 @@ def refuse(message):
     failures.append(message)
     print(f"FAIL {message}", file=sys.stderr)
 
-
-_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
-release_layer = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(release_layer)
 
 # ------------------------------------------------------------- the render ----
 
