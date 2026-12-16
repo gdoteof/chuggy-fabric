@@ -6,10 +6,12 @@
 # EGRESS, ONE POLICY PER CALLER, beside the release's and gtr's own, which
 # NetworkPolicies add to. Each selects by `matchLabels` alone and is named
 # `<label>-to-spicedb` or `<label>-to-spicedb-read`, so no patch that targets
-# a caller's `-egress` policy by name finds it. The API and the access plane
-# reach `spicedb`, which writes; the scheduler, the pool plane and the worker
-# plane `spicedb-read`, which only reads. ../spicedb/network-policy.yaml
-# admits each at the other end.
+# a caller's `-egress` policy by name finds it. The API, the access plane and
+# the release's migration Job reach `spicedb`, which writes; the scheduler,
+# the pool plane and the worker plane `spicedb-read`, which only reads.
+# ../spicedb/network-policy.yaml admits each at the other end. The release's
+# migration is let out ahead of the schema write a later change gives it, and
+# calls nothing yet.
 #
 # THE JOBS ARE SUSPENDED CRONJOBS, run by hand as `postgres-restore` is
 # (../postgres-backup/restore.yaml): `kubectl create job --from=cronjob/...`.
@@ -314,6 +316,25 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: chuggy-access-plane }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: spicedb
+          podSelector:
+            matchLabels: { app: spicedb }
+      ports:
+        - { protocol: TCP, port: 50051 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chuggy-migrate-to-spicedb
+  namespace: chuggy
+spec:
+  podSelector:
+    matchLabels: { app: chuggy-migrate }
   policyTypes: [Egress]
   egress:
     - to:
