@@ -1,7 +1,6 @@
 # What chuggy's side of SpiceDB needs on AKS: each caller's way out to the
-# deployment it calls, and the on-demand Jobs that write the schema and copy
-# Keto's relations into it. README.md, "SpiceDB", says who calls which, and
-# how an operator runs a Job.
+# deployment it calls, and the on-demand Jobs that write the schema.
+# README.md, "SpiceDB", says who calls which, and how an operator runs a Job.
 #
 # EGRESS, ONE POLICY PER CALLER, beside the release's and gtr's own, which
 # NetworkPolicies add to. Each selects by `matchLabels` alone and is named
@@ -10,23 +9,21 @@
 # the release's migration Job reach `spicedb`, which writes; the scheduler,
 # the pool plane and the worker plane `spicedb-read`, which only reads.
 # ../spicedb/network-policy.yaml admits each at the other end. The release's
-# migration is let out ahead of the schema write a later change gives it, and
-# calls nothing yet.
+# migration Job writes the schema before it migrates (../flux/
+# chuggy-migrate.yaml).
 #
 # THE JOBS ARE SUSPENDED CRONJOBS, run by hand as `postgres-restore` is
 # (../postgres-backup/restore.yaml): `kubectl create job --from=cronjob/...`.
 # The schedule is never reached. Each runs one command of chuggy's API image,
 # as its package.json script runs it:
 #   - `spicedb-schema` writes the schema: 0 written or unchanged, 1 refused,
-#     2 could not run. It never removes or changes a definition;
+#     2 could not run. It never removes or changes a definition. It rewrites a
+#     schema SpiceDB lost, after a restore or a repair, and checks one before
+#     a merge;
 #   - `spicedb-schema-force` writes it with CHUG_PROVISION_SCHEMA_FORCE=1, which
-#     admits a removal or a change, for a refused write or a rollback;
-#   - `spicedb-copy` compares Keto's relations with SpiceDB's and writes
-#     nothing: 0 clean, 1 differences remain, 2 could not run;
-#   - `spicedb-copy-apply` copies them, with CHUG_PROVISION_APPLY=1.
+#     admits a removal or a change, for a release refused or a rollback.
 # Each reaches `spicedb` with the key in `spicedb-write`, read from a file of
-# a read-only volume, and the copy reads Keto's read port, which admits any
-# pod (../../apps/ory-network-policy.yaml).
+# a read-only volume, and nothing else but the resolver.
 #
 # NO RELEASE IS NAMED. The image is chuggy's API at the digest of nothing,
 # because git never holds a release: an operator gives the Job the image the
@@ -34,8 +31,7 @@
 #
 # ONE POD, NO RETRY: a failure is read, not repeated. The deadline only ends a
 # hang. A Job made with `--from` is the CronJob's, and is pruned to its
-# history limits while the CronJob is suspended too, so the limits are set: a
-# dry run with differences fails, and the copy keeps ten of each.
+# history limits while the CronJob is suspended too, so the limits are set.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -144,115 +140,6 @@ spec:
                 items:
                   - { key: key, path: key }
 ---
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: spicedb-copy
-  namespace: chuggy
-spec:
-  schedule: "0 10 1 * *"
-  timeZone: Etc/UTC
-  suspend: true
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 10
-  failedJobsHistoryLimit: 10
-  jobTemplate:
-    spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 3600
-      template:
-        metadata:
-          labels: { app: chuggy-spicedb-provision }
-        spec:
-          restartPolicy: Never
-          automountServiceAccountToken: false
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-          containers:
-            - name: provision
-              image: ${REGISTRY_LOGIN_SERVER}/chuggy/api@sha256:0000000000000000000000000000000000000000000000000000000000000000
-              imagePullPolicy: IfNotPresent
-              command: [node, --experimental-strip-types, src/roots/provisionSpicedbCopy.ts]
-              env:
-                - { name: CHUG_PROVISION_KETO_READ_URL, value: "http://keto-read.ory.svc.cluster.local:4466" }
-                - { name: CHUG_PROVISION_SPICEDB_ENDPOINT, value: "spicedb.spicedb.svc.cluster.local:50051" }
-                - { name: CHUG_PROVISION_SPICEDB_KEY_FILE, value: /var/run/chuggy/spicedb/key }
-              volumeMounts:
-                - { name: spicedb-key, mountPath: /var/run/chuggy/spicedb, readOnly: true }
-              resources:
-                requests: { cpu: 100m, memory: 128Mi }
-                limits: { memory: 512Mi }
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: [ALL]
-                seccompProfile: { type: RuntimeDefault }
-          volumes:
-            - name: spicedb-key
-              secret:
-                secretName: spicedb-write
-                defaultMode: 0444
-                items:
-                  - { key: key, path: key }
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: spicedb-copy-apply
-  namespace: chuggy
-spec:
-  schedule: "0 10 1 * *"
-  timeZone: Etc/UTC
-  suspend: true
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 10
-  failedJobsHistoryLimit: 10
-  jobTemplate:
-    spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 3600
-      template:
-        metadata:
-          labels: { app: chuggy-spicedb-provision }
-        spec:
-          restartPolicy: Never
-          automountServiceAccountToken: false
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-          containers:
-            - name: provision
-              image: ${REGISTRY_LOGIN_SERVER}/chuggy/api@sha256:0000000000000000000000000000000000000000000000000000000000000000
-              imagePullPolicy: IfNotPresent
-              command: [node, --experimental-strip-types, src/roots/provisionSpicedbCopy.ts]
-              env:
-                - { name: CHUG_PROVISION_KETO_READ_URL, value: "http://keto-read.ory.svc.cluster.local:4466" }
-                - { name: CHUG_PROVISION_SPICEDB_ENDPOINT, value: "spicedb.spicedb.svc.cluster.local:50051" }
-                - { name: CHUG_PROVISION_SPICEDB_KEY_FILE, value: /var/run/chuggy/spicedb/key }
-                - { name: CHUG_PROVISION_APPLY, value: "1" }
-              volumeMounts:
-                - { name: spicedb-key, mountPath: /var/run/chuggy/spicedb, readOnly: true }
-              resources:
-                requests: { cpu: 100m, memory: 128Mi }
-                limits: { memory: 512Mi }
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: [ALL]
-                seccompProfile: { type: RuntimeDefault }
-          volumes:
-            - name: spicedb-key
-              secret:
-                secretName: spicedb-write
-                defaultMode: 0444
-                items:
-                  - { key: key, path: key }
----
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -272,14 +159,6 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: ory
-          podSelector:
-            matchLabels: { app: keto }
-      ports:
-        - { protocol: TCP, port: 4466 }
     - to:
         - namespaceSelector:
             matchLabels:

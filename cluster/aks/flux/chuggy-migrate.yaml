@@ -26,10 +26,20 @@
 #     which Azure does not give, and writes to a host directory. The server's
 #     own backups and ../postgres-backup/ stand in for it; the container, its
 #     two volumes and the script's ConfigMap are taken out.
+#   - The release writes SpiceDB's schema before it migrates: `spicedb-schema`,
+#     an initContainer after `wait-for-postgres`, runs the release's own
+#     `provisionSpicedbSchema.ts` against `spicedb` with the key in
+#     `spicedb-write`, as ../chuggy-apps/spicedb.yaml's CronJob of that name
+#     does, and never forces. Its image is copied from `migrate`'s, before the
+#     overlay's `images` rewrite both alike. It exits 0 when the schema is
+#     written or unchanged; on 1, a removal or a change refused, or 2, could
+#     not run, the Job fails, this layer is not Ready, and `chuggy` does not
+#     roll that release (README.md, "SpiceDB").
 #
 # AFTER `postgres-setup`, whose Job makes the database and the roles the
-# migration signs in as, and `chuggy-apps`, which makes the namespace, the
-# source and the migration's NetworkPolicy.
+# migration signs in as; `chuggy-apps`, which makes the namespace, the source
+# and the migration's NetworkPolicies; and `spicedb-serve`, whose `spicedb`
+# the schema is written to, and which waits on SpiceDB's own migration.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -40,6 +50,7 @@ spec:
   dependsOn:
   - name: chuggy-apps
   - name: postgres-setup
+  - name: spicedb-serve
   interval: 5m
   path: ./release/chuggy-migrate
   sourceRef:
@@ -73,6 +84,39 @@ spec:
       - op: remove
         path: /spec/template/spec/initContainers/1
       - op: test
+        path: /spec/template/spec/containers/0/name
+        value: migrate
+      - op: add
+        path: /spec/template/spec/initContainers/-
+        value:
+          name: spicedb-schema
+          imagePullPolicy: IfNotPresent
+          command: [node, --experimental-strip-types, src/roots/provisionSpicedbSchema.ts]
+          env:
+          - name: CHUG_PROVISION_SPICEDB_ENDPOINT
+            value: spicedb.spicedb.svc.cluster.local:50051
+          - name: CHUG_PROVISION_SPICEDB_KEY_FILE
+            value: /var/run/chuggy/spicedb/key
+          volumeMounts:
+          - name: spicedb-key
+            mountPath: /var/run/chuggy/spicedb
+            readOnly: true
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile: { type: RuntimeDefault }
+      - op: test
+        path: /spec/template/spec/initContainers/1/name
+        value: spicedb-schema
+      - op: copy
+        from: /spec/template/spec/containers/0/image
+        path: /spec/template/spec/initContainers/1/image
+      - op: test
         path: /spec/template/spec/containers/0/env/1/name
         value: CHUG_MIGRATE_DATABASE_URL
       - op: replace
@@ -88,6 +132,16 @@ spec:
         value: dumps
       - op: remove
         path: /spec/template/spec/volumes/0
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: spicedb-key
+          secret:
+            secretName: spicedb-write
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
   - target:
       kind: ConfigMap
       name: chuggy-dump-script

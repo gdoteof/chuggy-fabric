@@ -1698,7 +1698,8 @@ Its ExternalSecret composes `migrate-dsn`, `dsn` and `read-dsn` from them as
 Ory's compose their DSNs, and the three also land in `postgres-setup`,
 without the DSNs. `spicedb-write` and `spicedb-read` are the two
 deployments' preshared keys, one each, and also land in `chuggy`: the
-API, the access plane and the provision Jobs there read `spicedb-write`, and
+API, the access plane, the release's migration Job and the provision Jobs
+there read `spicedb-write`, and
 the scheduler, the pool plane and the worker plane `spicedb-read`. An operator loads all five as
 [Bootstrap](#bootstrap) says.
 
@@ -2333,7 +2334,7 @@ chuggy's control plane runs here in three layers, in this order:
 | Layer | Directory | Waits on |
 |---|---|---|
 | `chuggy-apps` | `cluster/aks/chuggy-apps/` | nothing |
-| `chuggy-migrate` | `release/chuggy-migrate` of the release | `chuggy-apps`, `postgres-setup` |
+| `chuggy-migrate` | `release/chuggy-migrate` of the release | `chuggy-apps`, `postgres-setup`, `spicedb-serve` |
 | `chuggy` | `release/chuggy` of the release | `chuggy-migrate` |
 
 `chuggy-apps` is what gtr's `apps` layer applies for chuggy beside the
@@ -2641,11 +2642,13 @@ pull its worker image through `registry.chug.gy` and take the job.
 
 `cluster/aks/spicedb/` runs SpiceDB v1.57.2, from `authzed/spicedb` by its
 digest, against the database `spicedb` on the Azure server, in the
-namespace `spicedb`. **It shadows Keto, which still answers every check.**
-Five of chuggy's processes are given `<prefix>ACCESS_SHADOW=spicedb`, an
-endpoint and a key file by their AKS patches in
-`cluster/aks/flux/chuggy.yaml`, and no `ACCESS_AUTHORITY`, which unset is
-Keto:
+namespace `spicedb`. **It is the access authority, and Keto its shadow.**
+Five of chuggy's processes are given `<prefix>ACCESS_AUTHORITY=spicedb`,
+`<prefix>ACCESS_SHADOW=keto`, an endpoint and a key file by their AKS
+patches in `cluster/aks/flux/chuggy.yaml`, and keep gtr's Keto URLs, which
+the shadow is composed with: `KETO_READ_URL` and `KETO_WRITE_URL` in the API
+and the access plane, whose SpiceDB side writes, and `KETO_READ_URL` in the
+other three. Going back to Keto is a revert of that file.
 
 | Process | Prefix | Calls | With the key in |
 |---|---|---|---|
@@ -2655,18 +2658,27 @@ Keto:
 | `chuggy-pool-plane` | `CHUG_POOL_PLANE_` | `spicedb-read` | `spicedb-read` |
 | `chuggy-worker-plane` | `CHUG_WORKER_PLANE_` | `spicedb-read` | `spicedb-read` |
 
-Each writes SpiceDB after Keto and asks it beside Keto, hands no caller
-SpiceDB's answer, and keeps readiness and listings Keto's; each disagreement
-and fault is logged on stderr as one JSON line. The key is a file of a
-read-only volume at `/var/run/chuggy/spicedb/key`, read once at start. No
-`SPICEDB_TIMEOUT_MS` is set, so a SpiceDB call is bounded as a Keto one is,
-by chuggy's default. The provision Jobs below, run by hand, write the schema
-and copy Keto's relations.
+Checks, listings, claims, erasure, and the API's and the access plane's
+readiness are SpiceDB's. Each write goes to SpiceDB, then to Keto, and each
+check asks Keto beside SpiceDB without handing a caller Keto's answer; each
+disagreement and fault is logged on stderr as one JSON line. The key is a
+file of a read-only volume at `/var/run/chuggy/spicedb/key`, read once at
+start. No `SPICEDB_TIMEOUT_MS` or `KETO_TIMEOUT_MS` is set, so each call is
+bounded by chuggy's default. The release writes the schema before it
+migrates, below.
 
-**A SpiceDB outage costs an access write up to that timeout**, because a
-write awaits its shadow once Keto has taken it, and the shadow's failure is
-logged and not raised. It costs no check and no readiness: a check is handed
-Keto's answer without waiting on SpiceDB's, and readiness asks Keto alone.
+**What an outage costs:**
+
+- `spicedb` down: the API and the access plane go unready, and their checks
+  and writes fail.
+- `spicedb-read` down: the scheduler's, the pool plane's and the worker
+  plane's checks fail, and they stay ready.
+- Keto down: a write costs up to the timeout, because it awaits its shadow
+  once SpiceDB has taken it, and the shadow's failure is logged and not
+  raised. No check waits on Keto.
+- SpiceDB down when a release is published: its migration Job fails and the
+  release does not roll. It runs again when the Job is deleted, or with the
+  next release.
 
 **To count disagreements**, ask Loki:
 
@@ -2697,50 +2709,79 @@ no key that could. `spicedb_owner` owns the database, and only the Job
 version, signs in as it. The three roles are made by `spicedb-database` in
 `postgres-setup`.
 
-**The servers start after their migration.** The `spicedb` layer holds the
-namespace, the policies, the budgets, the scrape and the migration Job, and
-waits on it; the two deployments are `cluster/aks/spicedb-serve/`'s, a layer
-that waits on `spicedb`, as `chuggy` waits on `chuggy-migrate`. No chuggy
-release waits on either.
+**The servers start after their migration, and a release after the
+servers.** The `spicedb` layer holds the namespace, the policies, the
+budgets, the scrape and the migration Job, and waits on it; the two
+deployments are `cluster/aks/spicedb-serve/`'s, a layer that waits on
+`spicedb`, as `chuggy` waits on `chuggy-migrate`. `chuggy-migrate` waits on
+`spicedb-serve`, because the release's migration Job writes the schema to
+`spicedb`.
 
 `spicedb` admits the API, the access plane, the release's migration Job and
 the provision Jobs in `chuggy`; `spicedb-read` the scheduler, the pool plane
 and the worker plane in `chuggy` and the site in `chug-gy`; both admit
 Prometheus on 9090, and reach DNS and the server alone. Each caller in
 `chuggy` is let out to the one it calls, on 50051, by
-`cluster/aks/chuggy-apps/spicedb.yaml`, and the provision Jobs to Keto's read
-port as well. The release's migration Job is admitted and let out ahead of
-the schema write a later change gives it, and calls nothing yet. The four
-pods hold at most 112 of the server's connections. `tests/spicedb.py` holds all of this.
+`cluster/aks/chuggy-apps/spicedb.yaml`, and the provision Jobs to nothing
+else but DNS. The four pods hold at most 112 of the server's connections.
+`tests/spicedb.py` holds all of this.
 
-**The schema is written on demand while SpiceDB only shadows**: once before
-the first copy, then after any release that changes chuggy's `schema.zed`.
-A later change writes it in the release. Four suspended CronJobs in `chuggy`,
-`cluster/aks/chuggy-apps/spicedb.yaml`, each run one command of chuggy's API
-image against `spicedb` with the key in `spicedb-write`:
+**The release writes the schema.** The migration Job's patch in
+`cluster/aks/flux/chuggy-migrate.yaml` adds the init container
+`spicedb-schema`, after `wait-for-postgres` and before `migrate`, which runs
+the release's own `provision:spicedb-schema` against `spicedb` with the key
+in `spicedb-write`, and never forces. It exits 0 when the schema is written
+or unchanged. On 1, a removal or a change refused, or 2, could not run, the
+Job fails (`backoffLimit: 0`), `chuggy-migrate` is not Ready, and `chuggy`
+does not roll that release. Read it with
+`kubectl -n chuggy logs job/chuggy-migrate-<release> -c spicedb-schema`.
+
+**Two suspended CronJobs in `chuggy` write it on demand**,
+`cluster/aks/chuggy-apps/spicedb.yaml`, each running that command of
+chuggy's API image against `spicedb` with the key in `spicedb-write`:
 
 | CronJob | Runs | Exit 0 | Exit 1 | Exit 2 |
 |---|---|---|---|---|
 | `spicedb-schema` | `provision:spicedb-schema` | written or unchanged | refused a removal or a change | could not run |
 | `spicedb-schema-force` | the same, `CHUG_PROVISION_SCHEMA_FORCE=1` | written or unchanged | refused | could not run |
-| `spicedb-copy` | `provision:spicedb-copy`, a dry run | Keto and SpiceDB agree | differences remain | could not run |
-| `spicedb-copy-apply` | the same, `CHUG_PROVISION_APPLY=1` | copied, and they agree | differences remain | could not run |
 
-`spicedb-schema-force` is for a release whose schema removes or changes a
-definition, once `spicedb-schema` has refused it and the change is meant, and
-for a rollback to an earlier release's schema, run with that release's image.
-The copy goes dry run, apply, then dry runs until one ends 0: with the
-shadow on, the processes write SpiceDB as they write Keto, so a dry run can
-see a write that has reached Keto and not yet its shadow, and the next one
-not see it. A write that reached Keto alone, as an operator's
-`provision:project-access` run does, is caught up by the next apply.
+`spicedb-schema` rewrites a schema SpiceDB lost, after a restore or a
+repair, and checks one before a merge. `spicedb-schema-force` is for a
+release refused because its schema removes or changes a definition, once
+the change is meant: run it with that release's image, then delete the
+release's Job so it runs again. It is also for a rollback to an earlier
+release's schema, run with that release's image.
 
-**To run one**, run one at a time: a CronJob's `concurrencyPolicy` does not
-govern a Job made by hand, so first see that no provision pod is still
-running. Git holds no release, so the Job is given the image the API
+**Nothing copies Keto's relations into SpiceDB.** With SpiceDB the
+authority, the copy's apply would remove from SpiceDB every grant Keto
+lacks, and its dry run would advise exactly that apply, so neither is
+deployed.
+
+**To grant by hand**, run `provision:project-access` or
+`provision:access-defaults` in the API's or the access plane's pod, the only
+labels both `spicedb` and `keto-write` admit, with SpiceDB the authority,
+Keto its shadow, the writer's endpoint and key, and Keto's URLs:
+
+    kubectl -n chuggy exec deployment/chuggy-api -c api -- env \
+      CHUG_PROVISION_ACCESS_AUTHORITY=spicedb \
+      CHUG_PROVISION_ACCESS_SHADOW=keto \
+      CHUG_PROVISION_SPICEDB_ENDPOINT=spicedb.spicedb.svc.cluster.local:50051 \
+      CHUG_PROVISION_SPICEDB_KEY_FILE=/var/run/chuggy/spicedb/key \
+      CHUG_PROVISION_KETO_READ_URL=http://keto-read.ory.svc.cluster.local:4466 \
+      CHUG_PROVISION_KETO_WRITE_URL=http://keto-write.ory.svc.cluster.local:4467 \
+      CHUG_PROVISION_ACTION=... \
+      node --experimental-strip-types src/roots/provisionProjectAccess.ts
+
+with the command's own variables in place of `CHUG_PROVISION_ACTION=...`. A
+run that writes Keto alone grants nothing, since checks are SpiceDB's, and a
+good run logs no `Faulted` line.
+
+**To run a CronJob**, run one at a time: a CronJob's `concurrencyPolicy`
+does not govern a Job made by hand, so first see that no provision pod is
+still running. Git holds no release, so the Job is given the image the API
 Deployment runs:
 
-    name=spicedb-schema    # or spicedb-schema-force, spicedb-copy, spicedb-copy-apply
+    name=spicedb-schema    # or spicedb-schema-force
     kubectl -n chuggy get pods -l app=chuggy-spicedb-provision \
       --field-selector=status.phase!=Succeeded,status.phase!=Failed
     image=$(kubectl -n chuggy get deployment chuggy-api \
@@ -2756,10 +2797,8 @@ Deployment runs:
 The first command lists nothing when none is running. The last prints the
 exit code the table reads: the Job is Complete on 0 and Failed on either of
 the others, which only the code tells apart. Each Job runs one pod, with no
-retry, and is ended after an hour for the copy and ten minutes for the
-schema, which only a hang reaches. A Job made this way belongs to its
-CronJob, which keeps the last three of each outcome for the schema and ten
-for the copy.
+retry, and is ended after ten minutes, which only a hang reaches. A Job made
+this way belongs to its CronJob, which keeps the last three of each outcome.
 
 **To rotate a key**, set a new value of `spicedb-write-key` or
 `spicedb-read-key` in the vault. The External Secrets Operator writes it
@@ -2770,12 +2809,11 @@ starts, so then restart the deployment that accepts it:
 chuggy processes also read their key only at start, so restart those of the
 same role too: `chuggy-api` and `chuggy-access-plane` for `spicedb-write`,
 `chuggy-scheduler`, `chuggy-pool-plane` and `chuggy-worker-plane` for
-`spicedb-read`. Until they restart their shadow only faults, which costs
-their access writes the timeout and nothing else. A provision Job reads the
-key when it starts. A role's password is rotated as Ory's
-are: set the vault value, let both Secrets refresh, delete the Job
-`spicedb-database` so it sets the password again, then restart both
-deployments.
+`spicedb-read`. Between the two restarts that role's checks fail. A
+provision Job and a release's migration Job read the key when they start. A
+role's password is rotated as Ory's are: set the vault value, let both
+Secrets refresh, delete the Job `spicedb-database` so it sets the password
+again, then restart both deployments.
 
 ### The job identity issuer
 
