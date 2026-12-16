@@ -3091,6 +3091,29 @@ Tekton's resolvers', writing `resolutionrequests` alone, which a run naming
 its Pipeline never makes. It cannot see AKS's own bindings, Flux's
 `cluster-reconciler-flux-system` or the kube-system controllers'.
 
+### A ticket that changes `infra/azure`
+
+A ticket that changes `infra/azure` selects the plan `azure` of
+`.chug/configurations/chuggy-fabric.json`, not the default `approved`: its
+checks and review, then `plan-azure`, then `approval-azure`. It carries no
+overrides, which release refuses. It lands through `stacked`, because when the
+applier asks which Delete and Replace subjects are approved, chuggy counts only
+the approvals of a ticket it landed.
+
+`plan-azure` runs `main`'s `.chug/tasks/plan-azure.sh`, never the ticket's, on
+a runner of the ticket's owner, the only place the `azure` connector gives a
+job the planner identity's token, so it waits until that owner's runner claims
+it. The planner reads production's state, which holds the Postgres
+administrator's password, and plans without a lease and without refreshing.
+The script's header states what it plans, when it plans nothing instead, and
+what leaves the job; `tests/plan-azure.py` holds it and the catalog's entries.
+
+A person approving sees `azure-plan/plan.md`: main's commit and the ticket's,
+Terraform's version, and each change's address and effect, and no attribute
+value. A Developer may approve creates and updates. A Delete or a Replace, or
+the one Replace of `infra/azure` handed back where no plan was made, is an
+Admin's to answer.
+
 ### Bootstrap
 
 An operator runs it once, after merge; nothing in this repository does.
