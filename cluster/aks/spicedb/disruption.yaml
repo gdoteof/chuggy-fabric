@@ -1,0 +1,22 @@
+# One of each deployment's two replicas stays up through a node drain, as
+# ../ory/disruption.yaml keeps Ory's.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: spicedb
+  namespace: spicedb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: spicedb }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: spicedb-read
+  namespace: spicedb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: spicedb-read }

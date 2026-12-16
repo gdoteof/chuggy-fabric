@@ -612,6 +612,11 @@
         # PostgreSQL that answers as Azure's does.
         postgres-setup = import ./tests/postgres-setup.nix { inherit pkgs; };
 
+        # And SpiceDB on it: who reaches its read-write and read-only
+        # deployments, what they reach, which secret each pod holds, and what
+        # keeps the read-only one read-only, over every AKS layer's render.
+        spicedb = import ./tests/spicedb.nix { inherit pkgs; };
+
         # The cutover from gtr to AKS (cutover/README.md): its move of the six
         # databases, run between a server as gtr's is and one as Azure's is;
         # and its other scripts -- secrets, Hydra's clients, images, volumes,

@@ -1,0 +1,29 @@
+# SpiceDB's namespace, at the `restricted` Pod Security level, whose default
+# ServiceAccount carries no token: nothing here calls the API server.
+#
+# DENIED BY DEFAULT, in and out. ./network-policy.yaml admits what is admitted.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spicedb
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: spicedb
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: spicedb
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

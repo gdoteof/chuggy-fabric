@@ -1,0 +1,33 @@
+# What cluster/aks/spicedb/ declares: SpiceDB's namespace, its migration Job,
+# its read-write and read-only deployments, their policies and their scrape.
+#
+# AFTER `postgres-setup`, whose Job makes the database and the roles the
+# migration and the servers sign in as. Its pods wait on the Secrets the
+# `secrets` layer writes once this layer has made the namespace, and are
+# retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: spicedb
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: postgres-setup
+  interval: 5m
+  path: ./cluster/aks/spicedb
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  # The migration Job's pod template names the image, and is immutable, so a
+  # new version is an apply the API server rejects. With this,
+  # kustomize-controller deletes the Job and creates it again, and the
+  # migration runs again.
+  force: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

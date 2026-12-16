@@ -94,15 +94,9 @@ CONFINED = {
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
-# there does not start: SpiceDB's, whose deployments and the Job that makes
-# its database are to read them. Once something reads one, it is refused here
-# until it leaves.
-AHEAD = {
-    ("spicedb", "spicedb"),
-    ("postgres-setup", "spicedb"),
-    ("spicedb", "spicedb-write"),
-    ("spicedb", "spicedb-read"),
-}
+# there does not start: a Secret a layer is about to read is listed here until
+# it does, and refused here once something reads it. None is, now.
+AHEAD = set()
 WHOLE = "*"
 
 failures = []
