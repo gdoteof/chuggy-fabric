@@ -83,7 +83,7 @@ spec:
             # cluster/build-system/chat-image-run.yaml reports the digest, and
             # cluster/build-system/admit-worker.sh writes it here.
             - name: CHUG_POOL_PLANE_CHAT_IMAGE
-              value: "registry.chuggy.internal/chuggy/chat@sha256:ea7505ad60022179c7090ec80130c33a833b2670ea40efc61db24c38bc9cb357"
+              value: "registry.chuggy.internal/chuggy/chat@sha256:edfa121807b28885a264028b0510c27f9b73b4b5182d44c4ddf2ef8fc20c9012"
             # The API's public origin, which a session a chat host runs calls its
             # tools on. The tools' paths carry `/api/v1` themselves, so this is
             # the host and nothing after it; naming none hands no session out.
