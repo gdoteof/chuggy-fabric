@@ -31,6 +31,7 @@ resources:
   - registry-public.yaml
   - secrets.yaml
   - sirdocalot.yaml
+  - spicedb-serve.yaml
   - spicedb.yaml
   - track-record.yaml
   - tunnel.yaml

@@ -1,5 +1,7 @@
 # What cluster/aks/spicedb/ declares: SpiceDB's namespace, its migration Job,
-# its read-write and read-only deployments, their policies and their scrape.
+# its policies, its disruption budgets and its scrape. The deployments are
+# `spicedb-serve`'s (./spicedb-serve.yaml), which waits on this layer, and so
+# on the migration Job completing.
 #
 # AFTER `postgres-setup`, whose Job makes the database and the roles the
 # migration and the servers sign in as. Its pods wait on the Secrets the

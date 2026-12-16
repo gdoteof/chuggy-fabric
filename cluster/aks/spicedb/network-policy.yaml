@@ -1,13 +1,14 @@
 # Who reaches SpiceDB, and what SpiceDB reaches, over ./namespace.yaml's
 # default deny. Each arm is one set of callers on one port.
 #
-# `spicedb:50051`, which writes, from the API and the access plane in
-# `chuggy`. `spicedb-read:50051`, which only reads, from the scheduler and the
-# pool plane in `chuggy` and the site in `chug-gy`. 9090 on both from
-# Prometheus, named as cluster/chuggy/chuggy-pool-plane.yaml names it. The
-# kubelet's gRPC probes need no element: Cilium admits the node's own traffic
-# to its pods. Nothing calls either Service yet, and each caller's own egress
-# is left as it is: admitting one here makes no call.
+# `spicedb:50051`, which writes, from the API, the access plane and the
+# on-demand schema and copy Jobs in `chuggy`. `spicedb-read:50051`, which only
+# reads, from the scheduler, the pool plane and the worker plane in `chuggy`
+# and the site in `chug-gy`. 9090 on both from Prometheus, named as
+# cluster/chuggy/chuggy-pool-plane.yaml names it. The kubelet's gRPC probes
+# need no element: Cilium admits the node's own traffic to its pods. Each
+# caller in `chuggy` is let out to the one it calls by
+# ../chuggy-apps/spicedb.yaml; admitting one here makes no call.
 #
 # Out, from every pod here, the migration Job's included: the resolver, and
 # 5432 outside the cluster's pod and service ranges (infra/azure/aks.tf),
@@ -37,6 +38,11 @@ spec:
               kubernetes.io/metadata.name: chuggy
           podSelector:
             matchLabels: { app: chuggy-access-plane }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy
+          podSelector:
+            matchLabels: { app: chuggy-spicedb-provision }
       ports:
         - { protocol: TCP, port: 50051 }
     - from:
@@ -70,6 +76,11 @@ spec:
               kubernetes.io/metadata.name: chuggy
           podSelector:
             matchLabels: { app: chuggy-pool-plane }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chuggy
+          podSelector:
+            matchLabels: { app: chuggy-worker-plane }
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: chug-gy

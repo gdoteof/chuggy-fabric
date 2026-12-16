@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Refuse an AKS render where SpiceDB is not bounded as cluster/aks/spicedb/
-declares it: who reaches each deployment, what each reaches, which secret each
-pod holds, and what keeps the read-only deployment read-only.
+and cluster/aks/spicedb-serve/ declare it: who reaches each deployment, what
+each reaches, which secret each pod holds, and what keeps the read-only
+deployment read-only; and where chuggy's side, cluster/aks/chuggy-apps/
+spicedb.yaml, does not hold its half: each caller let out to its own
+deployment, and the on-demand provision Jobs as they are to be run.
 
     spicedb.py <repository root>
 
@@ -14,10 +17,10 @@ ITS POD, as tests/keto.py folds Keto's: NetworkPolicies add up, so a second
 policy opening a port leaves the first reading as it did. A peer in another
 namespace is read as the rendered workloads it selects there, because that is
 the question: a selector on a label two workloads carry admits both.
-  - `spicedb:50051`, which writes, admits the API and the access plane in
-    `chuggy`, and nothing else;
-  - `spicedb-read:50051`, which only reads, the scheduler and the pool plane
-    in `chuggy` and the site in `chug-gy`, and nothing else;
+  - `spicedb:50051`, which writes, admits the API, the access plane and the
+    four provision CronJobs in `chuggy`, and nothing else;
+  - `spicedb-read:50051`, which only reads, the scheduler, the pool plane and
+    the worker plane in `chuggy` and the site in `chug-gy`, and nothing else;
   - 9090 on both admits Prometheus alone, which the monitoring chart renders
     and this render does not, so it is held to its selector;
   - no other port is admitted, the namespace denies by default, in and out,
@@ -36,7 +39,7 @@ THE READ-ONLY DEPLOYMENT IS READ-ONLY BY ITS FLAGS: `--datastore-readonly`,
 `--enable-revision-heartbeat=false` and a write pool of one, none held open;
 the read-write one carries none of them.
 
-AND EACH SERVER as cluster/aks/spicedb/spicedb.yaml gives it: every command
+AND EACH SERVER as cluster/aks/spicedb-serve/spicedb.yaml gives it: every command
 names the postgres engine; one image, pinned by digest, in every pod, which
 the layer's `force` reruns the migration on; the gateway, Watch, cluster
 dispatch, telemetry and the release check off; JSON logs and metrics on 9090,
@@ -45,16 +48,41 @@ with no surge; pod security; memory requests, limits and a GOMEMLIMIT under
 the limit that the caches, each sized outright, fit inside; no priority
 class; two replicas each and a PodDisruptionBudget keeping one.
 
-WHAT THIS CANNOT RESOLVE IT REFUSES: a peer that is an ipBlock, a whole
-namespace or one named other than by `kubernetes.io/metadata.name`, an element
-with no ports, a named port or `endPort`, and a policy whose podSelector uses
-expressions.
+EACH CALLER IN `chuggy` IS LET OUT TO ITS OWN DEPLOYMENT AND NOT THE OTHER,
+folded over every policy in `chuggy` that selects it for egress, the
+release's, gtr's and AKS's alike: a writer reaches `spicedb` and a reader
+`spicedb-read`, on 50051 alone, and neither reaches the other on any port. A
+caller no policy isolates for egress reaches everything, and is refused. The
+provision pods also reach Keto in `ory` on 4466 alone, and nothing else but
+the resolver.
+
+THE PROVISION CRONJOBS, each suspended, labelled for the policies above, with
+the stand-in image: chuggy's API at the digest of nothing, which an operator
+replaces with the live one. Each runs its root as its package.json script
+does; its endpoint names the `spicedb` Service on the port it publishes; its
+key file is a file of a read-only `spicedb-write` volume. Only
+`spicedb-copy-apply` sets CHUG_PROVISION_APPLY, and to `1`; only
+`spicedb-schema-force` sets CHUG_PROVISION_SCHEMA_FORCE, and to `1`.
+
+THE LAYERS ORDER THE SERVERS AFTER THEIR MIGRATION: `spicedb` holds the
+migration Job and no Deployment; `spicedb-serve` holds every Deployment in
+`spicedb` and waits on `spicedb`; and `chuggy-migrate`, which holds every
+chuggy release, waits on neither, directly or through another layer.
+
+WHAT THIS CANNOT RESOLVE IT REFUSES: a peer that is a whole namespace or one
+named other than by `kubernetes.io/metadata.name`, an element with no ports, a
+named port or `endPort`, and a policy whose podSelector uses expressions. An
+ipBlock is refused in SpiceDB's ingress. In a caller's egress, one whose
+`except` covers the cluster's pod and service ranges (infra/azure/aks.tf),
+as 10.0.0.0/8 does, reaches no pod and counts for nothing, with or without
+ports; any other is refused.
 """
 
 import importlib.util
+import ipaddress
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import yaml
@@ -72,10 +100,33 @@ WRITE = "spicedb"
 READ = "spicedb-read"
 SERVERS = (WRITE, READ)
 
+CONTROL = "chuggy"
+SERVE_LAYER = "spicedb-serve"
+RELEASE_MIGRATE_LAYER = "chuggy-migrate"
+
+# The on-demand CronJobs in `chuggy`: name -> (root, the switches it sets).
+SCHEMA_ROOT = "src/roots/provisionSpicedbSchema.ts"
+COPY_ROOT = "src/roots/provisionSpicedbCopy.ts"
+APPLY = "CHUG_PROVISION_APPLY"
+FORCE = "CHUG_PROVISION_SCHEMA_FORCE"
+PROVISION = {
+    "spicedb-schema": (SCHEMA_ROOT, {}),
+    "spicedb-schema-force": (SCHEMA_ROOT, {FORCE: "1"}),
+    "spicedb-copy": (COPY_ROOT, {}),
+    "spicedb-copy-apply": (COPY_ROOT, {APPLY: "1"}),
+}
+PROVISION_LABELS = {"app": "chuggy-spicedb-provision"}
+PROVISION_IMAGE = "${REGISTRY_LOGIN_SERVER}/chuggy/api@sha256:" + "0" * 64
+ENDPOINT = "CHUG_PROVISION_SPICEDB_ENDPOINT"
+KEY_FILE = "CHUG_PROVISION_SPICEDB_KEY_FILE"
+KETO_READ_URL = "CHUG_PROVISION_KETO_READ_URL"
+KETO = ("ory", "keto")
+KETO_READ = 4466
+
 # Who may reach each Service's gRPC port: (namespace, workload).
 CALLERS = {
-    WRITE: {("chuggy", "chuggy-api"), ("chuggy", "chuggy-access-plane")},
-    READ: {("chuggy", "chuggy-scheduler"), ("chuggy", "chuggy-pool-plane"), ("chug-gy", "chug-gy")},
+    WRITE: {(CONTROL, "chuggy-api"), (CONTROL, "chuggy-access-plane")} | {(CONTROL, name) for name in PROVISION},
+    READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), ("chug-gy", "chug-gy")},
 }
 PROMETHEUS = ("monitoring", (("app.kubernetes.io/name", "prometheus"),))
 DNS = ("kube-system", (("k8s-app", "kube-dns"),))
@@ -136,12 +187,13 @@ _spec.loader.exec_module(release_layer)
 
 flux = [d for d in release_layer.kustomize(ROOT / "cluster" / "aks" / "flux") if d]
 layers = {d["metadata"]["name"]: d for d in flux if d.get("kind") == "Kustomization"}
-documents = []
-for layer in layers.values():
+rendered = {}
+for name, layer in layers.items():
     try:
-        documents += [d for d in release_layer.render(ROOT, layer) if d]
+        rendered[name] = [d for d in release_layer.render(ROOT, layer) if d]
     except release_layer.Unrenderable as error:
         raise SystemExit(f"spicedb: {error}")
+documents = [d for layer_documents in rendered.values() for d in layer_documents]
 
 if layers.get(NAMESPACE) is None:
     raise SystemExit("spicedb: cluster/aks/flux/ declares no layer `spicedb`")
@@ -150,7 +202,6 @@ if layer.get("path") != "./cluster/aks/spicedb" or layer.get("force") is not Tru
     refuse("the layer `spicedb` does not apply ./cluster/aks/spicedb with `force`, so a new version's migration is refused, not run")
 if {"name": "postgres-setup"} not in (layer.get("dependsOn") or []):
     refuse("the layer `spicedb` does not wait on `postgres-setup`, whose Job makes its database")
-
 
 def ns(document):
     return document["metadata"].get("namespace")
@@ -222,6 +273,40 @@ def size(text):
     return int(match.group(1)) * units[match.group(2)]
 
 
+# ------------------------------------------------------------- the layers ----
+
+serve = (layers.get(SERVE_LAYER) or {}).get("spec")
+if serve is None:
+    refuse(f"cluster/aks/flux/ declares no layer `{SERVE_LAYER}`, so SpiceDB's servers wait on no migration")
+elif {"name": NAMESPACE} not in (serve.get("dependsOn") or []) or serve.get("wait") is not True:
+    refuse(f"the layer `{SERVE_LAYER}` does not wait on `{NAMESPACE}`, so a server may start before its migration has run")
+
+
+def waits_on(name, seen=None):
+    """Every layer NAME waits on, through every other it waits on."""
+    seen = set() if seen is None else seen
+    for entry in ((layers.get(name) or {}).get("spec") or {}).get("dependsOn") or []:
+        if entry["name"] not in seen:
+            seen.add(entry["name"])
+            waits_on(entry["name"], seen)
+    return seen
+
+
+for held in sorted(waits_on(RELEASE_MIGRATE_LAYER) & {NAMESPACE, SERVE_LAYER}):
+    refuse(f"`{RELEASE_MIGRATE_LAYER}` waits on `{held}`, so SpiceDB holds a chuggy release while it only shadows")
+for name, layer_documents in sorted(rendered.items()):
+    for d in layer_documents:
+        if d.get("kind") == "Job" and ns(d) == NAMESPACE and name != NAMESPACE:
+            refuse(f"the layer `{name}` holds the Job {d['metadata']['name']}, which is `{NAMESPACE}`'s")
+        if d.get("kind") == "Deployment" and ns(d) == NAMESPACE and name != SERVE_LAYER:
+            refuse(f"the layer `{name}` holds the Deployment {d['metadata']['name']}, which waits on no migration there")
+if not any(
+    d.get("kind") == "Job" and ns(d) == NAMESPACE and d["metadata"]["name"] == MIGRATE
+    for d in rendered.get(NAMESPACE, [])
+):
+    refuse(f"the layer `{NAMESPACE}` does not hold the migration Job {MIGRATE}")
+
+
 pods = workloads(NAMESPACE)
 deployments = of("Deployment")
 policies = list(of("NetworkPolicy").values())
@@ -278,7 +363,8 @@ def element_ports(policy, element):
 
 
 def peer(policy, entry):
-    """(namespace, selector labels) of a pod peer, or None, refused."""
+    """(namespace, selector labels) of a pod peer, or None, refused. A bare
+    podSelector is the policy's own namespace."""
     name = policy["metadata"]["name"]
     if set(entry) - {"namespaceSelector", "podSelector"} or "podSelector" not in entry:
         refuse(f"policy {name} admits a peer that is not a set of pods: {entry}")
@@ -287,7 +373,7 @@ def peer(policy, entry):
     if set(pods_) - {"matchLabels"} or not pods_.get("matchLabels"):
         refuse(f"policy {name} admits pods by a selector this does not resolve: {pods_}")
         return None
-    namespace = NAMESPACE
+    namespace = ns(policy)
     if "namespaceSelector" in entry:
         selector = entry["namespaceSelector"]
         if set(selector) != {"matchLabels"} or set(selector["matchLabels"]) != {NAMESPACE_LABEL}:
@@ -548,6 +634,149 @@ for server in SERVERS:
                 scraped = True
     if not scraped:
         refuse(f"no ServiceMonitor scrapes {server}'s metrics on {METRICS}")
+
+# --------------------------------------------- the callers' own egress ----
+
+
+def blind(entry):
+    """Whether an egress ipBlock reaches no pod or Service address: its
+    `except` covers each of the cluster's ranges."""
+    block = entry.get("ipBlock") or {}
+    try:
+        excepted = [ipaddress.ip_network(e) for e in block.get("except") or []]
+        ranges = [ipaddress.ip_network(c) for c in CLUSTER]
+    except ValueError:
+        return False
+    return set(entry) == {"ipBlock"} and bool(ranges) and all(
+        any(r.version == e.version and r.subnet_of(e) for e in excepted) for r in ranges
+    )
+
+
+def egress_reach(namespace, labels, where):
+    """Every rendered workload a pod reaches, as (namespace, name) -> ports,
+    folded over every policy in NAMESPACE that selects it for egress, and the
+    number of ipBlocks that counted for nothing. None, refused, when no policy
+    isolates it."""
+    selected = []
+    for policy in (d for d in documents if d.get("kind") == "NetworkPolicy" and ns(d) == namespace):
+        spec = policy["spec"]
+        types = spec.get("policyTypes") or (["Ingress"] + (["Egress"] if "egress" in spec else []))
+        selector = spec.get("podSelector") or {}
+        if "Egress" not in types:
+            continue
+        if selector.get("matchExpressions"):
+            refuse(f"policy {policy['metadata']['name']} selects by expression, which this does not resolve")
+        if matches(selector, labels):
+            selected.append(policy)
+    if not selected:
+        refuse(f"no policy isolates {where} for egress, so it reaches every pod")
+        return None, 0
+    reach, blocks = {}, 0
+    for policy in selected:
+        for element in policy["spec"].get("egress") or []:
+            targets = element.get("to")
+            if not targets:
+                refuse(f"policy {policy['metadata']['name']} lets {where} reach anywhere")
+                continue
+            pod_peers = []
+            for entry in targets:
+                if "ipBlock" not in entry:
+                    pod_peers.append(entry)
+                elif blind(entry):
+                    blocks += 1
+                else:
+                    refuse(f"policy {policy['metadata']['name']} lets {where} reach {entry['ipBlock']}, which may hold a pod")
+            if not pod_peers:
+                continue
+            ports = element_ports(policy, element)
+            for entry in pod_peers:
+                resolved = peer(policy, entry)
+                if resolved is None:
+                    continue
+                peer_namespace, selector = resolved
+                for name, (pod_labels, _) in workloads(peer_namespace).items():
+                    if matches({"matchLabels": dict(selector)}, pod_labels):
+                        reach.setdefault((peer_namespace, name), set()).update(ports)
+    return reach, blocks
+
+
+control = workloads(CONTROL)
+for server in SERVERS:
+    for namespace, caller in sorted(CALLERS[server]):
+        if namespace != CONTROL:
+            continue
+        if caller not in control:
+            refuse(f"the render places no workload {caller} in `{CONTROL}`, which calls {server}")
+            continue
+        labels, _ = control[caller]
+        reach, blocks = egress_reach(CONTROL, labels, caller)
+        if reach is None:
+            continue
+        servers = {name: ports for (n, name), ports in reach.items() if n == NAMESPACE}
+        if servers.get(server) != {("TCP", GRPC)}:
+            refuse(f"{caller}'s egress reaches {server} on {sorted(servers.get(server, []))}, not TCP {GRPC} alone")
+        for other in sorted(set(servers) - {server}):
+            refuse(f"{caller}'s egress reaches {other} in `{NAMESPACE}` on {sorted(servers[other])}, where it calls {server} alone")
+        if caller in PROVISION:
+            if reach.get(KETO) != {("TCP", KETO_READ)}:
+                refuse(f"{caller}'s egress reaches Keto on {sorted(reach.get(KETO, []))}, not TCP {KETO_READ} alone")
+            for elsewhere in sorted(set(reach) - {KETO, (NAMESPACE, server)}):
+                refuse(f"{caller}'s egress reaches {elsewhere[1]} in `{elsewhere[0]}`, beside Keto and {server}")
+            if blocks:
+                refuse(f"{caller}'s egress reaches addresses outside the cluster, which it has no use for")
+
+# ------------------------------------------------- the provision CronJobs ----
+
+cronjobs = of("CronJob", CONTROL)
+for name in sorted(n for n, (labels, _) in control.items() if matches({"matchLabels": PROVISION_LABELS}, labels)):
+    if name not in PROVISION:
+        refuse(f"{name} in `{CONTROL}` carries {PROVISION_LABELS}, which lets it out to {WRITE} and Keto")
+endpoint_port = ((services.get(WRITE) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
+for name, (root, switches) in sorted(PROVISION.items()):
+    cronjob = cronjobs.get(name)
+    if cronjob is None:
+        refuse(f"the render places no CronJob {name} in `{CONTROL}`")
+        continue
+    labels, spec = pod_spec(cronjob)
+    if cronjob["spec"].get("suspend") is not True:
+        refuse(f"{name} is not suspended, so its schedule runs it")
+    if not matches({"matchLabels": PROVISION_LABELS}, labels):
+        refuse(f"{name}'s pods do not carry {PROVISION_LABELS}, which the policies let out and SpiceDB admits")
+    if spec.get("automountServiceAccountToken") is not False:
+        refuse(f"{name} mounts a service-account token")
+    if len(spec.get("containers") or []) != 1 or spec.get("initContainers"):
+        refuse(f"{name} runs other than one container")
+        continue
+    container = spec["containers"][0]
+    if container.get("image") != PROVISION_IMAGE:
+        refuse(f"{name} names the image {container.get('image')!r}, not the stand-in {PROVISION_IMAGE}")
+    if container.get("command") != ["node", "--experimental-strip-types", root] or container.get("args"):
+        refuse(f"{name} runs {container.get('command')} {container.get('args') or ''}, not {root} as its script runs it")
+    entries = container.get("env") or []
+    env = {e["name"]: e.get("value") for e in entries}
+    if len(env) != len(entries) or any("valueFrom" in e for e in entries):
+        refuse(f"{name} names a variable twice or takes one from an object")
+    for switch in (APPLY, FORCE):
+        if switch in switches and env.get(switch) != switches[switch]:
+            refuse(f"{name} sets {switch}={env.get(switch)!r}, not {switches[switch]!r}")
+        if switch not in switches and switch in env:
+            refuse(f"{name} sets {switch}, which only {[n for n, (_, w) in PROVISION.items() if switch in w]} may")
+    target = urlsplit(f"//{env.get(ENDPOINT, '')}")
+    if target.hostname != f"{WRITE}.{NAMESPACE}.svc.cluster.local" or target.port != endpoint_port:
+        refuse(f"{name}'s {ENDPOINT} {env.get(ENDPOINT)!r} is not the {WRITE} Service on {endpoint_port}")
+    if root == COPY_ROOT and urlsplit(env.get(KETO_READ_URL) or "").hostname != "keto-read.ory.svc.cluster.local":
+        refuse(f"{name}'s {KETO_READ_URL} {env.get(KETO_READ_URL)!r} does not name Keto's read Service")
+    key_file = PurePosixPath(env.get(KEY_FILE) or "/")
+    mounts = [m for m in container.get("volumeMounts") or [] if m.get("mountPath") == str(key_file.parent)]
+    volumes = {v["name"]: v for v in spec.get("volumes") or []}
+    secret = (volumes.get(mounts[0]["name"]) or {}).get("secret") if len(mounts) == 1 else None
+    if (
+        secret is None
+        or mounts[0].get("readOnly") is not True
+        or secret.get("secretName") != "spicedb-write"
+        or {"key": "key", "path": key_file.name} not in (secret.get("items") or [])
+    ):
+        refuse(f"{name}'s {KEY_FILE} {env.get(KEY_FILE)!r} is not the key of a read-only spicedb-write volume")
 
 for failure in failures:
     print(failure, file=sys.stderr)
