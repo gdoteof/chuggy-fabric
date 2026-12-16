@@ -69,7 +69,12 @@ rendered under the same stand-in, with gtr's hosts made chug.gy's (HOSTS
 below) and its database the Azure server's over TLS; the scheduler is given
 the worker pool's node selector besides, the pool plane gtr's audience as a
 former one, the worker plane the job identity issuer's two variables, and the
-migration does not dump.
+migration does not dump. The API, the access plane, the scheduler, the pool
+plane and the worker plane are each given SpiceDB as Keto's shadow, values
+and all: `<prefix>ACCESS_SHADOW=spicedb`, its role's endpoint and the key
+file; where gtr's pod mounts nothing, its volumes and mounts are gtr's with
+SpiceDB's key after them, so a list gtr adds, which the patch would replace,
+is refused.
 Every image field of the two layers naming chuggy's api or console image
 names it under `${REGISTRY_LOGIN_SERVER}` at the release's digest, and some
 field names each: an `images` entry in a layer that dropped the digest would
@@ -649,6 +654,40 @@ FORMER_IMAGE_HOSTS = "CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS"
 # The worker plane is the job identity issuer here and not on gtr, which holds
 # no key: tests/job-identity-issuer.py holds the two to chuggy's rules.
 IDENTITY_ISSUER = ("CHUG_WORKER_PLANE_IDENTITY_ISSUER", "CHUG_WORKER_PLANE_IDENTITY_KEY_FILES")
+# SpiceDB shadows Keto in five processes here and in none on gtr: each
+# Deployment -> (its prefix, the Service it calls, the Secret its key is in).
+# tests/spicedb.py holds each to its role.
+SPICEDB_SHADOWS = {
+    "chuggy-api": ("CHUG_API_", "spicedb", "spicedb-write"),
+    "chuggy-access-plane": ("CHUG_ACCESS_PLANE_", "spicedb", "spicedb-write"),
+    "chuggy-scheduler": ("CHUG_SCHEDULER_", "spicedb-read", "spicedb-read"),
+    "chuggy-pool-plane": ("CHUG_POOL_PLANE_", "spicedb-read", "spicedb-read"),
+    "chuggy-worker-plane": ("CHUG_WORKER_PLANE_", "spicedb-read", "spicedb-read"),
+}
+SPICEDB_KEY_MOUNT = {"name": "spicedb-key", "mountPath": "/var/run/chuggy/spicedb", "readOnly": True}
+
+
+def spicedb_shadow(deployment):
+    """The variables AKS adds for DEPLOYMENT's shadow, by name, with values."""
+    prefix, service, _ = SPICEDB_SHADOWS[deployment]
+    return {
+        f"{prefix}ACCESS_SHADOW": "spicedb",
+        f"{prefix}SPICEDB_ENDPOINT": f"{service}.spicedb.svc.cluster.local:50051",
+        f"{prefix}SPICEDB_KEY_FILE": f"{SPICEDB_KEY_MOUNT['mountPath']}/key",
+    }
+
+
+def spicedb_key_volume(deployment):
+    return {
+        "name": SPICEDB_KEY_MOUNT["name"],
+        "secret": {
+            "secretName": SPICEDB_SHADOWS[deployment][2],
+            "defaultMode": 0o444,
+            "items": [{"key": "key", "path": "key"}],
+        },
+    }
+
+
 for directory in release_layer.RELEASE_DIRECTORIES:
     gtr_workloads = {
         (d["kind"], d["metadata"]["name"]): d
@@ -713,11 +752,47 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                         if len([e for e in given if e.get("name") == variable]) != 1:
                             refuse(f"{where} is not given {variable} once")
                     given = [e for e in given if e.get("name") not in IDENTITY_ISSUER]
+                if workload[0] == "Deployment" and workload[1] in SPICEDB_SHADOWS and field == "containers":
+                    shadow = spicedb_shadow(workload[1])
+                    for variable, value in shadow.items():
+                        if [e for e in given if e.get("name") == variable] != [{"name": variable, "value": value}]:
+                            refuse(f"{where} is not given {variable} {value} once")
+                    given = [e for e in given if e.get("name") not in shadow]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
                     refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")
                 if [aks(a) for a in container.get("command") or []] != (mine.get("command") or []):
                     refuse(f"{where}'s command is not gtr's on the Azure server")
+
+# Where gtr's pod has no volumes, the AKS patch makes the list rather than
+# appending to it, so a list gtr adds later would be replaced: each pod a
+# patch of the layer makes either list on has volumes and mounts that are
+# gtr's with SpiceDB's key after them, and is one of the five.
+CREATED_LISTS = ("/spec/template/spec/volumes", "/spec/template/spec/containers/0/volumeMounts")
+created = set()
+for layer in layers:
+    if layer["metadata"]["name"] != "chuggy":
+        continue
+    for patch in (layer.get("spec") or {}).get("patches") or []:
+        target = patch.get("target") or {}
+        for operation in yaml.safe_load(patch.get("patch") or "[]") or []:
+            if operation.get("op") == "add" and operation.get("path") in CREATED_LISTS:
+                if target.get("kind") != "Deployment" or target.get("name") not in SPICEDB_SHADOWS:
+                    refuse(f"layer chuggy makes {operation['path']} on {target}, which is not one of SpiceDB's callers")
+                else:
+                    created.add(target["name"])
+for deployment in sorted(created):
+    gtr_pod = pod_spec(next(
+        (d for d in gtr_release("chuggy") if d.get("kind") == "Deployment" and d["metadata"]["name"] == deployment), {}
+    ))
+    aks_pod = pod_spec(one("Deployment", "chuggy", deployment))
+    gtr_container = (gtr_pod.get("containers") or [{}])[0]
+    aks_container = (aks_pod.get("containers") or [{}])[0]
+    where = f"layer chuggy: Deployment {deployment}"
+    if (aks_pod.get("volumes") or []) != (gtr_pod.get("volumes") or []) + [spicedb_key_volume(deployment)]:
+        refuse(f"{where}'s volumes are not gtr's and the SpiceDB key's after them")
+    if (aks_container.get("volumeMounts") or []) != (gtr_container.get("volumeMounts") or []) + [SPICEDB_KEY_MOUNT]:
+        refuse(f"{where}'s {aks_container.get('name')} mounts are not gtr's and the SpiceDB key's after them")
 
 configs = {d["metadata"]["name"]: d for d in documents.get("chuggy", []) if d.get("kind") == "ConfigMap"}
 gtr_configs = {d["metadata"]["name"]: d for d in gtr_release("chuggy") if d.get("kind") == "ConfigMap"}

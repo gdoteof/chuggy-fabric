@@ -56,6 +56,18 @@ caller no policy isolates for egress reaches everything, and is refused. The
 provision pods also reach Keto in `ory` on 4466 alone, and nothing else but
 the resolver.
 
+THE FIVE THAT SHADOW KETO, AND NO OTHER PROCESS: the API and the access
+plane, which write, and the scheduler, the pool plane and the worker plane,
+which read, each read under its own prefix. No workload outside `spicedb`
+but those five and the provision CronJobs sets a `CHUG_` variable ending in
+ACCESS_SHADOW, ACCESS_AUTHORITY or a SPICEDB_ one. Each of the five sets
+`<prefix>ACCESS_SHADOW=spicedb`, and no `<prefix>ACCESS_AUTHORITY`, so Keto
+stays the authority, and no `<prefix>SPICEDB_TIMEOUT_MS`, so the shadow's
+bound is Keto's default; its `<prefix>SPICEDB_ENDPOINT` names its role's
+Service on the port it publishes, which its folded egress reaches; and its
+`<prefix>SPICEDB_KEY_FILE` is a file of a read-only volume of its role's
+Secret, and no volume or variable of its pod holds the other role's.
+
 THE PROVISION CRONJOBS, each suspended, labelled for the policies above, with
 the stand-in image: chuggy's API at the digest of nothing, which an operator
 replaces with the live one. Each runs its root as its package.json script
@@ -128,6 +140,17 @@ CALLERS = {
     WRITE: {(CONTROL, "chuggy-api"), (CONTROL, "chuggy-access-plane")} | {(CONTROL, name) for name in PROVISION},
     READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), ("chug-gy", "chug-gy")},
 }
+# The long-running processes that shadow Keto: Deployment -> (prefix, the
+# server it calls). The Secret holding each server's key.
+SHADOWS = {
+    "chuggy-api": ("CHUG_API_", WRITE),
+    "chuggy-access-plane": ("CHUG_ACCESS_PLANE_", WRITE),
+    "chuggy-scheduler": ("CHUG_SCHEDULER_", READ),
+    "chuggy-pool-plane": ("CHUG_POOL_PLANE_", READ),
+    "chuggy-worker-plane": ("CHUG_WORKER_PLANE_", READ),
+}
+KEYS = {WRITE: "spicedb-write", READ: "spicedb-read"}
+ACCESS_VARIABLE = re.compile(r"CHUG_\w*?(ACCESS_SHADOW|ACCESS_AUTHORITY|SPICEDB_\w+)")
 PROMETHEUS = ("monitoring", (("app.kubernetes.io/name", "prometheus"),))
 DNS = ("kube-system", (("k8s-app", "kube-dns"),))
 
@@ -701,6 +724,7 @@ def egress_reach(namespace, labels, where):
 
 
 control = workloads(CONTROL)
+reaches = {}
 for server in SERVERS:
     for namespace, caller in sorted(CALLERS[server]):
         if namespace != CONTROL:
@@ -710,6 +734,7 @@ for server in SERVERS:
             continue
         labels, _ = control[caller]
         reach, blocks = egress_reach(CONTROL, labels, caller)
+        reaches[caller] = reach
         if reach is None:
             continue
         servers = {name: ports for (n, name), ports in reach.items() if n == NAMESPACE}
@@ -778,11 +803,85 @@ for name, (root, switches) in sorted(PROVISION.items()):
     ):
         refuse(f"{name}'s {KEY_FILE} {env.get(KEY_FILE)!r} is not the key of a read-only spicedb-write volume")
 
+# ------------------------------------------- the processes that shadow ----
+
+for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS} - {NAMESPACE}, key=str):
+    for name, (_, spec) in sorted(workloads(namespace).items()):
+        if namespace == CONTROL and (name in SHADOWS or name in PROVISION):
+            continue
+        for container in containers(spec):
+            for entry in container.get("env") or []:
+                if ACCESS_VARIABLE.fullmatch(entry["name"]):
+                    refuse(f"{name} in `{namespace}` sets {entry['name']}, and only {sorted(SHADOWS)} shadow Keto")
+
+for name, (prefix, server) in sorted(SHADOWS.items()):
+    if name not in control or name not in of("Deployment", CONTROL):
+        refuse(f"the render places no Deployment {name} in `{CONTROL}`, which shadows Keto with {server}")
+        continue
+    if (CONTROL, name) not in CALLERS[server]:
+        refuse(f"{name} shadows with {server}, which does not admit it")
+    _, spec = control[name]
+    for container in containers(spec):
+        for entry in container.get("env") or []:
+            if ACCESS_VARIABLE.fullmatch(entry["name"]) and (
+                container is not spec["containers"][0] or not entry["name"].startswith(prefix)
+            ):
+                refuse(f"{name}/{container['name']} sets {entry['name']}, which its process does not read as {prefix}")
+    container = spec["containers"][0]
+    entries = [e for e in container.get("env") or [] if e["name"].startswith(prefix)]
+    env = {e["name"]: e.get("value") for e in entries}
+    if len(env) != len(entries) or any("valueFrom" in e for e in entries if ACCESS_VARIABLE.fullmatch(e["name"])):
+        refuse(f"{name} names one of its {prefix} variables twice, or takes its access settings from an object")
+    if env.get(f"{prefix}ACCESS_SHADOW") != "spicedb":
+        refuse(f"{name} sets {prefix}ACCESS_SHADOW={env.get(f'{prefix}ACCESS_SHADOW')!r}, not 'spicedb'")
+    for unset in ("ACCESS_AUTHORITY", "SPICEDB_TIMEOUT_MS"):
+        if f"{prefix}{unset}" in env:
+            refuse(f"{name} sets {prefix}{unset}, which stays unset while SpiceDB only shadows")
+    endpoint = env.get(f"{prefix}SPICEDB_ENDPOINT") or ""
+    published = ((services.get(server) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
+    target = urlsplit(f"//{endpoint}")
+    try:
+        port = target.port
+    except ValueError:
+        port = None
+    if target.hostname != f"{server}.{NAMESPACE}.svc.cluster.local" or port != published:
+        refuse(f"{name}'s {prefix}SPICEDB_ENDPOINT {endpoint!r} is not the {server} Service on {published}")
+    reach = reaches.get(name) or {}
+    if ("TCP", port) not in reach.get((NAMESPACE, server), set()):
+        refuse(f"{name}'s {prefix}SPICEDB_ENDPOINT reaches {server} on {port}, which its egress does not let it out to")
+    key_variable = f"{prefix}SPICEDB_KEY_FILE"
+    key_file = PurePosixPath(env.get(key_variable) or "/")
+    volumes = {v["name"]: v for v in spec.get("volumes") or []}
+    mounts = [m for m in container.get("volumeMounts") or [] if m.get("mountPath") == str(key_file.parent)]
+    secret = (volumes.get(mounts[0]["name"]) or {}).get("secret") if len(mounts) == 1 else None
+    if (
+        secret is None
+        or mounts[0].get("readOnly") is not True
+        or secret.get("secretName") != KEYS[server]
+        or {"key": "key", "path": key_file.name} not in (secret.get("items") or [])
+    ):
+        refuse(f"{name}'s {key_variable} {env.get(key_variable)!r} is not the key of a read-only {KEYS[server]} volume its pod mounts")
+    other = next(KEYS[s] for s in SERVERS if s != server)
+    for volume in volumes.values():
+        held = [(volume.get("secret") or {}).get("secretName")] + [
+            (source.get("secret") or {}).get("name") for source in (volume.get("projected") or {}).get("sources") or []
+        ]
+        if other in held:
+            refuse(f"{name} mounts {other}, the key of the server it does not call")
+    for each in containers(spec):
+        for entry in each.get("env") or []:
+            if ((entry.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") == other:
+                refuse(f"{name}/{each['name']} takes {other}, the key of the server it does not call, as {entry['name']}")
+        for source in each.get("envFrom") or []:
+            if (source.get("secretRef") or {}).get("name") == other:
+                refuse(f"{name}/{each['name']} takes {other} whole, the key of the server it does not call")
+
 for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
 print(
     f"spicedb: {len(pods)} workloads in {NAMESPACE}, {connections} connections, "
-    f"{WRITE}:{GRPC} from {len(CALLERS[WRITE])} callers and {READ}:{GRPC} from {len(CALLERS[READ])}, held"
+    f"{WRITE}:{GRPC} from {len(CALLERS[WRITE])} callers and {READ}:{GRPC} from {len(CALLERS[READ])}, "
+    f"{len(SHADOWS)} processes shadowing Keto, held"
 )
