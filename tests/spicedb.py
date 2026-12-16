@@ -3,8 +3,10 @@
 and cluster/aks/spicedb-serve/ declare it: who reaches each deployment, what
 each reaches, which secret each pod holds, and what keeps the read-only
 deployment read-only; and where chuggy's side, cluster/aks/chuggy-apps/
-spicedb.yaml, does not hold its half: each caller let out to its own
-deployment, and the on-demand provision Jobs as they are to be run.
+spicedb.yaml and the release, does not hold its half: each caller let out to
+its own deployment, the five processes SpiceDB is the access authority of,
+the release's migration Job writing the schema, and the on-demand provision
+Jobs as they are to be run.
 
     spicedb.py <repository root>
 
@@ -18,7 +20,7 @@ policy opening a port leaves the first reading as it did. A peer in another
 namespace is read as the rendered workloads it selects there, because that is
 the question: a selector on a label two workloads carry admits both.
   - `spicedb:50051`, which writes, admits the API, the access plane, the
-    release's migration Job and the four provision CronJobs in `chuggy`, and
+    release's migration Job and the two provision CronJobs in `chuggy`, and
     nothing else;
   - `spicedb-read:50051`, which only reads, the scheduler, the pool plane and
     the worker plane in `chuggy` and the site in `chug-gy`, and nothing else;
@@ -54,33 +56,46 @@ folded over every policy in `chuggy` that selects it for egress, the
 release's, gtr's and AKS's alike: a writer, the release's migration Job
 among them, reaches `spicedb` and a reader `spicedb-read`, on 50051 alone,
 and neither reaches the other on any port. A caller no policy isolates for egress reaches everything, and is refused. The
-provision pods also reach Keto in `ory` on 4466 alone, and nothing else but
-the resolver.
+provision pods reach nothing else but the resolver, Keto not at all.
 
-THE FIVE THAT SHADOW KETO, AND NO OTHER PROCESS: the API and the access
-plane, which write, and the scheduler, the pool plane and the worker plane,
-which read, each read under its own prefix. No workload outside `spicedb`
-but those five and the provision CronJobs sets a `CHUG_` variable ending in
+THE FIVE SPICEDB IS THE AUTHORITY OF, AND KETO THE SHADOW, AND NO OTHER
+PROCESS: the API and the access plane, which write, and the scheduler, the
+pool plane and the worker plane, which read, each read under its own prefix.
+No workload outside `spicedb` but those five, the provision CronJobs and the
+release migration Job's schema container sets a `CHUG_` variable ending in
 ACCESS_SHADOW, ACCESS_AUTHORITY or a SPICEDB_ one. Each of the five sets
-`<prefix>ACCESS_SHADOW=spicedb`, and no `<prefix>ACCESS_AUTHORITY`, so Keto
-stays the authority, and no `<prefix>SPICEDB_TIMEOUT_MS`, so the shadow's
-bound is Keto's default; its `<prefix>SPICEDB_ENDPOINT` names its role's
+`<prefix>ACCESS_AUTHORITY=spicedb` and `<prefix>ACCESS_SHADOW=keto`, so going
+back is a revert, and no `<prefix>SPICEDB_TIMEOUT_MS` or
+`<prefix>KETO_TIMEOUT_MS`, so each bound is chuggy's default. Each holds
+`<prefix>KETO_READ_URL`, and the API and the access plane, whose SpiceDB side
+writes, `<prefix>KETO_WRITE_URL`, which the shadow is composed with:
+tests/keto.py holds where they point. Its `<prefix>SPICEDB_ENDPOINT` names its role's
 Service on the port it publishes, which its folded egress reaches; and its
 `<prefix>SPICEDB_KEY_FILE` is a file of a read-only volume of its role's
 Secret, and no volume or variable of its pod holds the other role's.
 
-THE PROVISION CRONJOBS, each suspended, labelled for the policies above, with
-the stand-in image: chuggy's API at the digest of nothing, which an operator
-replaces with the live one. Each runs its root as its package.json script
-does; its endpoint names the `spicedb` Service on the port it publishes; its
-key file is a file of a read-only `spicedb-write` volume. Only
-`spicedb-copy-apply` sets CHUG_PROVISION_APPLY, and to `1`; only
-`spicedb-schema-force` sets CHUG_PROVISION_SCHEMA_FORCE, and to `1`.
+THE PROVISION CRONJOBS ARE THE TWO THAT WRITE THE SCHEMA, each suspended,
+labelled for the policies above, with the stand-in image: chuggy's API at the
+digest of nothing, which an operator replaces with the live one. Each runs the
+schema root as its package.json script does; its endpoint names the `spicedb`
+Service on the port it publishes; its key file is a file of a read-only
+`spicedb-write` volume. Only `spicedb-schema-force` sets
+CHUG_PROVISION_SCHEMA_FORCE, and to `1`, and none CHUG_PROVISION_APPLY. No
+workload runs the copy's root, which with SpiceDB the authority would remove
+from it every grant Keto lacks.
 
-THE LAYERS ORDER THE SERVERS AFTER THEIR MIGRATION: `spicedb` holds the
-migration Job and no Deployment; `spicedb-serve` holds every Deployment in
-`spicedb` and waits on `spicedb`; and `chuggy-migrate`, which holds every
-chuggy release, waits on neither, directly or through another layer.
+THE RELEASE'S MIGRATION JOB WRITES THE SCHEMA: exactly one of its containers
+runs the schema root, an init container named `spicedb-schema` after
+`wait-for-postgres`, so before `migrate`, and not a sidecar. It has
+`migrate`'s image, pull policy, security context and resources; its endpoint
+names the `spicedb` Service on the port it publishes; its key file is a file
+of a read-only `spicedb-write` volume; and it sets neither FORCE nor APPLY.
+
+THE LAYERS ORDER THE SERVERS AFTER THEIR MIGRATION, AND A RELEASE AFTER THEM:
+`spicedb` holds the migration Job and no Deployment; `spicedb-serve` holds
+every Deployment in `spicedb` and waits on `spicedb`; `chuggy-migrate`, which
+holds every chuggy release's migration, waits on `spicedb-serve` directly;
+and `chuggy` waits on `chuggy-migrate`.
 
 WHAT THIS CANNOT RESOLVE IT REFUSES: a peer that is a whole namespace or one
 named other than by `kubernetes.io/metadata.name`, an element with no ports, a
@@ -116,6 +131,7 @@ SERVERS = (WRITE, READ)
 CONTROL = "chuggy"
 SERVE_LAYER = "spicedb-serve"
 RELEASE_MIGRATE_LAYER = "chuggy-migrate"
+RELEASE_LAYER = "chuggy"
 
 # The on-demand CronJobs in `chuggy`: name -> (root, the switches it sets).
 SCHEMA_ROOT = "src/roots/provisionSpicedbSchema.ts"
@@ -125,16 +141,16 @@ FORCE = "CHUG_PROVISION_SCHEMA_FORCE"
 PROVISION = {
     "spicedb-schema": (SCHEMA_ROOT, {}),
     "spicedb-schema-force": (SCHEMA_ROOT, {FORCE: "1"}),
-    "spicedb-copy": (COPY_ROOT, {}),
-    "spicedb-copy-apply": (COPY_ROOT, {APPLY: "1"}),
 }
 PROVISION_LABELS = {"app": "chuggy-spicedb-provision"}
 PROVISION_IMAGE = "${REGISTRY_LOGIN_SERVER}/chuggy/api@sha256:" + "0" * 64
 ENDPOINT = "CHUG_PROVISION_SPICEDB_ENDPOINT"
 KEY_FILE = "CHUG_PROVISION_SPICEDB_KEY_FILE"
-KETO_READ_URL = "CHUG_PROVISION_KETO_READ_URL"
-KETO = ("ory", "keto")
-KETO_READ = 4466
+# The release's migration Job writes the schema in the init container
+# SCHEMA_INIT, after WAIT_INIT and before MIGRATE_CONTAINER.
+SCHEMA_INIT = "spicedb-schema"
+WAIT_INIT = "wait-for-postgres"
+MIGRATE_CONTAINER = "migrate"
 
 _spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
 release_layer = importlib.util.module_from_spec(_spec)
@@ -146,8 +162,9 @@ CALLERS = {
     | {(CONTROL, name) for name in PROVISION},
     READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), ("chug-gy", "chug-gy")},
 }
-# The long-running processes that shadow Keto: Deployment -> (prefix, the
-# server it calls). The Secret holding each server's key.
+# The long-running processes SpiceDB is the authority of and Keto the shadow:
+# Deployment -> (prefix, the server it calls). The Secret holding each
+# server's key. The writers, which also hold Keto's write URL.
 SHADOWS = {
     "chuggy-api": ("CHUG_API_", WRITE),
     "chuggy-access-plane": ("CHUG_ACCESS_PLANE_", WRITE),
@@ -156,6 +173,7 @@ SHADOWS = {
     "chuggy-worker-plane": ("CHUG_WORKER_PLANE_", READ),
 }
 KEYS = {WRITE: "spicedb-write", READ: "spicedb-read"}
+KETO_WRITERS = {"chuggy-api", "chuggy-access-plane"}
 ACCESS_VARIABLE = re.compile(r"CHUG_\w*?(ACCESS_SHADOW|ACCESS_AUTHORITY|SPICEDB_\w+)")
 PROMETHEUS = ("monitoring", (("app.kubernetes.io/name", "prometheus"),))
 DNS = ("kube-system", (("k8s-app", "kube-dns"),))
@@ -307,18 +325,14 @@ elif {"name": NAMESPACE} not in (serve.get("dependsOn") or []) or serve.get("wai
     refuse(f"the layer `{SERVE_LAYER}` does not wait on `{NAMESPACE}`, so a server may start before its migration has run")
 
 
-def waits_on(name, seen=None):
-    """Every layer NAME waits on, through every other it waits on."""
-    seen = set() if seen is None else seen
-    for entry in ((layers.get(name) or {}).get("spec") or {}).get("dependsOn") or []:
-        if entry["name"] not in seen:
-            seen.add(entry["name"])
-            waits_on(entry["name"], seen)
-    return seen
+def depends_on(name):
+    return [entry["name"] for entry in ((layers.get(name) or {}).get("spec") or {}).get("dependsOn") or []]
 
 
-for held in sorted(waits_on(RELEASE_MIGRATE_LAYER) & {NAMESPACE, SERVE_LAYER}):
-    refuse(f"`{RELEASE_MIGRATE_LAYER}` waits on `{held}`, so SpiceDB holds a chuggy release while it only shadows")
+if SERVE_LAYER not in depends_on(RELEASE_MIGRATE_LAYER):
+    refuse(f"`{RELEASE_MIGRATE_LAYER}` does not wait on `{SERVE_LAYER}`, so a release may write its schema to no SpiceDB")
+if RELEASE_MIGRATE_LAYER not in depends_on(RELEASE_LAYER):
+    refuse(f"`{RELEASE_LAYER}` does not wait on `{RELEASE_MIGRATE_LAYER}`, so a release may roll before its schema is written")
 for name, layer_documents in sorted(rendered.items()):
     for d in layer_documents:
         if d.get("kind") == "Job" and ns(d) == NAMESPACE and name != NAMESPACE:
@@ -745,19 +759,42 @@ for server in SERVERS:
         for other in sorted(set(servers) - {server}):
             refuse(f"{caller}'s egress reaches {other} in `{NAMESPACE}` on {sorted(servers[other])}, where it calls {server} alone")
         if caller in PROVISION:
-            if reach.get(KETO) != {("TCP", KETO_READ)}:
-                refuse(f"{caller}'s egress reaches Keto on {sorted(reach.get(KETO, []))}, not TCP {KETO_READ} alone")
-            for elsewhere in sorted(set(reach) - {KETO, (NAMESPACE, server)}):
-                refuse(f"{caller}'s egress reaches {elsewhere[1]} in `{elsewhere[0]}`, beside Keto and {server}")
+            for elsewhere in sorted(set(reach) - {(NAMESPACE, server)}):
+                refuse(f"{caller}'s egress reaches {elsewhere[1]} in `{elsewhere[0]}`, beside {server}")
             if blocks:
                 refuse(f"{caller}'s egress reaches addresses outside the cluster, which it has no use for")
 
 # ------------------------------------------------- the provision CronJobs ----
 
+
+def reads_key(container, spec, key_file, secret_name):
+    """Whether KEY_FILE is the key of a read-only volume of SECRET_NAME that
+    CONTAINER mounts."""
+    key_file = PurePosixPath(key_file or "/")
+    mounts = [m for m in container.get("volumeMounts") or [] if m.get("mountPath") == str(key_file.parent)]
+    volumes = {v["name"]: v for v in spec.get("volumes") or []}
+    secret = (volumes.get(mounts[0]["name"]) or {}).get("secret") if len(mounts) == 1 else None
+    return (
+        secret is not None
+        and mounts[0].get("readOnly") is True
+        and secret.get("secretName") == secret_name
+        and {"key": "key", "path": key_file.name} in (secret.get("items") or [])
+    )
+
+
+def runs(container, root):
+    return container.get("command") == ["node", "--experimental-strip-types", root] and not container.get("args")
+
+
 cronjobs = of("CronJob", CONTROL)
 for name in sorted(n for n, (labels, _) in control.items() if matches({"matchLabels": PROVISION_LABELS}, labels)):
     if name not in PROVISION:
-        refuse(f"{name} in `{CONTROL}` carries {PROVISION_LABELS}, which lets it out to {WRITE} and Keto")
+        refuse(f"{name} in `{CONTROL}` carries {PROVISION_LABELS}, which lets it out to {WRITE}")
+for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS}, key=str):
+    for name, (_, spec) in sorted(workloads(namespace).items()):
+        for container in containers(spec):
+            if COPY_ROOT in (container.get("command") or []) + (container.get("args") or []):
+                refuse(f"{name}/{container['name']} in `{namespace}` runs {COPY_ROOT}, which now removes from SpiceDB every grant Keto lacks")
 endpoint_port = ((services.get(WRITE) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
 for name, (root, switches) in sorted(PROVISION.items()):
     cronjob = cronjobs.get(name)
@@ -777,7 +814,7 @@ for name, (root, switches) in sorted(PROVISION.items()):
     container = spec["containers"][0]
     if container.get("image") != PROVISION_IMAGE:
         refuse(f"{name} names the image {container.get('image')!r}, not the stand-in {PROVISION_IMAGE}")
-    if container.get("command") != ["node", "--experimental-strip-types", root] or container.get("args"):
+    if not runs(container, root):
         refuse(f"{name} runs {container.get('command')} {container.get('args') or ''}, not {root} as its script runs it")
     entries = container.get("env") or []
     env = {e["name"]: e.get("value") for e in entries}
@@ -787,41 +824,83 @@ for name, (root, switches) in sorted(PROVISION.items()):
         if switch in switches and env.get(switch) != switches[switch]:
             refuse(f"{name} sets {switch}={env.get(switch)!r}, not {switches[switch]!r}")
         if switch not in switches and switch in env:
-            refuse(f"{name} sets {switch}, which only {[n for n, (_, w) in PROVISION.items() if switch in w]} may")
+            refuse(f"{name} sets {switch}, which only {[n for n, (_, w) in PROVISION.items() if switch in w] or 'no CronJob'} may")
     target = urlsplit(f"//{env.get(ENDPOINT, '')}")
     if target.hostname != f"{WRITE}.{NAMESPACE}.svc.cluster.local" or target.port != endpoint_port:
         refuse(f"{name}'s {ENDPOINT} {env.get(ENDPOINT)!r} is not the {WRITE} Service on {endpoint_port}")
-    if root == COPY_ROOT and urlsplit(env.get(KETO_READ_URL) or "").hostname != "keto-read.ory.svc.cluster.local":
-        refuse(f"{name}'s {KETO_READ_URL} {env.get(KETO_READ_URL)!r} does not name Keto's read Service")
-    key_file = PurePosixPath(env.get(KEY_FILE) or "/")
-    mounts = [m for m in container.get("volumeMounts") or [] if m.get("mountPath") == str(key_file.parent)]
-    volumes = {v["name"]: v for v in spec.get("volumes") or []}
-    secret = (volumes.get(mounts[0]["name"]) or {}).get("secret") if len(mounts) == 1 else None
-    if (
-        secret is None
-        or mounts[0].get("readOnly") is not True
-        or secret.get("secretName") != "spicedb-write"
-        or {"key": "key", "path": key_file.name} not in (secret.get("items") or [])
-    ):
-        refuse(f"{name}'s {KEY_FILE} {env.get(KEY_FILE)!r} is not the key of a read-only spicedb-write volume")
+    if not reads_key(container, spec, env.get(KEY_FILE), KEYS[WRITE]):
+        refuse(f"{name}'s {KEY_FILE} {env.get(KEY_FILE)!r} is not the key of a read-only {KEYS[WRITE]} volume")
 
-# ------------------------------------------- the processes that shadow ----
+# ------------------------------------ the release's migration writes the schema ----
+
+migrate_job = next(
+    (
+        d for d in rendered.get(RELEASE_MIGRATE_LAYER, [])
+        if d.get("kind") == "Job" and ns(d) == CONTROL and d["metadata"]["name"] == release_layer.MIGRATE_JOB
+    ),
+    None,
+)
+schema_init = None
+if migrate_job is None:
+    refuse(f"the layer `{RELEASE_MIGRATE_LAYER}` holds no Job {release_layer.MIGRATE_JOB} in `{CONTROL}`")
+else:
+    _, spec = pod_spec(migrate_job)
+    where = f"Job {release_layer.MIGRATE_JOB}"
+    inits = spec.get("initContainers") or []
+    mains = {c["name"]: c for c in spec.get("containers") or []}
+    writers = [c for c in containers(spec) if SCHEMA_ROOT in (c.get("command") or []) + (c.get("args") or [])]
+    if len(writers) != 1 or not any(c is writers[0] for c in inits):
+        refuse(f"{where} runs {SCHEMA_ROOT} in {[c['name'] for c in writers]}, not in one init container")
+    else:
+        schema_init = writers[0]
+    migrate = mains.get(MIGRATE_CONTAINER)
+    if migrate is None:
+        refuse(f"{where} runs no container {MIGRATE_CONTAINER}")
+    if schema_init is not None and migrate is not None:
+        names = [c["name"] for c in inits]
+        if schema_init["name"] != SCHEMA_INIT:
+            refuse(f"{where} writes the schema in {schema_init['name']}, not {SCHEMA_INIT}")
+        if WAIT_INIT not in names or names.index(WAIT_INIT) > names.index(schema_init["name"]):
+            refuse(f"{where}'s init containers are {names}: the schema is not written after {WAIT_INIT}")
+        if schema_init.get("restartPolicy"):
+            refuse(f"{where}/{schema_init['name']} restarts, so it is a sidecar and gates nothing")
+        if not runs(schema_init, SCHEMA_ROOT):
+            refuse(f"{where}/{schema_init['name']} runs {schema_init.get('command')}, not {SCHEMA_ROOT} as its script runs it")
+        for field in ("image", "imagePullPolicy", "securityContext", "resources"):
+            if schema_init.get(field) != migrate.get(field):
+                refuse(f"{where}/{schema_init['name']}'s {field} is {schema_init.get(field)!r}, not {MIGRATE_CONTAINER}'s {migrate.get(field)!r}")
+        entries = schema_init.get("env") or []
+        env = {e["name"]: e.get("value") for e in entries}
+        if len(env) != len(entries) or any("valueFrom" in e for e in entries):
+            refuse(f"{where}/{schema_init['name']} names a variable twice or takes one from an object")
+        for switch in (APPLY, FORCE):
+            if switch in env:
+                refuse(f"{where}/{schema_init['name']} sets {switch}, and a release never forces its schema")
+        target = urlsplit(f"//{env.get(ENDPOINT, '')}")
+        if target.hostname != f"{WRITE}.{NAMESPACE}.svc.cluster.local" or target.port != endpoint_port:
+            refuse(f"{where}/{schema_init['name']}'s {ENDPOINT} {env.get(ENDPOINT)!r} is not the {WRITE} Service on {endpoint_port}")
+        if not reads_key(schema_init, spec, env.get(KEY_FILE), KEYS[WRITE]):
+            refuse(f"{where}/{schema_init['name']}'s {KEY_FILE} {env.get(KEY_FILE)!r} is not the key of a read-only {KEYS[WRITE]} volume")
+
+# ---------------------------- the processes SpiceDB is the authority of ----
 
 for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS} - {NAMESPACE}, key=str):
     for name, (_, spec) in sorted(workloads(namespace).items()):
         if namespace == CONTROL and (name in SHADOWS or name in PROVISION):
             continue
         for container in containers(spec):
+            if container is schema_init:
+                continue
             for entry in container.get("env") or []:
                 if ACCESS_VARIABLE.fullmatch(entry["name"]):
-                    refuse(f"{name} in `{namespace}` sets {entry['name']}, and only {sorted(SHADOWS)} shadow Keto")
+                    refuse(f"{name}/{container['name']} in `{namespace}` sets {entry['name']}, and only {sorted(SHADOWS)} and the schema's writers call SpiceDB")
 
 for name, (prefix, server) in sorted(SHADOWS.items()):
     if name not in control or name not in of("Deployment", CONTROL):
-        refuse(f"the render places no Deployment {name} in `{CONTROL}`, which shadows Keto with {server}")
+        refuse(f"the render places no Deployment {name} in `{CONTROL}`, whose access authority is {server}")
         continue
     if (CONTROL, name) not in CALLERS[server]:
-        refuse(f"{name} shadows with {server}, which does not admit it")
+        refuse(f"{name} calls {server}, which does not admit it")
     _, spec = control[name]
     for container in containers(spec):
         for entry in container.get("env") or []:
@@ -834,11 +913,15 @@ for name, (prefix, server) in sorted(SHADOWS.items()):
     env = {e["name"]: e.get("value") for e in entries}
     if len(env) != len(entries) or any("valueFrom" in e for e in entries if ACCESS_VARIABLE.fullmatch(e["name"])):
         refuse(f"{name} names one of its {prefix} variables twice, or takes its access settings from an object")
-    if env.get(f"{prefix}ACCESS_SHADOW") != "spicedb":
-        refuse(f"{name} sets {prefix}ACCESS_SHADOW={env.get(f'{prefix}ACCESS_SHADOW')!r}, not 'spicedb'")
-    for unset in ("ACCESS_AUTHORITY", "SPICEDB_TIMEOUT_MS"):
+    for variable, value in (("ACCESS_AUTHORITY", "spicedb"), ("ACCESS_SHADOW", "keto")):
+        if env.get(f"{prefix}{variable}") != value:
+            refuse(f"{name} sets {prefix}{variable}={env.get(f'{prefix}{variable}')!r}, not {value!r}")
+    for unset in ("SPICEDB_TIMEOUT_MS", "KETO_TIMEOUT_MS"):
         if f"{prefix}{unset}" in env:
-            refuse(f"{name} sets {prefix}{unset}, which stays unset while SpiceDB only shadows")
+            refuse(f"{name} sets {prefix}{unset}, so its calls are not bounded by chuggy's default")
+    for keto in ("KETO_READ_URL", "KETO_WRITE_URL") if name in KETO_WRITERS else ("KETO_READ_URL",):
+        if not env.get(f"{prefix}{keto}"):
+            refuse(f"{name} sets no {prefix}{keto}, which its Keto shadow is composed with")
     endpoint = env.get(f"{prefix}SPICEDB_ENDPOINT") or ""
     published = ((services.get(server) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
     target = urlsplit(f"//{endpoint}")
@@ -885,5 +968,5 @@ if failures:
 print(
     f"spicedb: {len(pods)} workloads in {NAMESPACE}, {connections} connections, "
     f"{WRITE}:{GRPC} from {len(CALLERS[WRITE])} callers and {READ}:{GRPC} from {len(CALLERS[READ])}, "
-    f"{len(SHADOWS)} processes shadowing Keto, held"
+    f"{len(SHADOWS)} processes with SpiceDB the authority and Keto the shadow, held"
 )

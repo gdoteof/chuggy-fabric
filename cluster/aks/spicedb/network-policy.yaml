@@ -2,9 +2,8 @@
 # default deny. Each arm is one set of callers on one port.
 #
 # `spicedb:50051`, which writes, from the API, the access plane, the
-# release's migration Job and the on-demand schema and copy Jobs in `chuggy`.
-# The release's migration is admitted ahead of the schema write a later change
-# gives it, and calls nothing yet. `spicedb-read:50051`, which only
+# release's migration Job, which writes the schema before it migrates, and the
+# on-demand schema Jobs in `chuggy`. `spicedb-read:50051`, which only
 # reads, from the scheduler, the pool plane and the worker plane in `chuggy`
 # and the site in `chug-gy`. 9090 on both from Prometheus, named as
 # cluster/chuggy/chuggy-pool-plane.yaml names it. The kubelet's gRPC probes

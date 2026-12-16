@@ -70,9 +70,10 @@ below) and its database the Azure server's over TLS; the scheduler is given
 the worker pool's node selector besides, the pool plane gtr's audience as a
 former one, the worker plane the job identity issuer's two variables, and the
 migration does not dump. The API, the access plane, the scheduler, the pool
-plane and the worker plane are each given SpiceDB as Keto's shadow, values
-and all: `<prefix>ACCESS_SHADOW=spicedb`, its role's endpoint and the key
-file; where gtr's pod mounts nothing, its volumes and mounts are gtr's with
+plane and the worker plane are each given SpiceDB as the access authority and
+Keto as its shadow, values and all: `<prefix>ACCESS_AUTHORITY=spicedb`,
+`<prefix>ACCESS_SHADOW=keto`, its role's endpoint and the key file, beside
+gtr's Keto URLs, which the shadow reads; where gtr's pod mounts nothing, its volumes and mounts are gtr's with
 SpiceDB's key after them, so a list gtr adds, which the patch would replace,
 is refused.
 Every image field of the two layers naming chuggy's api or console image
@@ -654,8 +655,9 @@ FORMER_IMAGE_HOSTS = "CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS"
 # The worker plane is the job identity issuer here and not on gtr, which holds
 # no key: tests/job-identity-issuer.py holds the two to chuggy's rules.
 IDENTITY_ISSUER = ("CHUG_WORKER_PLANE_IDENTITY_ISSUER", "CHUG_WORKER_PLANE_IDENTITY_KEY_FILES")
-# SpiceDB shadows Keto in five processes here and in none on gtr: each
-# Deployment -> (its prefix, the Service it calls, the Secret its key is in).
+# SpiceDB is the access authority, and Keto its shadow, in five processes
+# here and in none on gtr: each Deployment -> (its prefix, the Service it
+# calls, the Secret its key is in).
 # tests/spicedb.py holds each to its role.
 SPICEDB_SHADOWS = {
     "chuggy-api": ("CHUG_API_", "spicedb", "spicedb-write"),
@@ -668,10 +670,12 @@ SPICEDB_KEY_MOUNT = {"name": "spicedb-key", "mountPath": "/var/run/chuggy/spiced
 
 
 def spicedb_shadow(deployment):
-    """The variables AKS adds for DEPLOYMENT's shadow, by name, with values."""
+    """The variables AKS adds for DEPLOYMENT's SpiceDB authority and Keto
+    shadow, by name, with values."""
     prefix, service, _ = SPICEDB_SHADOWS[deployment]
     return {
-        f"{prefix}ACCESS_SHADOW": "spicedb",
+        f"{prefix}ACCESS_AUTHORITY": "spicedb",
+        f"{prefix}ACCESS_SHADOW": "keto",
         f"{prefix}SPICEDB_ENDPOINT": f"{service}.spicedb.svc.cluster.local:50051",
         f"{prefix}SPICEDB_KEY_FILE": f"{SPICEDB_KEY_MOUNT['mountPath']}/key",
     }
