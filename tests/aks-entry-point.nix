@@ -5,7 +5,7 @@
 { pkgs }:
 
 let
-  python = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
+  python = pkgs.python3.withPackages (ps: [ ps.pyyaml ps.jmespath ]);
 in
 pkgs.runCommand "chuggy-aks-entry-point" {
   nativeBuildInputs = [ pkgs.kubectl python ];

@@ -15,7 +15,7 @@
 # There is no credential here and nothing new is exposed. Loki has no ingress:
 # Grafana reaches it in-cluster and the browser only ever talks to Grafana, so
 # whoever `monitoring.yaml` lets into Grafana reads every stream: the admin and
-# each person Grafana holds an account for.
+# the company's own people.
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository

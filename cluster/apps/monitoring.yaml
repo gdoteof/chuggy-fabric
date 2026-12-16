@@ -291,26 +291,29 @@ spec:
         # account is ever found by it.
         auth:
           oauth_allow_insecure_email_lookup: false
-        # ONLY A PERSON GRAFANA ALREADY HOLDS AN ACCOUNT FOR SIGNS IN HERE, and
-        # it holds them for the company's own people. Every chuggy member can
-        # reach the sign-in, and `allow_sign_up: false` makes no account at it:
-        # Grafana finds an account by the `sub` it was made for, and, with the
-        # email lookup above off, by nothing else, so anyone else is refused. A
-        # Viewer queries every data source: all of Prometheus and every pod's
-        # logs in Loki, whatever tenant they belong to. `login` is the Kratos
-        # identity id, the `sub` of a person's token, so a dashboard can narrow
-        # itself to the viewer with `${__user.login}`; that is a view, not a
-        # boundary. `skip_org_role_sync` keeps a role raised by hand.
+        # ONLY THE COMPANY'S OWN PEOPLE SIGN IN HERE, each by their Kratos
+        # identity id, the `sub` Hydra writes into their token. Every chuggy
+        # member can reach the sign-in. At every one, Grafana reads
+        # `groups_attribute_path` over the person's token: a `sub` on its list
+        # is given the group `company` and any other none, and `allowed_groups`
+        # refuses a person without it, whether or not Grafana already holds an
+        # account for them. A person on the list is given an account at their
+        # first sign-in, a Viewer, so a Grafana whose database is new, as AKS's
+        # was at the cutover, lets them straight back in. A Viewer queries every
+        # data source: all of Prometheus and every pod's logs in Loki, whatever
+        # tenant they belong to. `login` is the Kratos identity id, so a
+        # dashboard can narrow itself to the viewer with `${__user.login}`;
+        # that is a view, not a boundary. `skip_org_role_sync` keeps a role
+        # raised by hand.
         #
-        # ANOTHER PERSON IS ADMITTED by turning `allow_sign_up` on for their
-        # first sign-in and off again. That sign-in makes their account and ties
-        # it to their `sub`; an account made by hand is tied to none, and the
-        # email lookup, which would tie one by address, stays off. While it is
-        # on, every member who signs in is given an account. A Generic OAuth
-        # configuration saved in Grafana's Administration > Authentication page
-        # is stored in its database and overrides this block.
-        # tests/grafana-sign-in.py holds both `allow_sign_up`s, `auth.anonymous`
-        # and the email lookup.
+        # ANOTHER PERSON IS ADMITTED by adding their Kratos identity id to the
+        # list below and to Headlamp's `chuggy-company-view`, gtr's and AKS's:
+        # the two admit the same people. A Generic OAuth configuration saved in
+        # Grafana's Administration > Authentication page is stored in its
+        # database and overrides this block. tests/grafana-sign-in.py holds the
+        # list to gtr's binding, the group to `allowed_groups`,
+        # `users.allow_sign_up`, `auth.anonymous` and the email lookup, and
+        # tests/aks-entry-point.py holds AKS's to gtr's.
         #
         # Grafana refuses a sign-in without an email, and the consent app reads
         # one only from a verifiable address, which is why
@@ -329,7 +332,13 @@ spec:
           auth_style: InHeader
           login_attribute_path: sub
           use_pkce: true
-          allow_sign_up: false
+          allow_sign_up: true
+          groups_attribute_path: >-
+            contains(`["a2a3d0ec-a83b-4d5a-9b76-fc27b3d259aa",
+            "1199ee01-08f3-4594-b765-01fd3710e2a4",
+            "74c80ced-cccd-4b92-8e81-aaa3ea6cda89"]`, sub)
+            && `["company"]` || `[]`
+          allowed_groups: company
           skip_org_role_sync: true
       ingress:
         enabled: true
