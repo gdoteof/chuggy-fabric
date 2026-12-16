@@ -52,6 +52,14 @@
 #     oidc.chug.gy beside worker.chug.gy, every path of it, and the tunnel
 #     passes a tenant's two documents alone (README.md, "The job identity
 #     issuer").
+#   - SpiceDB shadows Keto in the API, the access plane, the scheduler, the
+#     pool plane and the worker plane: each is given <prefix>ACCESS_SHADOW=
+#     spicedb, an endpoint and a key file. The API and the access plane write,
+#     so they call `spicedb` with the key in `spicedb-write`; the other three
+#     read, and call `spicedb-read` with the key in `spicedb-read`. Keto stays
+#     the authority (README.md, "SpiceDB"). Where gtr's pod has no volumes,
+#     the patch makes the list, and tests/aks-entry-point.py refuses one gtr
+#     adds, which the patch would replace.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -116,6 +124,37 @@ spec:
       - op: replace
         path: /spec/template/spec/containers/0/env/3/value
         value: https://app.chug.gy/api
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_ACCESS_PLANE_ACCESS_SHADOW
+          value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_ACCESS_PLANE_SPICEDB_ENDPOINT
+          value: spicedb.spicedb.svc.cluster.local:50051
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_ACCESS_PLANE_SPICEDB_KEY_FILE
+          value: /var/run/chuggy/spicedb/key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+        - name: spicedb-key
+          mountPath: /var/run/chuggy/spicedb
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+        - name: spicedb-key
+          secret:
+            secretName: spicedb-write
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
   - target:
       kind: Deployment
       name: chuggy-agreement-plane
@@ -198,6 +237,37 @@ spec:
       - op: replace
         path: /spec/template/spec/containers/0/env/19/value
         value: https://app.chug.gy
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_API_ACCESS_SHADOW
+          value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_API_SPICEDB_ENDPOINT
+          value: spicedb.spicedb.svc.cluster.local:50051
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_API_SPICEDB_KEY_FILE
+          value: /var/run/chuggy/spicedb/key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: spicedb-key
+          mountPath: /var/run/chuggy/spicedb
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: spicedb-key
+          secret:
+            secretName: spicedb-write
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
   - target:
       kind: Deployment
       name: chuggy-finalizer
@@ -288,6 +358,37 @@ spec:
         value:
           name: CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS
           value: '{"registry.chuggy.internal":"chuggy-registry.vteng.io"}'
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_POOL_PLANE_ACCESS_SHADOW
+          value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_POOL_PLANE_SPICEDB_ENDPOINT
+          value: spicedb-read.spicedb.svc.cluster.local:50051
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_POOL_PLANE_SPICEDB_KEY_FILE
+          value: /var/run/chuggy/spicedb/key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+        - name: spicedb-key
+          mountPath: /var/run/chuggy/spicedb
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+        - name: spicedb-key
+          secret:
+            secretName: spicedb-read
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
       - op: test
         path: /spec/replicas
         value: 1
@@ -334,6 +435,37 @@ spec:
         value:
           name: CHUG_SCHEDULER_WORKER_NODE_SELECTOR
           value: '{"chuggy.dev/node-role":"worker"}'
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_SCHEDULER_ACCESS_SHADOW
+          value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_SCHEDULER_SPICEDB_ENDPOINT
+          value: spicedb-read.spicedb.svc.cluster.local:50051
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_SCHEDULER_SPICEDB_KEY_FILE
+          value: /var/run/chuggy/spicedb/key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+        - name: spicedb-key
+          mountPath: /var/run/chuggy/spicedb
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+        - name: spicedb-key
+          secret:
+            secretName: spicedb-read
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
       - op: test
         path: /spec/replicas
         value: 1
@@ -454,6 +586,37 @@ spec:
             items:
             - key: key-1
               path: key-1
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_ACCESS_SHADOW
+          value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_SPICEDB_ENDPOINT
+          value: spicedb-read.spicedb.svc.cluster.local:50051
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_SPICEDB_KEY_FILE
+          value: /var/run/chuggy/spicedb/key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: spicedb-key
+          mountPath: /var/run/chuggy/spicedb
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: spicedb-key
+          secret:
+            secretName: spicedb-read
+            defaultMode: 0444
+            items:
+            - key: key
+              path: key
   - target:
       kind: CronJob
       name: chuggy-configuration-importer

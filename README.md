@@ -1698,8 +1698,8 @@ Its ExternalSecret composes `migrate-dsn`, `dsn` and `read-dsn` from them as
 Ory's compose their DSNs, and the three also land in `postgres-setup`,
 without the DSNs. `spicedb-write` and `spicedb-read` are the two
 deployments' preshared keys, one each, and also land in `chuggy`: the
-provision Jobs there read `spicedb-write`, and `spicedb-read` is there ahead
-of its first reader. An operator loads all five as
+API, the access plane and the provision Jobs there read `spicedb-write`, and
+the scheduler, the pool plane and the worker plane `spicedb-read`. An operator loads all five as
 [Bootstrap](#bootstrap) says.
 
 `chuggy-identity-keys` holds the keys the worker plane signs a job's
@@ -2641,10 +2641,42 @@ pull its worker image through `registry.chug.gy` and take the job.
 
 `cluster/aks/spicedb/` runs SpiceDB v1.57.2, from `authzed/spicedb` by its
 digest, against the database `spicedb` on the Azure server, in the
-namespace `spicedb`. **No running chuggy process calls it yet**: none is
-given its address or a key. Only the provision Jobs below, run by hand, write
-to it: the schema, and a copy of Keto's relations. Keto still answers every
-check.
+namespace `spicedb`. **It shadows Keto, which still answers every check.**
+Five of chuggy's processes are given `<prefix>ACCESS_SHADOW=spicedb`, an
+endpoint and a key file by their AKS patches in
+`cluster/aks/flux/chuggy.yaml`, and no `ACCESS_AUTHORITY`, which unset is
+Keto:
+
+| Process | Prefix | Calls | With the key in |
+|---|---|---|---|
+| `chuggy-api` | `CHUG_API_` | `spicedb`, writing and reading | `spicedb-write` |
+| `chuggy-access-plane` | `CHUG_ACCESS_PLANE_` | `spicedb`, writing and reading | `spicedb-write` |
+| `chuggy-scheduler` | `CHUG_SCHEDULER_` | `spicedb-read` | `spicedb-read` |
+| `chuggy-pool-plane` | `CHUG_POOL_PLANE_` | `spicedb-read` | `spicedb-read` |
+| `chuggy-worker-plane` | `CHUG_WORKER_PLANE_` | `spicedb-read` | `spicedb-read` |
+
+Each writes SpiceDB after Keto and asks it beside Keto, hands no caller
+SpiceDB's answer, and keeps readiness and listings Keto's; each disagreement
+and fault is logged on stderr as one JSON line. The key is a file of a
+read-only volume at `/var/run/chuggy/spicedb/key`, read once at start. No
+`SPICEDB_TIMEOUT_MS` is set, so a SpiceDB call is bounded as a Keto one is,
+by chuggy's default. The provision Jobs below, run by hand, write the schema
+and copy Keto's relations.
+
+**A SpiceDB outage costs an access write up to that timeout**, because a
+write awaits its shadow once Keto has taken it, and the shadow's failure is
+logged and not raised. It costs no check and no readiness: a check is handed
+Keto's answer without waiting on SpiceDB's, and readiness asks Keto alone.
+
+**To count disagreements**, ask Loki:
+
+    {namespace="chuggy"} |= "accessShadow" | json | observed="Disagreed"
+
+A process writes a line for a kind of observation the first time it sees it
+and each time its `count` doubles, so a pod's latest `count` of a kind is its
+total there within a factor of two. At a pod's stop it writes one
+`"accessShadow":"Closed"` line, whose `totals` are each kind's exact count
+in that pod.
 
 **Two deployments, two replicas each**, because a reader needs nothing a
 writer holds:
@@ -2695,7 +2727,11 @@ image against `spicedb` with the key in `spicedb-write`:
 `spicedb-schema-force` is for a release whose schema removes or changes a
 definition, once `spicedb-schema` has refused it and the change is meant, and
 for a rollback to an earlier release's schema, run with that release's image.
-The copy goes dry run, apply, then dry run again, which ends 0.
+The copy goes dry run, apply, then dry runs until one ends 0: with the
+shadow on, the processes write SpiceDB as they write Keto, so a dry run can
+see a write that has reached Keto and not yet its shadow, and the next one
+not see it. A write that reached Keto alone, as an operator's
+`provision:project-access` run does, is caught up by the next apply.
 
 **To run one**, run one at a time: a CronJob's `concurrencyPolicy` does not
 govern a Job made by hand, so first see that no provision pod is still
@@ -2728,9 +2764,13 @@ for the copy.
 into the Secret within the hour, and SpiceDB reads its key only when it
 starts, so then restart the deployment that accepts it:
 `kubectl -n spicedb rollout restart deployment/spicedb` (or
-`spicedb-read`). From then it accepts the new key and refuses the old.
-No running process holds either key yet, and a provision Job reads it when
-it starts, so a rotation now interrupts nothing. A role's password is rotated as Ory's
+`spicedb-read`). From then it accepts the new key and refuses the old. The
+chuggy processes also read their key only at start, so restart those of the
+same role too: `chuggy-api` and `chuggy-access-plane` for `spicedb-write`,
+`chuggy-scheduler`, `chuggy-pool-plane` and `chuggy-worker-plane` for
+`spicedb-read`. Until they restart their shadow only faults, which costs
+their access writes the timeout and nothing else. A provision Job reads the
+key when it starts. A role's password is rotated as Ory's
 are: set the vault value, let both Secrets refresh, delete the Job
 `spicedb-database` so it sets the password again, then restart both
 deployments.
