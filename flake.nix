@@ -558,6 +558,11 @@
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
+        # And Keto's pool there: its server's DSN, as the kubelet expands it
+        # from the Secret's, names the options that keep its connections, and
+        # no other Ory DSN or the Secret does.
+        aks-keto-pool = import ./tests/aks-keto-pool.nix { inherit pkgs; };
+
         # And the job identity issuer: the worker plane's two variables as
         # chuggy reads them, its keys mounted from the Secret mapped for them,
         # https://oidc.chug.gy reaching its two documents alone, and gtr
