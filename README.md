@@ -1451,6 +1451,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/platform/           Traefik, the disk classes and the
                                     priority classes
     cluster/aks/tunnel/             cloudflared
+    cluster/aks/tunnel-monitor/     Prometheus's scrape of cloudflared
     cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI
     cluster/aks/postgres-setup/     the Jobs making databases on the Azure
                                     Postgres, and nothing else
@@ -3779,6 +3780,21 @@ usage dashboard is held, to the families the pool plane serves.
 `dashboards/` writes the usage, tickets, ticket timings and runners
 dashboards' manifests whole, and each one's test refuses a manifest other
 than what its writer writes.
+
+### The tunnel is scraped, on AKS
+
+`cluster/aks/tunnel-monitor/` has Prometheus scrape cloudflared's own metrics
+every 30 seconds, on the Service `cloudflared-metrics` in `cloudflared`, which
+`cloudflared-admits-prometheus` opens to Prometheus alone, on 2000. Every pod
+serves its requests and errors, its connections to Cloudflare's edge and where
+they are, and each QUIC connection's packets, round trip and congestion, by
+`conn_index`. A tunnel that stalls requests reads first in
+`quic_client_lost_packets`, by connection and reason, `quic_client_smoothed_rtt`
+and `cloudflared_tunnel_request_errors`. A pod keeps them in memory, so a
+restart starts them again. The scrape is its own layer and not `monitoring`'s
+or `tunnel`'s, as `cluster/aks/tunnel-monitor/kustomization.yaml` says, and
+`tests/tunnel-monitor.py` holds the three to each other. gtr's cloudflared, a
+NixOS service, is not scraped.
 
 ### Control-plane targets are switched off
 

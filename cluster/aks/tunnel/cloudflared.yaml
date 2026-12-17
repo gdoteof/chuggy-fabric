@@ -110,13 +110,38 @@ spec:
   selector:
     matchLabels: { app: cloudflared }
 ---
-# Nothing connects to cloudflared: it dials out to Cloudflare and to Traefik.
-# A scrape of its metrics is admitted when monitoring is here.
+# cloudflared's metrics, for Prometheus's scrape (../tunnel-monitor/). Nothing
+# routes through it: the tunnel dials out, and no Ingress or rule names this.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudflared-metrics
+  namespace: cloudflared
+  labels: { app: cloudflared-metrics }
+spec:
+  selector: { app: cloudflared }
+  ports:
+    - name: metrics
+      port: 2000
+      targetPort: metrics
+---
+# Prometheus's scrape of the metrics port, and nothing else: cloudflared dials
+# out to Cloudflare and to Traefik, and nothing else connects to it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: cloudflared-admits-nothing
+  name: cloudflared-admits-prometheus
   namespace: cloudflared
 spec:
   podSelector: {}
   policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - { protocol: TCP, port: 2000 }

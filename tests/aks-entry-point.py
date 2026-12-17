@@ -108,7 +108,7 @@ issuer's, is routed at anchored paths alone, as itself, and the rest of it
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
 which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
 at least two replicas that may not share a node, and a disruption budget keeps
-one.
+one. tests/tunnel-monitor.py holds Prometheus's scrape of it.
 
 NO KEY HAS WHITESPACE IN IT, OR IS NOT A STRING. No field, label, annotation
 or data key of any kind does, so a key that does is YAML read otherwise than
