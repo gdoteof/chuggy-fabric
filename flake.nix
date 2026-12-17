@@ -617,6 +617,10 @@
         # keeps the read-only one read-only, over every AKS layer's render.
         spicedb = import ./tests/spicedb.nix { inherit pkgs; };
 
+        # And cloudflared there: Prometheus scrapes its metrics from a layer of
+        # its own, and nothing else reaches it.
+        tunnel-monitor = import ./tests/tunnel-monitor.nix { inherit pkgs; };
+
         # The cutover from gtr to AKS (cutover/README.md): its move of the six
         # databases, run between a server as gtr's is and one as Azure's is;
         # and its other scripts -- secrets, Hydra's clients, images, volumes,

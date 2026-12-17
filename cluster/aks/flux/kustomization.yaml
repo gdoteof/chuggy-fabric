@@ -34,4 +34,5 @@ resources:
   - spicedb-serve.yaml
   - spicedb.yaml
   - track-record.yaml
+  - tunnel-monitor.yaml
   - tunnel.yaml

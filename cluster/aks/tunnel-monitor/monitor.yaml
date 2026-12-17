@@ -1,0 +1,21 @@
+# Prometheus's scrape of cloudflared's own metrics, on the Service
+# ../tunnel/cloudflared.yaml gives them: its requests and errors, and each
+# QUIC connection's lost packets and round trip, so a connection that
+# degrades shows in history and not only in a read of the pod.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cloudflared
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames: [cloudflared]
+  selector:
+    matchLabels: { app: cloudflared-metrics }
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

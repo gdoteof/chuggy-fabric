@@ -1,0 +1,24 @@
+# What cluster/aks/tunnel-monitor/ declares: Prometheus's scrape of
+# cloudflared. Nothing depends on it.
+#
+# NO `dependsOn`. Its ServiceMonitor is a kind the `monitoring` layer's chart
+# installs, and this layer fails until it has, and is applied again.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tunnel-monitor
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/tunnel-monitor
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

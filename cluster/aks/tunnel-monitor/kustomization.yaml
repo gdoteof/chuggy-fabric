@@ -1,0 +1,14 @@
+# What the `tunnel-monitor` layer applies on AKS: Prometheus's scrape of
+# cloudflared, and nothing else.
+#
+# A LAYER OF ITS OWN. Not `monitoring`: the ServiceMonitor is a kind that
+# layer's chart installs, and kustomize-controller dry-runs a layer whole
+# before it applies any of it, so on a cluster without the kind the chart
+# would never be applied. Not `tunnel`: that layer applies core kinds alone,
+# so it never waits on the chart, and the tunnel is the cluster's only way
+# in. This one fails until the chart has installed the kind, and Flux applies
+# it again.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - monitor.yaml
