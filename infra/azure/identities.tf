@@ -114,6 +114,7 @@ locals {
     "chuggy-report-build-token",
     "chuggy-report-flux-token",
     "claude-code-oauth-token",
+    "cloudflared-tunnel-company-token",
     "cloudflared-tunnel-token",
     "git-credentials-readers",
     "git-credentials-writers",

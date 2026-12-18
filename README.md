@@ -1619,6 +1619,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `track-record-chuggy-runners-token` | `chuggy` | `track-record-chuggy-runners` | `token` |
 | `chuggy-identity-keys-key-1` | `chuggy` | `chuggy-identity-keys` | `key-1` |
 | `cloudflared-tunnel-token` | `cloudflared` | `cloudflared-tunnel` | `token` |
+| `cloudflared-tunnel-company-token` | `cloudflared` | `cloudflared-tunnel-company` | `token` |
 | `grafana-admin-admin-user` | `monitoring` | `grafana-admin` | `admin-user` |
 | `grafana-admin-admin-password` | `monitoring` | `grafana-admin` | `admin-password` |
 | `grafana-oauth-client-secret` | `monitoring` | `grafana-oauth` | `client-secret` |
@@ -1945,9 +1946,14 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   Azure load balancer, and nothing here asks for one: Traefik's Service is
   `ClusterIP`, and everything comes in through the tunnel.
 - **local-path.** As Storage above. `managed-csi` is AKS's.
-- **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two replicas
-  that may not share a node, with a disruption budget keeping one, and its
-  routes are `cluster/aks/tunnel/config.yaml`, enumerated as
+- **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two
+  connectors, one per tunnel, as a tunnel proxies only its own Cloudflare
+  account's DNS records: `cloudflared` holds today's tunnel, for the old
+  chug.gy zone and the vteng.io names, and `cloudflared-company` the company
+  account's `chuggy-production`, for the zone moved there. Each runs two
+  replicas that may not share a node, with a disruption budget keeping one,
+  and the two pods differ only in their label and their token's Secret. Both
+  read the one set of routes, `cluster/aks/tunnel/config.yaml`, enumerated as
   `chuggy.tunnel.hostnames` is. It routes the ten chug.gy hosts
   [chuggy on AKS](#chuggy-on-aks) lists, `oidc.chug.gy` at two paths alone
   ([The job identity issuer](#the-job-identity-issuer)), and the four
@@ -3302,6 +3308,11 @@ Vault as `cloudflared-tunnel-token`, loaded without being printed:
       az keyvault secret set --vault-name chuggy-production-kv \
         --name cloudflared-tunnel-token --file /dev/stdin --output none
 
+The tunnel made the same way in the company Cloudflare account, which chug.gy
+is moving to and whose records only a tunnel of that account proxies, has its
+token loaded the same way, from that account's login, as
+`cloudflared-tunnel-company-token`.
+
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
 the same way before the layer that reads it. Ory's are new, none of them
 gtr's, generated as `cluster/apps/ory-namespace.yaml` generates them: hex for
@@ -3366,9 +3377,10 @@ It is an AKS preview feature, added by an operator and not by Terraform:
       kubectl apply --server-side --field-manager=azure-settings --force-conflicts -f -
     kubectl apply --server-side -f cluster/aks/bootstrap.yaml
 
-The `secrets` layer writes `cloudflared-tunnel` once the `tunnel` layer has
-made its namespace. A cluster where an operator created that Secret by hand has
-it taken over, with the vault's value.
+The `secrets` layer writes `cloudflared-tunnel` and
+`cloudflared-tunnel-company` once the `tunnel` layer has made their namespace.
+A cluster where an operator created `cloudflared-tunnel` by hand has it taken
+over, with the vault's value.
 
 Then a server-side dry run of each layer, substituted from the cluster's own
 ConfigMap, and failing, as the controller does, on a setting it lacks:
