@@ -3301,17 +3301,16 @@ An operator runs it once, after merge; nothing in this repository does.
 Before it, Terraform has the outputs in the table above, the core pool labelled
 `chuggy.dev/durable=true`, and a Cloudflare tunnel made for the cluster with
 `cloudflared tunnel create chuggy-production`, whose routes are therefore the
-config file and not Cloudflare's dashboard. The tunnel's token is in the Key
-Vault as `cloudflared-tunnel-token`, loaded without being printed:
+config file and not Cloudflare's dashboard. A second tunnel is made the same
+way in the company Cloudflare account, which chug.gy is moving to and whose
+records only a tunnel of that account proxies. The first tunnel's token is in
+the Key Vault as `cloudflared-tunnel-token`, and the company account's tunnel's
+as `cloudflared-tunnel-company-token` from that account's login, each loaded
+without being printed:
 
     cloudflared tunnel token chuggy-production |
       az keyvault secret set --vault-name chuggy-production-kv \
         --name cloudflared-tunnel-token --file /dev/stdin --output none
-
-The tunnel made the same way in the company Cloudflare account, which chug.gy
-is moving to and whose records only a tunnel of that account proxies, has its
-token loaded the same way, from that account's login, as
-`cloudflared-tunnel-company-token`.
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
 the same way before the layer that reads it. Ory's are new, none of them
