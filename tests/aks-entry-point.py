@@ -106,9 +106,12 @@ anchored, and the rest of its name 404. One chug.gy name, the job identity
 issuer's, is routed at anchored paths alone, as itself, and the rest of it
 404. Traefik is
 released as `traefik` into `kube-system` with the IngressClass `traefik`,
-which is what the reused Ingresses and NetworkPolicies name. cloudflared runs
-at least two replicas that may not share a node, and a disruption budget keeps
-one.
+which is what the reused Ingresses and NetworkPolicies name. cloudflared and
+cloudflared-company, the connectors of the two tunnels, each run at least two
+replicas that their own labels keep off a shared node, and a disruption budget
+selecting those labels keeps one of each. Their pod templates differ only in
+the `app` label's value and the token's Secret, so an image or a probe changed
+in one is changed in the other.
 
 NO KEY HAS WHITESPACE IN IT, OR IS NOT A STRING. No field, label, annotation
 or data key of any kind does, so a key that does is YAML read otherwise than
@@ -482,24 +485,61 @@ retain = one("StorageClass", None, "managed-csi-retain")
 if (retain.get("provisioner"), retain.get("reclaimPolicy")) != ("disk.csi.azure.com", "Retain"):
     refuse("managed-csi-retain is not an Azure Disk that is retained")
 
-cloudflared = (one("Deployment", "cloudflared", "cloudflared").get("spec")) or {}
-labels = ((cloudflared.get("template") or {}).get("metadata") or {}).get("labels")
-if (cloudflared.get("replicas") or 0) < 2:
-    refuse("cloudflared runs fewer than two replicas")
-terms = (
-    ((((cloudflared.get("template") or {}).get("spec") or {}).get("affinity") or {}).get("podAntiAffinity") or {})
-    .get("requiredDuringSchedulingIgnoredDuringExecution")
-    or []
-)
-if not any(
-    term.get("topologyKey") == "kubernetes.io/hostname"
-    and (term.get("labelSelector") or {}).get("matchLabels") == labels
-    for term in terms
-):
-    refuse("cloudflared's replicas are not required onto different nodes")
-budget = (one("PodDisruptionBudget", "cloudflared", "cloudflared").get("spec")) or {}
-if budget.get("minAvailable") != 1 or (budget.get("selector") or {}).get("matchLabels") != labels:
-    refuse("no disruption budget keeps one cloudflared")
+CLOUDFLARED = {"cloudflared": "cloudflared-tunnel", "cloudflared-company": "cloudflared-tunnel-company"}
+connectors = {}
+for connector in CLOUDFLARED:
+    deployment = one("Deployment", "cloudflared", connector)
+    connectors[connector] = deployment
+    spec = deployment.get("spec") or {}
+    labels = ((spec.get("template") or {}).get("metadata") or {}).get("labels")
+    if labels != {"app": connector}:
+        refuse(f"{connector}'s pods are not labelled `app: {connector}`")
+    if (spec.get("selector") or {}).get("matchLabels") != labels:
+        refuse(f"{connector} does not select its own pods' labels")
+    if (spec.get("replicas") or 0) < 2:
+        refuse(f"{connector} runs fewer than two replicas")
+    terms = (
+        ((((spec.get("template") or {}).get("spec") or {}).get("affinity") or {}).get("podAntiAffinity") or {})
+        .get("requiredDuringSchedulingIgnoredDuringExecution")
+        or []
+    )
+    if not any(
+        term.get("topologyKey") == "kubernetes.io/hostname"
+        and (term.get("labelSelector") or {}).get("matchLabels") == labels
+        for term in terms
+    ):
+        refuse(f"{connector}'s replicas are not required onto different nodes")
+    budget = (one("PodDisruptionBudget", "cloudflared", connector).get("spec")) or {}
+    if budget.get("minAvailable") != 1 or (budget.get("selector") or {}).get("matchLabels") != labels:
+        refuse(f"no disruption budget keeps one {connector}")
+
+
+def connector_template(connector, deployment):
+    """The pod template with the `app` label's value, wherever it appears, and
+    the token's Secret name put back to placeholders, which is all the two
+    connectors may differ in."""
+
+    def normalise(value):
+        if isinstance(value, dict):
+            return {
+                key: (
+                    "<app>"
+                    if key == "app" and item == connector
+                    else "<token>"
+                    if key == "name" and item == CLOUDFLARED[connector] and "key" in value
+                    else normalise(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [normalise(item) for item in value]
+        return value
+
+    return normalise((deployment.get("spec") or {}).get("template"))
+
+
+if connectors and len({json.dumps(connector_template(c, d), sort_keys=True) for c, d in connectors.items()}) != 1:
+    refuse("cloudflared's and cloudflared-company's pod templates differ in more than the `app` label and the token's Secret")
 
 zrs = one("StorageClass", None, "managed-csi-zrs")
 if (

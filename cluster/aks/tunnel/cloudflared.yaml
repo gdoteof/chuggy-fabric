@@ -1,11 +1,19 @@
 # cloudflared, the cluster's only way in: AKS has a public load balancer for
 # outbound traffic and nothing is exposed on it (infra/azure/README.md).
 #
-# THE TUNNEL'S TOKEN IS A SECRET THIS DOES NOT DECLARE. `cloudflared-tunnel`
-# carries it under `token`, and the `secrets` layer writes it from the Key
-# Vault secret `cloudflared-tunnel-token` (../secrets/cloudflared.yaml).
-# Without it the pods do not start, and this layer reads not ready, which
-# holds no other layer.
+# TWO CONNECTORS, ONE PER TUNNEL. A tunnel proxies only its own Cloudflare
+# account's DNS records, and chug.gy is moving to the company account:
+# `cloudflared` holds today's tunnel, which serves the old zone and the vteng.io
+# names, and `cloudflared-company` the company account's `chuggy-production`,
+# which serves the moved zone. Both read the one generated ConfigMap, whose
+# routes match by hostname.
+#
+# THE TUNNELS' TOKENS ARE SECRETS THIS DOES NOT DECLARE. `cloudflared-tunnel`
+# and `cloudflared-tunnel-company` carry them under `token`, and the `secrets`
+# layer writes them from the Key Vault secrets `cloudflared-tunnel-token` and
+# `cloudflared-tunnel-company-token` (../secrets/cloudflared.yaml). Without
+# one its pods do not start, and this layer reads not ready, which holds no
+# other layer.
 ---
 apiVersion: v1
 kind: Namespace
@@ -109,6 +117,95 @@ spec:
   minAvailable: 1
   selector:
     matchLabels: { app: cloudflared }
+---
+# The same pod as `cloudflared`'s, for the company account's tunnel: only
+# its label and its token's Secret differ, which tests/aks-entry-point.py holds.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared-company
+  namespace: cloudflared
+  labels: { app: cloudflared-company }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: cloudflared-company }
+  template:
+    metadata:
+      labels: { app: cloudflared-company }
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: cloudflared-company }
+              topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: cloudflared-company }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --config
+            - /etc/cloudflared/config.yaml
+            - --metrics
+            - 0.0.0.0:2000
+            - run
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflared-tunnel-company
+                  key: token
+          ports:
+            - name: metrics
+              containerPort: 2000
+          readinessProbe:
+            httpGet: { path: /ready, port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /ready, port: metrics }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: cloudflared
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloudflared-company
+  namespace: cloudflared
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: cloudflared-company }
 ---
 # Nothing connects to cloudflared: it dials out to Cloudflare and to Traefik.
 # A scrape of its metrics is admitted when monitoring is here.
