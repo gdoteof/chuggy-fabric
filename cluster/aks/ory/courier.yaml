@@ -1,0 +1,81 @@
+# Kratos's courier: the process that sends the mail the servers queue, the
+# verification codes of `selfservice.flows.verification` in
+# cluster/apps/ory/kratos.yaml, through the company Cloudflare account's relay
+# as no-reply@mail.chug.gy. AKS's alone: gtr runs none, so a code queued there
+# is never sent.
+#
+# ONE REPLICA, REPLACED BY RECREATE. Kratos's courier reads its queue without
+# taking a lock, so two couriers running at once send each message twice; a
+# rolling update would run two for as long as the new pod takes to start.
+# A message queued while none runs is sent once one does.
+#
+# ITS OWN LABEL, NOT `app: kratos`. kratos's Services, its disruption budget
+# and its zone spread select that label, and this pod serves nothing.
+#
+# THE ONE POD THAT HOLDS THE SMTP TOKEN. COURIER_SMTP_CONNECTION_URI is
+# composed in the `kratos` Secret from `kratos-courier-smtp-token`
+# (cluster/aks/secrets/ory.yaml), and only this container reads it. The rest of
+# its environment is the server's because Kratos validates the whole document
+# before it runs any command: `ciphers.algorithm` requires `secrets.cipher`,
+# and the GitHub provider its client secret.
+#
+# No port, probe, Service or disruption budget: it listens on nothing, and a
+# drained node costs only the minutes until the replacement starts.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kratos-courier
+  namespace: ory
+  labels: { app: kratos-courier }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: kratos-courier }
+  template:
+    metadata:
+      labels: { app: kratos-courier }
+    spec:
+      priorityClassName: chuggy-serving
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+      containers:
+        - name: courier
+          image: oryd/kratos:v26.2.0@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643
+          args: [courier, watch, --config, /etc/config/kratos.yaml]
+          env:
+            - name: SQA_OPT_OUT
+              value: "true"
+            - name: DSN
+              valueFrom:
+                secretKeyRef: { name: kratos, key: dsn }
+            - name: SECRETS_CIPHER
+              valueFrom:
+                secretKeyRef: { name: kratos, key: secrets-cipher }
+            - name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_0_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: kratos-github-app-portal-client
+                  key: client-secret
+            - name: COURIER_SMTP_CONNECTION_URI
+              valueFrom:
+                secretKeyRef: { name: kratos, key: courier-smtp-connection-uri }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/config
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap: { name: kratos-config }

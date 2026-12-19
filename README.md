@@ -1645,6 +1645,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `kratos-secrets-default` | `ory` | `kratos` | `secrets-default` |
 | `kratos-secrets-cookie` | `ory` | `kratos` | `secrets-cookie` |
 | `kratos-secrets-cipher` | `ory` | `kratos` | `secrets-cipher` |
+| `kratos-courier-smtp-token` | `ory` | `kratos` | `courier-smtp-token` |
 | `kratos-github-app-portal-client-client-secret` | `ory` | `kratos-github-app-portal-client` | `client-secret` |
 | `keto-owner-password` | `ory`, `postgres-setup` | `keto` | `owner-password` |
 | `keto-app-password` | `ory`, `postgres-setup` | `keto` | `app-password` |
@@ -1671,11 +1672,15 @@ minter mints them ([GitHub App tokens](#github-app-tokens)). The four rows after
 `chuggy` ([Before any of it runs](#before-any-of-it-runs), step 5); the twelve
 Postgres passwords also land in `postgres-setup`, for the Job that gives them
 to the roles ([chuggy on AKS](#chuggy-on-aks)). Ory's rows are what gtr's operator creates by hand in `ory`
-(cluster/apps/ory-namespace.yaml), but for the DSNs: each of `hydra`, `kratos`
+(cluster/apps/ory-namespace.yaml), but for the DSNs and for
+`kratos-courier-smtp-token`: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
-once. The six passwords also land in `postgres-setup`, without the DSNs, for
-the Job that gives them to the roles. `postgres-admin-password` is
+once. `kratos-courier-smtp-token` is not gtr's, which runs no courier: it is
+the password of Cloudflare's relay, from which `kratos`'s ExternalSecret
+composes `courier-smtp-connection-uri`, the one value Kratos's courier reads
+and its servers do not. The six passwords also land in `postgres-setup`,
+without the DSNs, for the Job that gives them to the roles. `postgres-admin-password` is
 Terraform's, the server administrator's, and lands in `postgres-setup` and no
 other namespace: whoever reads Secrets there holds the server, and nothing
 there serves. `postgres-backup-password` is `postgres_backup`'s, the role
@@ -1972,13 +1977,22 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 
 - **Ory.** `ory` is an overlay naming gtr's files under `cluster/apps/`, which
   Flux builds as kustomize does with `--load-restrictor LoadRestrictionsNone`,
-  so its generated configuration is gtr's to the byte. Its four Deployments run
-  two replicas one per zone, each with a disruption budget keeping one, as
-  the service account `default`, which mounts no token, and read the Azure
-  server, PostgreSQL 16 or later, over TLS. Their databases are made in
-  `postgres-setup`, below. Kratos's registration hook calls
-  `chuggy-access-plane` in `chuggy`, so a registration fails until a release
-  is applied. Its hosts are chug.gy's, set by environment over gtr's files.
+  so its generated configuration is gtr's to the byte. Its four servers,
+  Hydra, Kratos, Keto and the UI, run two replicas one per zone, each with a
+  disruption budget keeping one, and read the Azure server, PostgreSQL 16 or
+  later, over TLS; every pod there runs as the service account `default`,
+  which mounts no token. Their databases are made in `postgres-setup`, below.
+  Kratos's registration hook calls `chuggy-access-plane` in `chuggy`, so a
+  registration fails until a release is applied. Its hosts are chug.gy's,
+  set by environment over gtr's files.
+  Kratos's courier, which gtr does not run, is one Deployment of one replica,
+  replaced by Recreate, that sends the verification codes Kratos queues
+  through the company Cloudflare account's relay as `no-reply@mail.chug.gy`;
+  it alone holds the relay's token.
+  Traefik limits `id.chug.gy/self-service/verification` to ten requests an
+  hour from each address Cloudflare names in `Cf-Connecting-Ip`, counted by
+  each of its two replicas apart; nothing limits mail to one recipient from
+  many addresses.
 - **Database setup.** Every Job that makes a database or a role on the Azure
   server runs in `postgres-setup`, chuggy's included, a
   Job and a script each, because it runs as the administrator and that
@@ -2927,7 +2941,7 @@ other platform alert: one alert on a record with `Dip` true, naming its
 arrived in 26 hours, which is a run that failed, did not run or could not
 send. The dip alert is off until `spend_check_dip_alert` turns it on, once a
 run first reports every watched category at $1.50 or more: before the
-platform runs whole, every day is a dip. The cluster holds no mail
+platform runs whole, every day is a dip. The spend check holds no mail
 credential. An operator reads the records in
 the workspace's Logs with
 
@@ -3314,7 +3328,8 @@ without being printed:
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
 the same way before the layer that reads it. Ory's are new, none of them
-gtr's, generated as `cluster/apps/ory-namespace.yaml` generates them: hex for
+gtr's, and all but the two after the commands below are generated as
+`cluster/apps/ory-namespace.yaml` generates them: hex for
 a password, which the DSN carries unescaped, and exactly 32 characters for
 Kratos's cipher key, without a newline:
 
@@ -3333,6 +3348,9 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+`kratos-courier-smtp-token` is Cloudflare's: the company account's send-only
+token `kratos-courier`, made by that account's token administrator
+(infra/cloudflare/README.md).
 
 SpiceDB's are new too, generated in the command that loads them as Ory's
 are: hex for a password, which the DSN carries unescaped, and for a preshared

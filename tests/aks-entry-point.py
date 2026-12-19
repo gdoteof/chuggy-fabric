@@ -44,11 +44,26 @@ pod. chuggy-git's pod, a standing one, neither tolerates the worker pool's
 taint nor selects its nodes by `chuggy.dev/node-role`, its namespace
 enforces `restricted`, and it runs chuggy-git/server at a fabric commit, built
 from a Dockerfile whose base is named by digest. Hydra, Kratos, Keto, the self-service UI, Prometheus, Alertmanager, Loki and Headlamp run two
-replicas required one per zone, each Ory Deployment with a disruption budget.
-Grafana, one replica on a disk only one node attaches, is replaced by Recreate.
-Ory's generated configuration is gtr's, byte for byte, but for the welcome
-page, gtr's with the console's host made app.chug.gy, and its pods run as
-`default` in `ory`, which mounts no token, and do not ask for one. Loki stores to the
+replicas required one per zone, each of Ory's four servers with a disruption
+budget. Grafana, one replica on a disk only one node attaches, is replaced by
+Recreate. Ory's generated configuration is gtr's, byte for byte, but for the
+welcome page, gtr's with the console's host made app.chug.gy, and every pod
+in `ory` runs as `default`, which mounts no token, and does not ask for one.
+
+KRATOS'S COURIER IS ONE, AND ALONE HOLDS THE RELAY. Exactly one `ory`
+Deployment runs `courier watch`: one replica, replaced by Recreate, because
+two couriers send each message twice; the server's image at its digest, on
+the server's --config file from the same generated ConfigMap; given exactly
+the variables the courier needs, the server's three as the server reads them
+and COURIER_SMTP_CONNECTION_URI as a required reference to the `kratos`
+Secret's `courier-smtp-connection-uri`; publishing no port, and selected by
+no `ory` Service, budget or other workload. No other `ory` container is given
+that variable, none as a literal, and no `ory` object carries an SMTP URI.
+Where Kratos's document enables verification, every route Traefik takes for
+id.chug.gy/self-service/verification goes to `kratos-public` through a
+RateLimit Middleware keyed on Cf-Connecting-Ip, with a positive average and
+burst: Kratos mails a code for each request there, and through the tunnel
+every request's source is cloudflared's. Loki stores to the
 container `loki` by a federated token, as the service account `loki` that
 Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
 the webhook. The spend check runs likewise as `spend-check` in `milestone`,
@@ -623,6 +638,182 @@ for document in documents.get("ory", []):
         if gtr_data != document.get("data"):
             refuse(f"layer ory: {name(document)} is not gtr's")
 
+def pod_spec(document):
+    if document.get("kind") == "CronJob":
+        return dig(document, "spec", "jobTemplate", "spec", "template", "spec") or {}
+    return dig(document, "spec", "template", "spec") or {}
+
+
+# Kratos's courier: one, alone, sending as the server's document says, and the
+# one container in `ory` holding the relay's URI.
+SMTP_URI = "COURIER_SMTP_CONNECTION_URI"
+COURIER_ENV = {
+    "SQA_OPT_OUT",
+    "DSN",
+    "SECRETS_CIPHER",
+    "SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_0_CLIENT_SECRET",
+    SMTP_URI,
+}
+SMTP_URI_REF = {"name": "kratos", "key": "courier-smtp-connection-uri"}
+
+
+def selects_labels(document, labels):
+    """Whether DOCUMENT's selector takes pods labelled LABELS: a Service's map,
+    or a label selector of matchLabels and `In` expressions. An empty or
+    absent one is read as taking none, as a Service's selects nothing."""
+    selector = dig(document, "spec", "selector") or {}
+    if document.get("kind") == "Service":
+        selector = {"matchLabels": selector}
+    match = selector.get("matchLabels") or {}
+    expressions = selector.get("matchExpressions") or []
+    if not match and not expressions:
+        return False
+    return all(labels.get(k) == v for k, v in match.items()) and all(
+        e.get("operator") == "In" and labels.get(e.get("key")) in (e.get("values") or [])
+        for e in expressions
+    )
+
+
+def config_source(pod, container):
+    """Where a container's --config file is read from: the directory, the
+    ConfigMap mounted whole there, and whether the volume renames its keys."""
+    path = str((container.get("args") or [""])[-1])
+    parent = path.rsplit("/", 1)[0]
+    mounts = [m for m in container.get("volumeMounts") or [] if m.get("mountPath") == parent and not m.get("subPath")]
+    if len(mounts) != 1:
+        return None
+    volumes = [v for v in pod.get("volumes") or [] if v.get("name") == mounts[0].get("name")]
+    source = (volumes[0].get("configMap") or {}) if len(volumes) == 1 else {}
+    return (parent, source.get("name"), "items" in source)
+
+
+ory_workloads = [
+    document
+    for document in documents.get("ory", [])
+    if document.get("kind") in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
+]
+server = one("Deployment", "ory", "kratos")
+server_pod = pod_spec(server)
+server_container = next((c for c in server_pod.get("containers") or [] if c.get("name") == "kratos"), {})
+server_args = server_container.get("args") or []
+server_env = {e.get("name"): e for e in server_container.get("env") or []}
+couriers = [
+    document
+    for document in ory_workloads
+    if any((c.get("args") or [])[:2] == ["courier", "watch"] for c in pod_spec(document).get("containers") or [])
+]
+if len(couriers) != 1:
+    refuse(f"layer ory runs {len(couriers)} Deployments of `courier watch`, not one: two send each message twice")
+for courier in couriers[:1]:
+    where = f"layer ory: {name(courier)}"
+    spec = courier.get("spec") or {}
+    pod = pod_spec(courier)
+    labels = dig(spec, "template", "metadata", "labels") or {}
+    if courier.get("kind") != "Deployment":
+        refuse(f"{where} runs the courier, which is a Deployment")
+    if spec.get("replicas") != 1:
+        refuse(f"{where} runs {spec.get('replicas')} replicas, not one: Kratos's courier reads its queue with no lock")
+    if dig(spec, "strategy", "type") != "Recreate":
+        refuse(f"{where} is not replaced by Recreate, and a rolling update runs two couriers at once")
+    for document in documents.get("ory", []):
+        if document.get("kind") == "Service" and selects_labels(document, labels):
+            refuse(f"{where}'s pods are selected by {name(document)}, and the courier serves nothing")
+        if document.get("kind") == "PodDisruptionBudget" and selects_labels(document, labels):
+            refuse(f"{where}'s pods are counted by {name(document)}, another workload's budget")
+        if document is not courier and document in ory_workloads and selects_labels(document, labels):
+            refuse(f"{where}'s pods are selected by {name(document)}, which counts them as its own")
+    boxes = pod.get("containers") or []
+    if len(boxes) != 1 or pod.get("initContainers"):
+        refuse(f"{where} runs {len(boxes)} containers and {len(pod.get('initContainers') or [])} init containers, not the courier alone")
+    box = boxes[0] if boxes else {}
+    if not server_container.get("image") or box.get("image") != server_container.get("image") or "@sha256:" not in str(box.get("image")):
+        refuse(f"{where} runs {box.get('image')}, not the Kratos server's image at its digest, {server_container.get('image')}")
+    if "command" in box or box.get("args") != ["courier", "watch"] + server_args[1:] or server_args[:2] != ["serve", "--config"]:
+        refuse(f"{where} is not started as `courier watch` on the server's --config file and nothing more: {box.get('args')}")
+    mine, theirs = config_source(pod, box), config_source(server_pod, server_container)
+    if mine is None or mine != theirs or mine[2] or not str(mine[1]).startswith("kratos-config-"):
+        refuse(f"{where} does not read its --config file from the server's generated ConfigMap at the server's path: {mine}, not {theirs}")
+    names = [e.get("name") for e in box.get("env") or []]
+    if sorted(names) != sorted(COURIER_ENV) or box.get("envFrom"):
+        refuse(f"{where} is given {sorted(names)}{' and envFrom' if box.get('envFrom') else ''}, not exactly {sorted(COURIER_ENV)}")
+    for item in box.get("env") or []:
+        if item.get("name") in COURIER_ENV - {SMTP_URI, "SQA_OPT_OUT"} and item != server_env.get(item.get("name")):
+            refuse(f"{where} is not given {item.get('name')} as the Kratos server reads it")
+        if item.get("name") == SMTP_URI:
+            reference = dig(item, "valueFrom", "secretKeyRef") or {}
+            if "value" in item or {k: reference.get(k) for k in ("name", "key")} != SMTP_URI_REF:
+                refuse(f"{where} is not given {SMTP_URI} from Secret {SMTP_URI_REF['name']}, key {SMTP_URI_REF['key']}")
+            if reference.get("optional") is not None and reference.get("optional") is not False:
+                refuse(f"{where}'s {SMTP_URI} is optional, and a courier without it starts and sends nothing")
+    if any(box.get("ports") or []):
+        refuse(f"{where} publishes ports, and the courier listens on nothing")
+
+# Only the courier holds the relay's URI, and nothing holds it written out.
+for document in documents.get("ory", []):
+    pod = pod_spec(document) if document in ory_workloads else {}
+    for box in (pod.get("containers") or []) + (pod.get("initContainers") or []):
+        for item in box.get("env") or []:
+            if str(item.get("name", "")).upper() != SMTP_URI:
+                continue
+            if len(couriers) == 1 and document is not couriers[0]:
+                refuse(f"layer ory: {name(document)}'s {box.get('name')} is given {SMTP_URI}, which only the courier holds")
+            if "value" in item:
+                refuse(f"layer ory: {name(document)} gives {SMTP_URI} as a literal, a credential in Git")
+    if any(re.match(r"smtps?://", text) for text in strings(document)):
+        refuse(f"layer ory: {name(document)} carries an SMTP URI, whose password is the relay's token")
+
+# Where Kratos verifies by mail, the endpoint that queues it is rate limited
+# at Traefik, per address as Cloudflare names it, which no client chooses.
+VERIFICATION = ("id.chug.gy", "/self-service/verification")
+kratos_documents = [
+    yaml.safe_load((document.get("data") or {}).get("kratos.yaml") or "{}") or {}
+    for document in documents.get("ory", [])
+    if document.get("kind") == "ConfigMap" and document["metadata"]["name"].startswith("kratos-config-")
+]
+if any(dig(d, "selfservice", "flows", "verification", "enabled") is True for d in kratos_documents):
+    host, wanted_path = VERIFICATION
+    middlewares = {
+        f"{d['metadata'].get('namespace')}-{d['metadata']['name']}@kubernetescrd": d
+        for d in everything
+        if d.get("kind") == "Middleware" and str(d.get("apiVersion", "")).startswith("traefik.io/")
+    }
+    routes = []
+    for document in everything:
+        if document.get("kind") != "Ingress":
+            continue
+        for rule in dig(document, "spec", "rules") or []:
+            if rule.get("host") != host:
+                continue
+            for entry in dig(rule, "http", "paths") or []:
+                path, kind = entry.get("path") or "/", entry.get("pathType")
+                covers = kind == "Prefix" and (path == "/" or wanted_path == path.rstrip("/") or wanted_path.startswith(path.rstrip("/") + "/"))
+                within = path == wanted_path or path.startswith(wanted_path + "/")
+                if covers or within:
+                    routes.append((document, entry, covers, within))
+    covering = sorted((r for r in routes if r[2]), key=lambda r: len(r[1].get("path") or "/"))
+    held = [r for r in routes if r[3]] + [r for r in covering[-1:] if not r[3]]
+    if not covering:
+        refuse(f"no Ingress routes {host}{wanted_path}, where Kratos takes a verification code back")
+    for document, entry, _, _ in held:
+        where = f"{name(document)}'s {host}{entry.get('path')}"
+        backend = dig(entry, "backend", "service") or {}
+        if backend.get("name") != "kratos-public" or dig(backend, "port", "number") != 4433:
+            refuse(f"{where} goes to {backend}, not Service kratos-public on 4433")
+        annotation = dig(document, "metadata", "annotations", "traefik.ingress.kubernetes.io/router.middlewares") or ""
+        limits = [
+            dig(middlewares.get(named.strip()), "spec", "rateLimit")
+            for named in annotation.split(",")
+            if dig(middlewares.get(named.strip()), "spec", "rateLimit") is not None
+        ]
+        if not limits:
+            refuse(f"{where} passes through no RateLimit Middleware, and the endpoint mails whoever is named to it")
+        for limit in limits:
+            if not all(isinstance(limit.get(k), int) and not isinstance(limit.get(k), bool) and limit.get(k) > 0 for k in ("average", "burst")):
+                refuse(f"{where}'s rate limit does not give average and burst as positive numbers: {limit}")
+            criterion = limit.get("sourceCriterion") or {}
+            if set(criterion) != {"requestHeaderName"} or str(criterion["requestHeaderName"]).lower() != "cf-connecting-ip":
+                refuse(f"{where}'s rate limit is not keyed on Cf-Connecting-Ip alone, and every request through the tunnel shares cloudflared's address: {criterion}")
+
 # --- chuggy on chug.gy -------------------------------------------------------
 
 
@@ -638,12 +829,6 @@ def aks(value):
 
     value = re.sub(r"postgres://[^\s\"]*@" + re.escape(GTR_POSTGRES) + r"[^\s\"]*", azure, value)
     return value.replace("-h " + GTR_POSTGRES, "-h ${POSTGRES_HOST}")
-
-
-def pod_spec(document):
-    if document.get("kind") == "CronJob":
-        return dig(document, "spec", "jobTemplate", "spec", "template", "spec") or {}
-    return dig(document, "spec", "template", "spec") or {}
 
 
 def gtr_release(directory):

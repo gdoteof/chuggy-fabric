@@ -130,6 +130,7 @@ locals {
     "keto-app-password",
     "keto-owner-password",
     "kratos-app-password",
+    "kratos-courier-smtp-token",
     "kratos-github-app-portal-client-client-secret",
     "kratos-owner-password",
     "kratos-secrets-cipher",

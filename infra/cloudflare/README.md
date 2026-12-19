@@ -1,14 +1,17 @@
 # Cloudflare tokens
 
-The Cloudflare API tokens chuggy's workloads use, each scoped to what it does
-and declared here, so a plan shows what a token may do before it exists. Each
-token's credential goes from Cloudflare into infra/azure's Key Vault in the
-same apply, and nobody reads it on the way.
+The Cloudflare API tokens chuggy's workloads use, each scoped to what it does.
+The Chuggy account's are declared here, so a plan shows what a token may do
+before it exists, and each one's credential goes from Cloudflare into
+infra/azure's Key Vault in the same apply, and nobody reads it on the way. The
+company account's are not declared here yet: they are made by that account's
+token administrator, and the table says where each one's credential is.
 
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, not here |
 | `chuggy-cutover` | Zone Read and DNS Write on chug.gy and vteng.io alone, and Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
