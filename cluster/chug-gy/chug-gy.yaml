@@ -130,7 +130,7 @@ spec:
               mountPath: /site-docs
       containers:
         - name: web
-          image: registry.chuggy.internal/chug-gy/web@sha256:cd8e2f584025bddd1f7168bc741ab51c5ec049fe6506a1c405b9bb2c04909424
+          image: registry.chuggy.internal/chug-gy/web@sha256:b8062c2b30f8e852a72665aff40801dc0f9da3b519117a841f77f22c5413aa2b
           imagePullPolicy: IfNotPresent
           env:
             - { name: CHUG_SITE_LISTEN, value: ":8080" }
