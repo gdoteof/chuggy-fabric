@@ -136,6 +136,9 @@ configMapGenerator:
       - oidc.github.jsonnet=ory/oidc.github.jsonnet
       - registration.gate.jsonnet=ory/registration.gate.jsonnet
       - registration.refusal.jsonnet=ory/registration.refusal.jsonnet
+      - verification-code.subject.gotmpl=ory/courier/verification-code.subject.gotmpl
+      - verification-code.body.gotmpl=ory/courier/verification-code.body.gotmpl
+      - verification-code.body.plaintext.gotmpl=ory/courier/verification-code.body.plaintext.gotmpl
   - name: ory-ui-views
     namespace: ory
     files:

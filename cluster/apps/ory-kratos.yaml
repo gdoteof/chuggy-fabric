@@ -7,12 +7,14 @@
 # Ingress that splits them is in ory-ui.yaml, because the UI owns the root path
 # and the split only makes sense read as a whole.
 #
-# NO MAIL. There is no SMTP server on this rig, so account recovery and address
-# verification are switched off rather than left at their defaults to fail at
-# the point of use, and the one-time-code method is switched off with them --
-# it defaults to enabled and delivers its code by mail. What that costs is
-# real: a person who forgets their password has no self-service way back, and
-# an operator deleting the identity through the admin API is the only recovery
+# MAIL IS QUEUED HERE AND SENT ONLY ON AKS. `ory/kratos.yaml` turns on address
+# verification by a one-time code, which this server queues as mail and does
+# not send: Kratos's courier sends it, a process of its own. AKS runs one,
+# cluster/aks/ory/courier.yaml, the one pod holding the relay's credential;
+# this rig runs none and holds no mail credential, so a code queued here waits
+# unsent and an address stays unverified. Account recovery stays off on both:
+# a person who forgets their password has no self-service way back, and an
+# operator deleting the identity through the admin API is the only recovery
 # there is.
 #
 # 4434 IS THE UNAUTHENTICATED ADMIN API and can mint an identity or a session
@@ -24,9 +26,10 @@
 #
 # The migration initContainer and the DDL/DML role split are as ory-hydra.yaml
 # describes, and so is the config file: `ory/kratos.yaml`,
-# `ory/identity.default.schema.json`, `ory/oidc.github.jsonnet` and the two
+# `ory/identity.default.schema.json`, `ory/oidc.github.jsonnet`, the two
 # hook bodies, `ory/registration.gate.jsonnet` and
-# `ory/registration.refusal.jsonnet`, are the files this pod mounts, and
+# `ory/registration.refusal.jsonnet`, and the three files of the verification
+# mail under `ory/courier/`, are the files this pod mounts, and
 # cluster/apps/kustomization.yaml generates the hashed ConfigMap that carries
 # them. Editing any of them rolls this Deployment, which is
 # gdoteof/chuggy-fabric#7 -- the issue was found on this workload.

@@ -1,10 +1,12 @@
 # What cluster/aks/ory/ declares: Hydra, Kratos, Keto and the self-service UI,
-# from gtr's files, against the Azure Postgres server.
+# from gtr's files, against the Azure Postgres server, and Kratos's courier and
+# the rate limit on its verification endpoint, which gtr does not run.
 #
 # NO `dependsOn`. Its pods wait on Secrets the `secrets` layer writes once this
 # layer has made the namespace, and on the databases the `postgres-setup`
 # layer's Job makes; each waits by being retried, and nothing is lost
-# meanwhile.
+# meanwhile. Its Middleware is a kind `platform`'s Traefik serves, and the
+# layer applies once that is there, as `registry-public`'s does.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

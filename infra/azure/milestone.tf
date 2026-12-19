@@ -1,7 +1,7 @@
 # The credit milestone's spend check (cluster/aks/milestone/) sends each run's
 # records here, as its workload identity, through the Logs Ingestion API, and
-# Azure Monitor alerts the operators from them. Nothing in the cluster holds a
-# mail credential, the alerts reach the same action group as every other
+# Azure Monitor alerts the operators from them. The spend check holds no mail
+# credential, the alerts reach the same action group as every other
 # platform alert, and the records are kept a year, past the milestone's
 # deadline, as its evidence.
 

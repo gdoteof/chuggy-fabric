@@ -1,0 +1,50 @@
+# Kratos's public verification endpoint, rate limited. Each request there that
+# names an address queues a code to it, so unlimited it is a way to flood
+# anyone's inbox from chug.gy's relay.
+#
+# KEYED ON Cf-Connecting-Ip, WHICH A CLIENT CANNOT CHOOSE. Traefik's Service
+# is ClusterIP and reached only through the cloudflared tunnel, and Cloudflare
+# sets that header to the address the request came from. Keyed on the source
+# address, every request would share the cloudflared pod's.
+#
+# WHAT IT LIMITS: requests from one address, ten an hour, counted by each
+# Traefik replica apart. There are two (../platform/traefik.yaml), so one
+# address gets at most twice that. WHAT IT DOES NOT: mail to one recipient
+# from many addresses, which nothing here limits.
+#
+# ITS LONGER PATH OUTRANKS `ory-id`'s `/self-service`, which Traefik orders
+# by length, so this Ingress serves the verification paths and `ory-id`
+# everything else, unchanged.
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-verification-limit
+  namespace: ory
+spec:
+  rateLimit:
+    average: 10
+    period: 1h
+    burst: 10
+    sourceCriterion:
+      requestHeaderName: Cf-Connecting-Ip
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ory-id-verification
+  namespace: ory
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: ory-kratos-verification-limit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: id.chug.gy
+      http:
+        paths:
+          - path: /self-service/verification
+            pathType: Prefix
+            backend:
+              service:
+                name: kratos-public
+                port: { number: 4433 }

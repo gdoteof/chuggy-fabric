@@ -10,14 +10,19 @@
 // registration page to supply one, and kratos.yaml names a page there that is
 // not Kratos's form. Where GitHub says it verified the address it lists, that
 // address. Otherwise one under GitHub's no-reply domain, made of the account's
-// id and login, the two claims no account lacks. Nothing here sends mail to
-// either. `email_verified` is absent rather than false, and `email` is absent
-// for an account that lists none, so each is looked for before it is read.
+// id and login, the two claims no account lacks. `email_verified` is absent
+// rather than false, and `email` is absent for an account that lists none, so
+// each is looked for before it is read.
 //
-// THAT TRAIT IS NOT GITHUB'S WORD, AND NOTHING HERE MAKES IT SO. A person may
-// post `traits.email` with the sign-in that registers them, and what is posted
-// replaces what this file maps; and an identity may change the trait on the
-// settings page afterwards. It is an address the person gave.
+// WHERE GITHUB VERIFIED THE ADDRESS, KRATOS IS TOLD SO, AND THAT IS ALL IT IS
+// TOLD. `verified_addresses` names the address GitHub verified, and Kratos
+// marks the identity's address verified only where it equals the trait. A
+// person may post `traits.email` with the sign-in that registers them, and
+// what is posted replaces what this file maps; that address stays unverified,
+// and so does the no-reply one, until the code kratos.yaml's verification
+// flow mails to it comes back. An identity may change the trait on the
+// settings page afterwards, which makes the new address pending in the same
+// way.
 //
 // `metadata_admin` IS WHAT NEITHER REPLACES: it cannot be posted, and the
 // settings page does not write it. `github_login` and `github_id` are the keys
@@ -43,6 +48,7 @@ local verified =
         then claims.email
         else claims.sub + '+' + claims.nickname + '@users.noreply.github.com',
     },
+    [if verified then 'verified_addresses']: [{ via: 'email', value: claims.email }],
     metadata_admin: {
       github_login: claims.nickname,
       github_id: claims.sub,

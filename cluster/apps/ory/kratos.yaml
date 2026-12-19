@@ -32,9 +32,19 @@ selfservice:
   methods:
     password:
       enabled: true
-    # Both of these deliver a secret by mail. See the header.
+    # A ONE-TIME CODE VERIFIES AN ADDRESS HERE, AND SIGNS NOBODY IN. The
+    # verification flow below sends its code by mail, and ory-kratos.yaml says
+    # who delivers it. Signing in and registering by code, and a code as a
+    # second factor, are each off, and written off: Kratos's schema defaults
+    # them off today, and tests/kratos-github.py reads this document and not
+    # those defaults. With `enabled` true Kratos still accepts a registration
+    # posted to this method, so `flows.registration` below gives it the
+    # refusal.
     code:
-      enabled: false
+      enabled: true
+      passwordless_enabled: false
+      mfa_enabled: false
+    # Off: a link delivers its secret by mail too, and verification is by code.
     link:
       enabled: false
     # OFF, AND SAID. It can register an identity where it is on, and Kratos's
@@ -134,8 +144,9 @@ selfservice:
     # OPEN TO ONE KIND OF PERSON, AND THIS HOST IS ON THE OPEN INTERNET. Kratos
     # serves id.vteng.io through the tunnel with nothing in front of it, so
     # what stands between the whole internet and an identity here is the hooks
-    # below and nothing else -- and `verification` and `recovery` are off, so
-    # nothing establishes that an address belongs to whoever gave it.
+    # below and nothing else. An address is verified only once the code
+    # `verification` mails to it comes back, so registering establishes
+    # nothing about the address the person gave.
     #
     # WHO IS MADE AN IDENTITY: a person who signs in with a GitHub account no
     # identity holds, from a browser holding an open invite link whose maker
@@ -158,9 +169,10 @@ selfservice:
     # that run before it stores an identity from the registering method's own
     # list, and does not fall back to a list for the whole flow. So every
     # method that can register is either off above or hooked here:
-    # `code` and `webauthn` are off, `oidc` carries the gate, and `password`,
-    # which signing in needs on, and `passkey`, which confirming a signed-in
-    # person needs on, carry the refusal.
+    # `webauthn` is off, `oidc` carries the gate, and `password`, which
+    # signing in needs on, `passkey`, which confirming a signed-in person
+    # needs on, and `code`, which verifying an address needs on, carry the
+    # refusal.
     # tests/kratos-github.py holds each, and refuses a method it does not
     # know.
     #
@@ -269,27 +281,77 @@ selfservice:
                 response:
                   parse: true
             - hook: session
+        code:
+          hooks:
+            # THE REFUSAL, as `password` carries it. `passwordless_enabled`
+            # is off, but Kratos accepts a registration posted to this method
+            # whenever `enabled` is on, and an identity made by code holds no
+            # GitHub account.
+            - hook: web_hook
+              config:
+                url: http://chuggy-access-plane.chuggy.svc.cluster.local:3003/hooks/v1/registration
+                method: POST
+                body: file:///etc/config/registration.refusal.jsonnet
+                response:
+                  parse: true
+            - hook: session
     settings:
       ui_url: https://id.vteng.io/settings
       privileged_session_max_age: 15m
     logout:
       after:
         default_browser_return_url: https://id.vteng.io/login
+    # OFF. A person who forgets their password has no self-service way back;
+    # an operator deleting the identity through the admin API is the only
+    # recovery there is.
     recovery:
       enabled: false
-    # THE ADDRESS IS STILL RECORDED, UNVERIFIED. The schema names the email
-    # trait as an address to verify by email, so Kratos keeps it among the
-    # identity's verifiable addresses even with this flow off, and nothing
-    # marks it verified. The consent app reads that address into the ID token
-    # for the `email` scope, with `email_verified` false; Grafana's sign-in in
+    # AN ADDRESS IS VERIFIED BY THE CODE MAILED TO IT. The schema names the
+    # email trait as an address to verify by email, so Kratos keeps it among
+    # the identity's verifiable addresses, and queues a code to one still
+    # pending when the identity is registered and when its settings are
+    # saved; the page at `ui_url` takes the code back. An address
+    # GitHub verified arrives verified (`oidc.github.jsonnet`) and is sent
+    # nothing; GitHub's no-reply address is sent a code that never arrives.
+    #
+    # QUEUED HERE, SENT BY THE COURIER, AND ONLY ON AKS. ory-kratos.yaml says
+    # which cluster runs one. Where none runs, every code waits in the queue
+    # and every address stays unverified, as it was with this flow off. The
+    # consent app reads the address into the ID token for the `email` scope
+    # with `email_verified` as Kratos holds it; Grafana's sign-in in
     # monitoring.yaml needs it, and turns off finding an account by it.
     verification:
-      enabled: false
+      enabled: true
+      use: code
+      ui_url: https://id.vteng.io/verification
 
 # Where Kratos accepts and resolves Hydra's login challenge. Hydra's admin
 # API, in-cluster, never through the edge.
 oauth2_provider:
   url: http://hydra-admin.ory.svc.cluster.local:4445
+
+# WHAT THE COURIER SENDS, AND AS WHOM. The server queues a message and the
+# courier, a process of its own, sends it, so this section is read by both.
+# The relay is the company Cloudflare account's, which sends from
+# mail.chug.gy. Its URI carries the send-only token, so it is not here: it
+# reaches the courier's pod alone, as COURIER_SMTP_CONNECTION_URI
+# (cluster/aks/ory/courier.yaml), and the servers, which only queue, never
+# hold it.
+#
+# Each template is a mounted file whose only actions are the code, the URL
+# that takes it, and the minutes until it expires.
+courier:
+  smtp:
+    from_address: no-reply@mail.chug.gy
+    from_name: chuggy
+  templates:
+    verification_code:
+      valid:
+        email:
+          subject: file:///etc/config/verification-code.subject.gotmpl
+          body:
+            html: file:///etc/config/verification-code.body.gotmpl
+            plaintext: file:///etc/config/verification-code.body.plaintext.gotmpl
 
 identity:
   default_schema_id: default

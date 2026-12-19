@@ -28,6 +28,13 @@ over an `enabled` that says off. A method this gate does not know is refused
 rather than read as one that cannot register. All of it is held whether or not
 the `oidc` method is on, because the others register without it.
 
+THE CODE METHOD VERIFIES AN ADDRESS AND DOES NOTHING ELSE. Where it is not
+off, `passwordless_enabled` and `mfa_enabled` are both written false, so it
+neither signs a person in nor stands as a second factor by Kratos's defaults
+alone; and no identity schema names a `code` credential, because with a code
+identifier Kratos mails a registration code to whatever address is posted
+before any hook runs, and the gate is asked too late to stop the mail.
+
 THE HOOK IS HELD KEY BY KEY, BECAUSE EACH KEY IS A WAY IT STOPS DECIDING.
 Without `response.parse` Kratos sends it once the identity is stored. With
 `response.ignore` it does not wait for the answer, and with the two together
@@ -63,7 +70,23 @@ without the address the schema requires ends it on a form the console's page
 does not draw: both before the gate is asked, and the person a link invited is
 given no identity. So it is run against the claims Kratos's `github-app`
 provider makes -- an address GitHub verified, one it did not, and none -- and
-the whole of what it maps is compared.
+the whole of what it maps is compared. Where GitHub verified the address the
+mapper says so, as one `verified_addresses` entry for that address by email,
+and says nothing otherwise: an entry for the no-reply address, or for an
+address GitHub did not verify, would mark one verified that nobody had shown
+was theirs.
+
+THE MAIL IS A VERIFICATION CODE, SENT FROM mail.chug.gy, AND THE DOCUMENT HOLDS
+NO CREDENTIAL FOR IT. Verification is on, by `code`, at a `ui_url` on the host
+Kratos serves, path `/verification`, and `link` is off. The sender is an
+address at mail.chug.gy, the domain the relay sends from. `courier.smtp` gives
+no `connection_uri`: the URI carries the relay's token, which is the courier's
+pod's alone, and the document is public; nor does the container set a variable
+under `courier`. Every template is a `file://` key of the mounted ConfigMap,
+since Kratos reads one when it sends and not when it starts, and its only
+actions are the code, the URL that takes it and the minutes until it
+expires: a template that reads the identity or the request could put what an
+attacker posted into mail sent in chuggy's name.
 
 AND THE LOGIN VIEW READS THE COOKIE THE GATE READS. `login.hbs`, mounted in
 the self-service UI's pod, presses the card's GitHub button for a browser
@@ -85,7 +108,8 @@ the container reopens the flow under a document that still says closed, and
 Kratos reads a variable's name in any letter case and takes a dot for an
 underscore, so a name is judged as Kratos reads it and not as it is spelled.
 So the container names one variable under `selfservice`, the client secret
-below, none under `ciphers`, and no `envFrom`, whose names no render shows. And
+below, none under `ciphers` or `courier`, and no `envFrom`, whose names no
+render shows. And
 it is started on the one document and nothing more. A second config flag, a
 `command` carrying its own, or a comma in the flag's value names another
 document Kratos reads with this one; a mount over the file, or a ConfigMap
@@ -230,7 +254,11 @@ CLAIMS = (
     (
         "an address GitHub verified",
         {"email": ADDRESS, "email_verified": True},
-        {"traits": {"email": ADDRESS}, "metadata_admin": {**HANDLE, "github_email": ADDRESS}},
+        {
+            "traits": {"email": ADDRESS},
+            "verified_addresses": [{"via": "email", "value": ADDRESS}],
+            "metadata_admin": {**HANDLE, "github_email": ADDRESS},
+        },
     ),
     (
         "an address GitHub did not verify",
@@ -243,6 +271,11 @@ CLAIMS = (
         {"traits": {"email": NO_REPLY}, "metadata_admin": HANDLE},
     ),
 )
+
+# What a mail template may print, and the domain mail is sent from.
+TEMPLATE_ACTIONS = ("{{ .VerificationCode }}", "{{ .VerificationURL }}", "{{ .ExpiresInMinutes }}")
+MAIL_DOMAIN = "mail.chug.gy"
+VERIFICATION_PATH = "/verification"
 
 # The flag whose value names the file the server actually reads.
 CONFIG_FLAG = "--config"
@@ -260,6 +293,7 @@ SECRET = "client_secret"
 # element of the provider list is spelled with the element's index in it.
 SELFSERVICE = "selfservice"
 CIPHERS = "ciphers"
+COURIER = "courier"
 SECRET_VARIABLE = re.compile(
     r"SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_(0|[1-9][0-9]*)_CLIENT_SECRET"
 )
@@ -439,6 +473,117 @@ def off(method, section):
     if section.get("enabled") is not False:
         return False
     return method != "code" or section.get("passwordless_enabled") in (None, False)
+
+
+def code_method(path, data, document):
+    """Where the code method is not off, it verifies addresses alone: written
+    off for signing in and as a second factor, and no schema gives it an
+    identifier."""
+    name = path.name
+    code = within(document, "selfservice", "methods", "code")
+    if off("code", code):
+        return
+    if code.get("passwordless_enabled") is not False:
+        refuse(
+            f"{name} turns the code method on without writing passwordless_enabled: false, "
+            "and with it true a mailed code signs a person in and registers one"
+        )
+    if code.get("mfa_enabled") is not False:
+        refuse(
+            f"{name} turns the code method on without writing mfa_enabled: false, and with "
+            "it true a mailed code stands as a second factor"
+        )
+    schemas = within(document, "identity").get("schemas") or []
+    if not isinstance(schemas, list) or not all(isinstance(each, dict) for each in schemas):
+        refuse(f"identity.schemas in {name} is not a list of mappings")
+    for schema in schemas:
+        key, text = mounted(schema.get("url"), path, data, f"the identity schema {schema.get('id')!r}")
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            refuse(f"the identity schema {key} is not JSON")
+        if names_code(parsed):
+            refuse(
+                f"the identity schema {key} names a `code` credential while the code method is "
+                "on, and with a code identifier Kratos mails a registration code to any posted "
+                "address before a hook runs"
+            )
+
+
+def names_code(value):
+    """Whether a schema gives any trait a `code` credential."""
+    if isinstance(value, dict):
+        extension = value.get("ory.sh/kratos")
+        if isinstance(extension, dict) and "code" in (extension.get("credentials") or {}):
+            return True
+        return any(names_code(inner) for inner in value.values())
+    if isinstance(value, list):
+        return any(names_code(inner) for inner in value)
+    return False
+
+
+def template_urls(value, where):
+    """Every URL under `courier.templates`, by where it is."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from template_urls(inner, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, inner in enumerate(value):
+            yield from template_urls(inner, f"{where}[{index}]")
+    else:
+        yield where, value
+
+
+def mail(path, data, document):
+    """Verification by code, mail from mail.chug.gy, no relay credential in
+    the document, and templates that print the code, its URL and its
+    lifespan and nothing else."""
+    name = path.name
+    verification = within(document, "selfservice", "flows", "verification")
+    if verification.get("enabled") is not True:
+        refuse(f"{name} does not enable selfservice.flows.verification, and no address is verified")
+    if verification.get("use") != "code":
+        refuse(
+            f"{name} verifies by {verification.get('use')!r} and not by `code`, which is what "
+            "the courier's templates and the rate-limited endpoint are for"
+        )
+    base = within(document, "serve", "public").get("base_url")
+    host = urlsplit(base).hostname if isinstance(base, str) else None
+    page = verification.get("ui_url")
+    where = urlsplit(page) if isinstance(page, str) else None
+    if not host or not where or where.hostname != host or where.path != VERIFICATION_PATH:
+        refuse(
+            f"{name} sends verification to {page!r}, not {VERIFICATION_PATH} on {host!r}, the "
+            "host Kratos serves and the self-service UI draws the page on"
+        )
+    if within(document, "selfservice", "methods", "link").get("enabled") is not False:
+        refuse(f"{name} does not write the link method off, and it mails a secret too")
+    smtp = within(document, COURIER, "smtp")
+    sender = smtp.get("from_address")
+    local, _, domain = sender.rpartition("@") if isinstance(sender, str) else ("", "", "")
+    if not local or domain != MAIL_DOMAIN:
+        refuse(f"{name} sends mail from {sender!r}, not an address at {MAIL_DOMAIN}, which the relay sends from")
+    if "connection_uri" in smtp:
+        refuse(
+            f"{name} gives courier.smtp.connection_uri, which carries the relay's token: the "
+            "document is public, and the URI is the courier's pod's alone"
+        )
+    prefix = f"file://{path.parent}/"
+    for where, reference in template_urls(within(document, COURIER, "templates"), "courier.templates"):
+        key = reference[len(prefix) :] if isinstance(reference, str) and reference.startswith(prefix) else ""
+        if not key or "/" in key or key not in data:
+            refuse(
+                f"{where} in {name} is {reference!r}, not a file of the ConfigMap mounted at "
+                f"{path.parent}: Kratos reads a template when it sends, and fails the message"
+            )
+        text = data[key]
+        actions = re.findall(r"\{\{.*?\}\}", text, re.DOTALL)
+        stray = [action for action in actions if action not in TEMPLATE_ACTIONS]
+        if stray or text.count("{{") != len(actions):
+            refuse(
+                f"the template {key} uses {stray or 'an action this gate cannot read'}, and a "
+                f"template's only actions are {', '.join(TEMPLATE_ACTIONS)}"
+            )
 
 
 def gate(documents):
@@ -727,7 +872,7 @@ def main():
         )
     supplied = {}
     for item in entry.get("env") or []:
-        if not under(item["name"], SELFSERVICE) and not under(item["name"], CIPHERS):
+        if not any(under(item["name"], section) for section in (SELFSERVICE, CIPHERS, COURIER)):
             continue
         matched = SECRET_VARIABLE.fullmatch(item["name"])
         if not matched:
@@ -774,7 +919,12 @@ def main():
             "or a secret for a provider that is not there, is a document Kratos exits on"
         )
 
-    # 4. Registration is closed, or every method that can register asks the
+    # 4. The code method verifies an address and does nothing else, and the
+    #    mail it sends is held: its sender, its credential and its templates.
+    code_method(path, data, document)
+    mail(path, data, document)
+
+    # 5. Registration is closed, or every method that can register asks the
     #    plane's gate first. Kratos's default for the flow is open.
     opened = within(document, "selfservice", "flows", "registration").get("enabled") is not False
     if opened:
@@ -784,7 +934,7 @@ def main():
     if oidc.get("enabled") is not True:
         return
 
-    # 5. With the method on, what a registered or linked account leaves is
+    # 6. With the method on, what a registered or linked account leaves is
     #    stored encrypted.
     if within(document, CIPHERS).get("algorithm") not in ENCRYPTING:
         refuse(
@@ -793,7 +943,7 @@ def main():
             "for anyone who reads the database"
         )
 
-    # 6. One provider, the one the callback URL and the stored credentials name.
+    # 7. One provider, the one the callback URL and the stored credentials name.
     if len(providers) != 1:
         refuse(f"{name} lists {len(providers)} providers, and one is what is registered at GitHub")
     provider = providers[0]
@@ -808,7 +958,7 @@ def main():
             f"signs in with is a {PROVIDER_TYPE}"
         )
 
-    # 7. Nothing stands between this pod and GitHub that this gate has not read.
+    # 8. Nothing stands between this pod and GitHub that this gate has not read.
     labels = deployment["spec"]["template"]["metadata"].get("labels") or {}
     for policy in documents:
         if policy.get("kind") != "NetworkPolicy" or policy["metadata"].get("namespace") != ORY:
@@ -823,7 +973,7 @@ def main():
                 "every GitHub sign-in calls"
             )
 
-    # 8. Where the flow is open, the mapper a registration evaluates maps what
+    # 9. Where the flow is open, the mapper a registration evaluates maps what
     #    it is meant to, for each account's address as GitHub describes it.
     if not opened:
         return

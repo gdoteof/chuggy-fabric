@@ -195,7 +195,8 @@ Azure role assignment the account layer makes; anyone else needs one too.
   arrived in 26 hours. The dip alert waits for `spend_check_dip_alert`, set
   once a run first reports every watched category at $1.50 or more: until
   the platform runs whole, every day is a dip and the milestone's run cannot
-  start. No mail credential exists anywhere: the alerts are Azure Monitor's.
+  start. The spend check holds no mail credential: the alerts are Azure
+  Monitor's.
 - The Postgres backup's records and alert (`postgres-backup.tf`): the table
   `PostgresBackup_CL`, kept a year, which the backup's last step sends a
   record a run to, the copy it uploaded to R2 (two where a send that timed
