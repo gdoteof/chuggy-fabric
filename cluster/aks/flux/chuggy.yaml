@@ -52,14 +52,16 @@
 #     oidc.chug.gy beside worker.chug.gy, every path of it, and the tunnel
 #     passes a tenant's two documents alone (README.md, "The job identity
 #     issuer").
-#   - SpiceDB shadows Keto in the API, the access plane, the scheduler, the
-#     pool plane and the worker plane: each is given <prefix>ACCESS_SHADOW=
-#     spicedb, an endpoint and a key file. The API and the access plane write,
-#     so they call `spicedb` with the key in `spicedb-write`; the other three
-#     read, and call `spicedb-read` with the key in `spicedb-read`. Keto stays
-#     the authority (README.md, "SpiceDB"). Where gtr's pod has no volumes,
-#     the patch makes the list, and tests/aks-entry-point.py refuses one gtr
-#     adds, which the patch would replace.
+#   - SpiceDB is the access authority, and Keto its shadow, in the API, the
+#     access plane, the scheduler, the pool plane and the worker plane: each
+#     is given <prefix>ACCESS_AUTHORITY=spicedb, <prefix>ACCESS_SHADOW=keto,
+#     an endpoint and a key file. The API and the access plane write, so they
+#     call `spicedb` with the key in `spicedb-write`; the other three read,
+#     and call `spicedb-read` with the key in `spicedb-read`. Each keeps gtr's
+#     Keto URLs, which its shadow needs (README.md, "SpiceDB"); going back to
+#     Keto is a revert. Where gtr's pod has no volumes, the patch makes the
+#     list, and tests/aks-entry-point.py refuses one gtr adds, which the patch
+#     would replace.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -127,8 +129,13 @@ spec:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
-          name: CHUG_ACCESS_PLANE_ACCESS_SHADOW
+          name: CHUG_ACCESS_PLANE_ACCESS_AUTHORITY
           value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_ACCESS_PLANE_ACCESS_SHADOW
+          value: keto
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -240,8 +247,13 @@ spec:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
-          name: CHUG_API_ACCESS_SHADOW
+          name: CHUG_API_ACCESS_AUTHORITY
           value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_API_ACCESS_SHADOW
+          value: keto
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -361,8 +373,13 @@ spec:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
-          name: CHUG_POOL_PLANE_ACCESS_SHADOW
+          name: CHUG_POOL_PLANE_ACCESS_AUTHORITY
           value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_POOL_PLANE_ACCESS_SHADOW
+          value: keto
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -438,8 +455,13 @@ spec:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
-          name: CHUG_SCHEDULER_ACCESS_SHADOW
+          name: CHUG_SCHEDULER_ACCESS_AUTHORITY
           value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_SCHEDULER_ACCESS_SHADOW
+          value: keto
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -589,8 +611,13 @@ spec:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
-          name: CHUG_WORKER_PLANE_ACCESS_SHADOW
+          name: CHUG_WORKER_PLANE_ACCESS_AUTHORITY
           value: spicedb
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CHUG_WORKER_PLANE_ACCESS_SHADOW
+          value: keto
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
