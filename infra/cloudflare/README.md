@@ -14,6 +14,7 @@ imported (below), and the table says where each one's credential is.
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
 | `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `chuggy-reader`, one in each account here | the Read of each kind a plan here refreshes, and nothing that writes: now Account API Tokens Read | the cluster's egress address alone | `cloudflare-token-readers`, one JSON object of all of them, read by the nightly plan |
 | `chuggy-cutover` | Zone Read, DNS Write, Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
@@ -137,6 +138,27 @@ points at, by its ID (`company_tunnel`). It is not an administrator and
 `admit-operators.sh` does not set its filter: when an operator's address
 changes, its filter is edited in the dashboard.
 
+## The readers
+
+The nightly drift check plans this directory as the readers, not as the
+administrators, so it can make, change or roll no token. `readers.tf` makes
+one, `chuggy-reader`, in each account a token administrator here signs in
+to, and puts their values in one Key Vault secret, `cloudflare-token-readers`:
+a JSON object keyed by the environment name each provider reads its token
+from, `CLOUDFLARE_API_TOKEN`, `TF_VAR_personal_token_admin` and
+`TF_VAR_company_token_admin`. An account added here adds a provider, its
+reader and its key in one change, and `tests/cloudflare-readers.py` refuses
+one without the others; what reads the object changes with none of them.
+
+Each reader has one policy, on its own account, of Reads alone, and is
+admitted from the cluster's egress address alone; no token here may write
+tokens, which the same test holds. The state the plan reads holds the value
+of every token made here, so whatever reads it may use each one from
+wherever that token's filter admits.
+
+The lock holds each provider's linux_arm64 `h1:`, since the cluster's nodes
+are Arm: the exception infra/azure/README.md describes.
+
 ## When an operator's address changes
 
 Apply the account layer and infra/azure with the new address, as the account
@@ -161,7 +183,7 @@ from here.
 Then apply this directory, which admits the new address to both
 `claude-sessions` tokens, the Chuggy account's and the company's, and to
 `kratos-courier` (and, for a new egress address, to `kratos-courier`, the
-backup's token and the Hosting API's token, as well).
+backup's token, the Hosting API's token and the readers, as well).
 
 ## Running it
 
