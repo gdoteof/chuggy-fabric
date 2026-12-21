@@ -1,0 +1,25 @@
+# The site's way out to `spicedb-read`, which answers its checks over gRPC,
+# beside gtr's `chug-gy` policy, which NetworkPolicies add to: that one keeps
+# the resolver, Hydra and Keto. Named `<label>-to-spicedb-read` as
+# ../chuggy-apps/spicedb.yaml names the callers in `chuggy`, and admitted at
+# the other end by `spicedb-read-ingress` (../spicedb/network-policy.yaml).
+# tests/spicedb.py holds it.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chug-gy-to-spicedb-read
+  namespace: chug-gy
+spec:
+  podSelector:
+    matchLabels: { app: chug-gy }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: spicedb
+          podSelector:
+            matchLabels: { app: spicedb-read }
+      ports:
+        - { protocol: TCP, port: 50051 }
