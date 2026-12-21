@@ -43,12 +43,14 @@ THE CASES:
   every case ends 0, prints neither the bearer nor anything of the body, and
   keeps an answer only at mode 0600. A 200 is kept, asked once as a GET of
   APPROVALS/COMMIT whose unredirected headers alone carry `Bearer <token>`,
-  the token's blanks dropped; a 404, 400, 401 or 302 is asked once and keeps
-  nothing, an old ANSWER removed; one longer than ANSWER_MAX is not kept; a
+  the token's blanks dropped, `Accept: application/json` and `User-Agent:
+  chuggy-azure-apply`, and nothing else; a 404, 400, 401 or 302 is asked
+  once and keeps nothing, an old ANSWER removed; one longer than ANSWER_MAX is not kept; a
   503 and a transport error are asked again, WAIT apart, ATTEMPTS times in
   all, which with TIMEOUT stay within a minute; and no bearer, a blank or
   non-printable one, a bad commit or an address that is not https of a path
-  alone asks nothing. Its opener follows no redirect;
+  alone asks nothing. Its opener follows no redirect and adds no default
+  header, urllib's `User-Agent` among them;
 - read, not run: no file in cluster/aks/azure-apply spells `force-unlock`.
 
 WHAT IT CANNOT SHOW. The real Terraform, and so whether its flags and the
@@ -482,7 +484,8 @@ if asked:
     request, timeout = asked[0]
     check(request.get_method() == "GET" and request.full_url == f"{APPROVALS}/{ASKED_COMMIT}",
           f"approvals, 200: asked {request.get_method()} {request.full_url}")
-    check(request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER_TOKEN}", "Accept": "application/json"},
+    check(request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER_TOKEN}", "Accept": "application/json",
+                                        "User-agent": "chuggy-azure-apply"},
           f"approvals, 200: unredirected headers {sorted(request.unredirected_hdrs)}")
     check(request.headers == {} and request.data is None, "approvals, 200: a redirected header or a body")
     check(timeout == approvals.TIMEOUT, f"approvals, 200: a timeout of {timeout}")
@@ -554,6 +557,7 @@ if redirects:
           "approvals: the redirect handler follows a redirect")
 proxies = [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
 check(all(h.proxies == {} for h in proxies), "approvals: the opener takes a proxy from the environment")
+check(opener.addheaders == [], f"approvals: the opener adds default headers {[k for k, _ in opener.addheaders]}")
 
 # Read, not run.
 for path in sorted(STEPS.rglob("*")):
