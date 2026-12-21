@@ -34,6 +34,7 @@ configMapGenerator:
       - ../../build-system/report.sh
       - fetch-terraform.py
       - plan.sh
+      - approvals.py
       - guard.py
       - apply.sh
       - render.sh
