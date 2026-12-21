@@ -3260,7 +3260,7 @@ of its own, so a fault in it stops it alone and suspending it is one object:
   and `cluster/aks/settings.py`, which `build-trigger` starts a run from when
   its digest moves. It is not the reporter of that name, which chuggy verifies
   by `chuggy-report-azure`; that Secret is mapped into `chuggy-apply` too,
-  where the run reports with it.
+  where the run asks chuggy what was approved, and reports, with it.
 - the Task `apply-azure` and the Pipeline of that name, below.
 - `build-trigger`'s grant here, to list, create and delete PipelineRuns and
   nothing else, and the two admission policies below that hold what it, or
@@ -3285,9 +3285,24 @@ incomplete, a resource in a module, and a plan missing an output
   custom role definitions, the spend check's role assignment and the delete
   lock), is refused unless it is an unmoved no-op, whatever is approved;
 - a create, an update or a no-op is allowed;
-- a delete, a replace or a deposed object is allowed only where its address is
-  approved, and nothing is approved yet;
+- a delete, a replace or a deposed object is allowed only where chuggy answers
+  that its address and its effect, Delete or Replace, are approved together;
 - `forget`, and any action the guard does not know, is refused.
+
+WHAT IS APPROVED is what chuggy answers the run's step `approvals`
+(`cluster/aks/azure-apply/approvals.py`), which asks, with the reporter's
+bearer, `GET <actions>/apply-azure/approvals/<commit>`: which Delete and
+Replace subjects an Admin approved in the tickets the run's commit brought in.
+Every uncertainty approves nothing: no answer, a status but 200, one that is
+not exactly chuggy's shape, one of another commit. `complete` false still
+approves what is listed, since what chuggy leaves out, for room or because it
+weighs only the newest landings, is only ever not approved; it is false on
+every answer once more tickets have landed than chuggy weighs. Only a ticket's
+landing in the fabric counts, however its pull request was merged; a commit
+merged or pushed outside a ticket is never weighed. An approval is live until
+an `apply-azure` success reaches its ticket's commit, so after a person applies
+a refused change by hand, they delete the failed run, and the next success
+ends it.
 
 `tests/azure-apply-guard.py` pins both lists, holds each to a resource
 `infra/azure` declares, and runs every rule over plans in the documented
@@ -3296,13 +3311,16 @@ shape; a change that weakens the guard is a change to that test.
 The run is the Pipeline `apply-azure` (`cluster/aks/azure-apply/run.yaml`):
 the Task of that name, once and never retried, then a report to chuggy of how
 it ended, as the action `<mode>-azure` at the fabric commit it ran. The Task
-is seven steps in one pod as `azure-applier`, and a step that fails stops every
+is eight steps in one pod as `azure-applier`, and a step that fails stops every
 step after it, which is what makes the guard a gate: `fetch` checks the commit
-out, `terraform` downloads Terraform by its pinned hash, `plan` plans, `guard`
-reads the plan, `apply` applies it in `apply` mode and does nothing in `plan`
-mode, and `render` and `settings` write `azure-settings` from the outputs
-where something was applied. Azure's token reaches `plan` and `apply` alone,
-and the API's `settings` alone. The checkout and the plan, which hold the
+out, `terraform` downloads Terraform by its pinned hash, `plan` plans,
+`approvals` asks chuggy what was approved and always succeeds, `guard` reads
+the plan and the answer, `apply` applies it in `apply` mode and does nothing
+in `plan` mode, and `render` and `settings` write `azure-settings` from the
+outputs where something was applied. Azure's token reaches `plan` and `apply`
+alone, the API's `settings` alone, and the reporter's bearer `approvals`
+alone. A plan-mode run asks of `apply-azure` too, so it previews the apply's
+verdict. The checkout and the plan, which hold the
 Postgres administrator's password, are on a memory volume and never on a
 node's disk. The pod runs on the `core` pool, which the guard refuses to
 change, and the autoscaler does not take its node while it runs.
@@ -3414,9 +3432,12 @@ its Pipeline never makes. It cannot see AKS's own bindings, Flux's
 A ticket that changes `infra/azure` selects the plan `azure` of
 `.chug/configurations/chuggy-fabric.json`, not the default `approved`: its
 checks and review, then `plan-azure`, then `approval-azure`. It carries no
-overrides, which release refuses. It lands through `stacked`, because when the
-applier asks which Delete and Replace subjects are approved, chuggy counts only
-the approvals of a ticket it landed.
+overrides, which release refuses. It lands through `stacked`, the default.
+When the applier asks which Delete and Replace subjects are approved, chuggy
+weighs a ticket by its landing in the fabric, however its pull request was
+merged, among the newest 64 landings, in the asked commit's history and not
+yet reached by an `apply-azure` success; a commit merged or pushed outside a
+ticket is never weighed.
 
 `plan-azure` runs `main`'s `.chug/tasks/plan-azure.sh`, never the ticket's, on
 a runner of the ticket's owner, the only place the `azure` connector gives a
@@ -3433,7 +3454,7 @@ next run `build-trigger` starts, so the approver is the last person to read a
 change before Azure carries it out. The stage keeps its destructive rule,
 Admin too, because chuggy lists a stage's Delete and Replace approvals, and
 the one Replace of `infra/azure` handed back where no plan was made, only
-where it has one, and those are what the guard is to ask chuggy for.
+where it has one, and those are what the guard asks chuggy for.
 
 WHAT A RUN APPLIES IS CHANGED ON THE PLAN `azure` ALONE, AND NEVER WITH WHAT
 APPLIES IT. Every ticket's checks run `main`'s `.chug/tasks/applier-apart.sh`

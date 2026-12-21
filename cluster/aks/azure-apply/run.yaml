@@ -1,4 +1,4 @@
-# What a run of infra/azure is: the Task `apply-azure`, seven steps in one pod
+# What a run of infra/azure is: the Task `apply-azure`, eight steps in one pod
 # as `azure-applier`, and the Pipeline that runs it once and reports how it
 # ended as the action `plan-azure` or `apply-azure` at the fabric's commit.
 # runs/apply-azure-run.yaml is what `build-trigger` starts one from, in apply
@@ -18,7 +18,9 @@
 # container but those `skip-containers` names, which leaves `step-plan` and
 # `step-apply`: Tekton's `prepare` is the pod's one init container while no
 # step has a `script:` or a relative `workingDir`. The pod mounts no API token;
-# `settings` mounts the one it applies `azure-settings` with.
+# `settings` mounts the one it applies `azure-settings` with. The bearer of the
+# reporter `fabric-azure` reaches `approvals` alone, which asks chuggy with it
+# what was approved at the commit (approvals.py), and always succeeds.
 #
 # THE LIMITS ARE ESTIMATES (README.md, "Applying `infra/azure` after a
 # merge"). `init` writes the providers into the memory volume from `plan`,
@@ -35,7 +37,7 @@ metadata:
   labels:
     azure.workload.identity/use: "true"
   annotations:
-    azure.workload.identity/skip-containers: "prepare;step-fetch;step-terraform;step-guard;step-render;step-settings"
+    azure.workload.identity/skip-containers: "prepare;step-fetch;step-terraform;step-approvals;step-guard;step-render;step-settings"
     cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
 spec:
   params:
@@ -51,6 +53,7 @@ spec:
           - { key: fetch-terraform.py, path: azure-apply/fetch-terraform.py }
           - { key: environment.sh, path: azure-apply/environment.sh }
           - { key: plan.sh, path: azure-apply/plan.sh }
+          - { key: approvals.py, path: azure-apply/approvals.py }
           - { key: guard.py, path: azure-apply/guard.py }
           - { key: apply.sh, path: azure-apply/apply.sh }
           - { key: render.sh, path: azure-apply/render.sh }
@@ -64,6 +67,13 @@ spec:
       emptyDir: {}
     - name: tmp
       emptyDir: {}
+    - name: bearer
+      secret:
+        secretName: chuggy-report-azure
+        defaultMode: 0444
+        items:
+          - { key: token, path: token }
+        optional: true
     - name: kube-api
       projected:
         sources:
@@ -148,10 +158,35 @@ spec:
         - { name: scripts, mountPath: /scripts, readOnly: true }
         - { name: apply, mountPath: /apply }
         - { name: tools, mountPath: /tools, readOnly: true }
+    - name: approvals
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [python3, -I, -B, /scripts/azure-apply/approvals.py]
+      env:
+        - { name: APPROVALS, value: https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions/apply-azure/approvals }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: BEARER, value: /var/run/chuggy/reporter/token }
+        - { name: ANSWER, value: /apply/work/approvals.json }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 25m, memory: 16Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply }
+        - { name: bearer, mountPath: /var/run/chuggy/reporter, readOnly: true }
     - name: guard
       image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
       imagePullPolicy: IfNotPresent
-      command: [python3, -I, -B, /scripts/azure-apply/guard.py, /apply/work/plan.json]
+      command: [python3, -I, -B, /scripts/azure-apply/guard.py, /apply/work/plan.json, /apply/work/approvals.json, $(params.commit)]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

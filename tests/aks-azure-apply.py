@@ -37,15 +37,24 @@ repository and branch ../cluster/aks/bootstrap.yaml's `fabric` reads, keeps
 /infra/azure/ and /cluster/aks/settings.py and nothing else, and no
 Kustomization reads it.
 
-THE RUN IS SEVEN STEPS IN ONE POD, AND THE GUARD A GATE. The Task
-`apply-azure` runs fetch, terraform, plan, guard, apply, render and settings,
-in that order, each by `command:` naming its script in `apply-scripts`,
-never by `script:`, with no `onError` and no relative `workingDir`. Every
-image is named by digest: `fetch` publish-release's fetch image, `settings`
-the triggers' alpine/k8s, and the five between them the Python image. Every
-step has the one security context publish-release's steps have.
+THE RUN IS EIGHT STEPS IN ONE POD, AND THE GUARD A GATE. The Task
+`apply-azure` runs fetch, terraform, plan, approvals, guard, apply, render and
+settings, in that order, each by `command:` naming its script in
+`apply-scripts`, never by `script:`, with no `onError` and no relative
+`workingDir`. Every image is named by digest: `fetch` publish-release's fetch
+image, `settings` the triggers' alpine/k8s, and the six between them the
+Python image. Every step has the one security context publish-release's steps
+have.
 
-AZURE'S TOKEN REACHES PLAN AND APPLY, THE API'S REACHES SETTINGS. The Task is
+THE GUARD READS WHAT CHUGGY APPROVED. `approvals` is given APPROVALS, ACTIONS
+(the address the Pipeline reports to) with `/apply-azure/approvals`, COMMIT
+the param, BEARER under the Task's one volume of REPORT_SECRET, which projects
+`token` alone, optional, field for field as `report-actions`' volume does and
+is mounted by `approvals` alone, and ANSWER on the 512Mi memory volume.
+`guard`'s last two arguments are that ANSWER and the param commit.
+
+AZURE'S TOKEN REACHES PLAN AND APPLY, THE API'S REACHES SETTINGS, THE
+BEARER APPROVALS. The Task is
 labelled for the webhook, and `skip-containers` names `prepare` and every
 `step-<name>` but `step-plan` and `step-apply`. No volume of the layer's
 Tasks projects a service account token but the one `settings` alone mounts,
@@ -57,15 +66,15 @@ given lies on a `medium: Memory` volume of 512Mi that step mounts; `fetch`
 writes to SOURCE_DIR; and plan and apply are given ARM_SUBSCRIPTION_ID as
 `${SUBSCRIPTION_ID}`, apply MODE from the param.
 
-THE SCRIPTS ARE THE TREE'S. `apply-scripts` carries exactly the ten files the
+THE SCRIPTS ARE THE TREE'S. `apply-scripts` carries exactly the eleven files the
 steps run, each as the tree has it, unhashed and unsubstituted. The Task's
 volume puts environment.sh beside plan.sh and apply.sh, and settings.py in
 the parent of guard.py's and render.sh's directory, where they find it.
 
 THE PIPELINE RUNS IT ONCE AND REPORTS IT. `apply-azure` has one task, `apply`,
 with no `retries`, and a `finally` reporting `$(params.mode)-azure
-$(tasks.apply.status)` at the run's commit through `report-actions`, which
-reads `chuggy-report-azure`.
+$(tasks.apply.status)` at the run's commit to ACTIONS through
+`report-actions`, which reads `chuggy-report-azure`.
 
 THE RUN FILE IS IN APPLY MODE. runs/apply-azure-run.yaml, which the layer
 does not render, starts `apply-azure` with run-trigger.sh's three
@@ -354,12 +363,13 @@ for document in declared + everything:
 # --- the run ----------------------------------------------------------------
 
 TASK = "apply-azure"
-STEPS = ["fetch", "terraform", "plan", "guard", "apply", "render", "settings"]
+STEPS = ["fetch", "terraform", "plan", "approvals", "guard", "apply", "render", "settings"]
 WITH_AZURE = {"plan", "apply"}
 STEP_SCRIPTS = {
     "fetch": "fetch.sh",
     "terraform": "fetch-terraform.py",
     "plan": "plan.sh",
+    "approvals": "approvals.py",
     "guard": "guard.py",
     "apply": "apply.sh",
     "render": "render.sh",
@@ -371,6 +381,7 @@ SCRIPT_FILES = {
     "report.sh": "cluster/build-system/report.sh",
     "fetch-terraform.py": "cluster/aks/azure-apply/fetch-terraform.py",
     "plan.sh": "cluster/aks/azure-apply/plan.sh",
+    "approvals.py": "cluster/aks/azure-apply/approvals.py",
     "guard.py": "cluster/aks/azure-apply/guard.py",
     "apply.sh": "cluster/aks/azure-apply/apply.sh",
     "render.sh": "cluster/aks/azure-apply/render.sh",
@@ -382,6 +393,9 @@ PYTHON = "python:3.15.3-slim-trixie@"
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 KUBE_API = "/var/run/secrets/kubernetes.io/serviceaccount"
 REPORT_SECRET = "chuggy-report-azure"
+ACTIONS = "https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions"
+APPROVALS = f"{ACTIONS}/apply-azure/approvals"
+MEMORY = {"medium": "Memory", "sizeLimit": "512Mi"}
 STATUSES = "$(params.mode)-azure $(tasks.apply.status)"
 RUN_FILE = AKS / LAYER / "runs" / "apply-azure-run.yaml"
 RUN_ANNOTATIONS = {"fabric.chuggy.dev/azure-inputs": "@source-inputs@"}
@@ -504,7 +518,7 @@ else:
         image = str(step.get("image", ""))
         if not DIGEST.search(image):
             refuse(f"{where} runs {image}, not an image by digest")
-        if name in {"terraform", "plan", "guard", "apply", "render"}:
+        if name in {"terraform", "plan", "approvals", "guard", "apply", "render"}:
             python_images.add(image)
             if not image.startswith(PYTHON):
                 refuse(f"{where} runs {image}, not {PYTHON}")
@@ -529,7 +543,7 @@ else:
         for variable in ("SOURCE_DIR", "WORK_DIR"):
             if variable in env:
                 volume = volume_under(step, str(env[variable]), volumes) or {}
-                if (volume.get("emptyDir") or {}) != {"medium": "Memory", "sizeLimit": "512Mi"}:
+                if (volume.get("emptyDir") or {}) != MEMORY:
                     refuse(f"{where} has {variable} at {env[variable]}, not on a memory volume of 512Mi")
         if name in WITH_AZURE and env.get("ARM_SUBSCRIPTION_ID") != "${SUBSCRIPTION_ID}":
             refuse(f"{where} is not given ARM_SUBSCRIPTION_ID as ${{SUBSCRIPTION_ID}}")
@@ -543,6 +557,42 @@ else:
                 refuse(f"{where} fetches outside the memory volume")
     if len(python_images) > 1:
         refuse(f"Task {TASK}'s Python steps run {sorted(python_images)}, not one image")
+
+    # What chuggy approved: asked by `approvals` with the reporter's bearer,
+    # kept on the memory volume, and read by `guard`.
+    by_name = {s.get("name"): s for s in steps}
+    asking = by_name.get("approvals") or {}
+    asked = env_of(asking)
+    if asked.get("APPROVALS") != APPROVALS or asked.get("COMMIT") != "$(params.commit)":
+        refuse(f"`approvals` asks {asked.get('APPROVALS')} at {asked.get('COMMIT')}, not {APPROVALS} at the param")
+    bearers = [n for n, v in volumes.items() if (v.get("secret") or {}).get("secretName") == REPORT_SECRET]
+    report_task = objects.get(("Task", NAMESPACE, "report-actions")) or {}
+    theirs = [v for v in (report_task.get("spec") or {}).get("volumes") or []
+              if (v.get("secret") or {}).get("secretName") == REPORT_SECRET]
+    if len(bearers) != 1:
+        refuse(f"Task {TASK} has {len(bearers)} volumes of {REPORT_SECRET}, not one")
+    else:
+        secret = volumes[bearers[0]].get("secret") or {}
+        if secret.get("items") != [{"key": "token", "path": "token"}] or secret.get("optional") is not True:
+            refuse(f"Task {TASK}'s volume {bearers[0]} projects {secret.get('items')}, optional "
+                   f"{secret.get('optional')}, not `token` alone and optional")
+        if len(theirs) != 1 or volumes[bearers[0]] != theirs[0]:
+            refuse(f"Task {TASK}'s volume {bearers[0]} is not report-actions' volume of {REPORT_SECRET}")
+        holders = [s.get("name") for s in steps if bearers[0] in mounts_of(s).values()]
+        if holders != ["approvals"]:
+            refuse(f"the bearer is mounted by {holders}, not by `approvals` alone")
+        mount = next((m for m, v in mounts_of(asking).items() if v == bearers[0]), None)
+        if mount is None or asked.get("BEARER") != f"{mount}/token":
+            refuse(f"`approvals` reads BEARER at {asked.get('BEARER')}, not the token of its mount {mount}")
+    answer = asked.get("ANSWER")
+    if not answer or ((volume_under(asking, str(answer), volumes) or {}).get("emptyDir") or {}) != MEMORY:
+        refuse(f"`approvals` keeps ANSWER at {answer}, not on a memory volume of 512Mi")
+    guarding = by_name.get("guard") or {}
+    guard_command = guarding.get("command") or []
+    if guard_command[-2:] != [answer, "$(params.commit)"]:
+        refuse(f"`guard` ends {guard_command[-2:]}, not the answer {answer} and the param commit")
+    elif volume_under(guarding, str(answer), volumes) is not volume_under(asking, str(answer), volumes):
+        refuse(f"`guard` does not read {answer} on the volume `approvals` keeps it on")
 
 if configmap is None:
     refuse(f"layer {LAYER} declares no ConfigMap {NAMESPACE}/{SCRIPTS}, unhashed")
@@ -582,8 +632,9 @@ else:
         or (final[0].get("taskRef") or {}).get("name") != "report-actions"
         or str(params.get("statuses", "")).strip() != STATUSES
         or params.get("commit") != "$(params.commit)"
+        or params.get("actions") != ACTIONS
     ):
-        refuse(f"Pipeline {TASK}'s finally does not report `{STATUSES}` at the run's commit alone")
+        refuse(f"Pipeline {TASK}'s finally does not report `{STATUSES}` at the run's commit alone, to {ACTIONS}")
     if {p.get("name") for p in spec.get("params") or []} != {"url", "commit", "mode"}:
         refuse(f"Pipeline {TASK} does not take url, commit and mode")
 
