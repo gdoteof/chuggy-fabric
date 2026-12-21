@@ -24,13 +24,15 @@ own copy, one or more printable ASCII characters. A vertical tab or a
 non-breaking space is not dropped, and refuses it.
 
 THE QUESTION is `GET <APPROVALS>/<COMMIT>`, the bearer as `Authorization:
-Bearer` and `Accept: application/json`, both unredirected headers, through an
-opener that uses no proxy and follows no redirect, so the bearer goes to the
-one host, encrypted. Each attempt is bounded by TIMEOUT seconds. A transport
-error or a 503, chuggy's `ApprovalsUnavailable`, is asked again, WAIT seconds
-apart, ATTEMPTS times in all; any other answer is final, since a 404, a 400 or
-a 401 does not change by asking twice. The step is so bounded whether chuggy
-is there or not.
+Bearer`, `Accept: application/json` and `User-Agent: chuggy-azure-apply`, all
+three unredirected headers, through an opener that uses no proxy, follows no
+redirect and adds no default header, so the bearer goes to the one host,
+encrypted. The user agent is the step's own because Cloudflare's Browser
+Integrity Check at chug.gy refuses urllib's default (error 1010). Each attempt
+is bounded by TIMEOUT seconds. A transport error or a 503, chuggy's
+`ApprovalsUnavailable`, is asked again, WAIT seconds apart, ATTEMPTS times in
+all; any other answer is final, since a 404, a 400 or a 401 does not change by
+asking twice. The step is so bounded whether chuggy is there or not.
 
 ONLY A 200 IS KEPT, at ANSWER, created exclusively and mode 0600, and only
 where its body is at most ANSWER_MAX bytes. Nothing of it is read here.
@@ -55,6 +57,7 @@ TIMEOUT = 10
 ATTEMPTS = 3
 WAIT = 5
 ANSWER_MAX = 1 << 20
+USER_AGENT = "chuggy-azure-apply"
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ADDRESS = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)+")
@@ -74,9 +77,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def build_opener():
-    """An opener with no proxy and no redirect. Given a subclass of the
-    redirect handler, build_opener leaves out its stock one."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    """An opener with no proxy, no redirect and no default header. Given a
+    subclass of the redirect handler, build_opener leaves out its stock one."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    opener.addheaders = []
+    return opener
 
 
 def bearer(path):
@@ -146,6 +151,7 @@ def main(environ, open_url=None, sleep=time.sleep):
         request = urllib.request.Request(f"{address}/{commit}", method="GET")
         request.add_unredirected_header("Authorization", f"Bearer {token}")
         request.add_unredirected_header("Accept", "application/json")
+        request.add_unredirected_header("User-Agent", USER_AGENT)
 
         status, body = None, None
         for attempt in range(1, ATTEMPTS + 1):

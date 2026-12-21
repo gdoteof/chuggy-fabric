@@ -3286,7 +3286,8 @@ incomplete, a resource in a module, and a plan missing an output
 
 WHAT IS APPROVED is what chuggy answers the run's step `approvals`
 (`cluster/aks/azure-apply/approvals.py`), which asks, with the reporter's
-bearer, `GET <actions>/apply-azure/approvals/<commit>`: which Delete and
+bearer and a user agent of its own, as chug.gy's edge refuses Python's
+default, `GET <actions>/apply-azure/approvals/<commit>`: which Delete and
 Replace subjects an Admin approved in the tickets the run's commit brought in.
 Every uncertainty approves nothing: no answer, a status but 200, one that is
 not exactly chuggy's shape, one of another commit. `complete` false still
