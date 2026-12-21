@@ -81,8 +81,8 @@ no other access variable, as chug.gy reads them. The endpoint names the
 reaches; the key file is a file of a read-only `spicedb-read` volume,
 optional, because its Deployment is `Recreate` and a pod waiting on a
 missing Secret would take the whole site down; and no volume or variable of
-its pod holds `spicedb-write`. It is no shadow: its Keto URL stays gtr's,
-which tests/keto.py holds.
+its pod holds `spicedb-write`. It is no shadow: its Keto URL is gtr's, and
+nothing here checks it.
 
 THE PROVISION CRONJOBS ARE THE TWO THAT WRITE THE SCHEMA, each suspended,
 labelled for the policies above, with the stand-in image: chuggy's API at the
