@@ -2704,27 +2704,38 @@ pull its worker image through `registry.chug.gy` and take the job.
 ### The orchestrator at chug.chug.gy
 
 chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
-the machine it runs on now, served at `chug.chug.gy`. It is not the
-`chuggy` layer's control plane, and shares nothing with it.
+the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
+not the `chuggy` layer's control plane, and sharing nothing with it. To keep
+the two apart, everything of the orchestrator's is named `chug` and kept in
+files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`
+and `cluster/aks/postgres-setup/chug.{yaml,sql}`. What Terraform makes for
+it is tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
+chug.gy site's `chug-gy-*` are not.
 
 It reads its secrets from the vault itself, by name, as its configuration
 names them (its `secrets` of kind `AzureKeyVault`), signing in as the managed
-identity `chug`, federated with the service account `chug` in the namespace
-`chug`, whose client ID is `CHUG_CLIENT_ID`. That identity holds Key Vault
-Secrets User on each secret `chug_reads` lists in `infra/azure/identities.tf`,
-one role assignment each, and on nothing else, so none of them is in a
-Kubernetes Secret: its database password, the files signing key, the GitHub
-App key, the job identity key, the session key and the web client's secret.
-Each is loaded by an operator before `infra/azure` is next applied, since a
-secret must exist to be granted.
+identity `chuggy-production-chug`, federated with the service account `chug`
+in the namespace `chug`, whose client ID is the output `chug_client_id`. That
+identity holds Key Vault Secrets User on each of its six secrets, one role
+assignment each, and on nothing else, so none of them is in a Kubernetes
+Secret: its database password, the files signing key, the GitHub App key,
+the job identity key, the session key and the web client's secret.
+
+All six are Terraform's resources. The database password is Terraform's
+value too, made as the server administrator's is. The other five are the
+server's own keys, copied from where it ran before: an operator loads each
+value with `az keyvault secret set`, the PEMs as text and the others as
+base64 with content type `application/octet-stream`, which the server
+decodes. Terraform ignores their values and every other attribute, and holds
+only that each exists and who reads it. They were taken over by `import`.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations at each start.
 `chug-database` in `postgres-setup` makes both
-(`cluster/aks/postgres-setup/chug.sql`), and gives the role the vault's `chug-database-password`, the one
-of its secrets External Secrets also reads, into `postgres-setup` alone.
-`postgres_backup` reads it as it reads every database, so the daily backup
-dumps it.
+(`cluster/aks/postgres-setup/chug.sql`), and gives the role the vault's
+`chug-database-password`, the one of its secrets External Secrets also
+reads, into `postgres-setup` alone. `postgres_backup` reads it as it reads
+every database, so the daily backup dumps it.
 
 ### SpiceDB
 

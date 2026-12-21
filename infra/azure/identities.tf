@@ -57,13 +57,6 @@ locals {
       namespace       = "postgres-backup"
       service_account = "postgres-backup"
     }
-    # The orchestrator, chuggy-ai/chuggy, served at chug.chug.gy. It reads
-    # its own secrets from the vault by name, as its configuration names
-    # them, and no other (`chug_reads` below).
-    chug = {
-      namespace       = "chug"
-      service_account = "chug"
-    }
   }
 }
 
@@ -99,7 +92,6 @@ locals {
     "chuggy-github-app-worker-private-key",
     "chug-gy-oidc-session-key",
     "chug-gy-admin-token",
-    "chug-database-password",
     "chuggy-finalizer-credentials-rig-git",
     "chuggy-git-worker-password",
     "chuggy-hosting-source-identity",
@@ -190,32 +182,6 @@ resource "azurerm_role_assignment" "token_minter" {
   scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload["token-minter"].principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# The secrets the orchestrator reads itself, by workload identity, as its
-# configuration names them (chuggy-ai/chuggy's `secrets` of kind
-# AzureKeyVault): it reads these and no other secret, and none of them goes
-# into a Kubernetes Secret but its database password, which External Secrets
-# also reads for the Job that gives it to the role (cluster/aks/postgres-
-# setup/chug.yaml). A secret must exist before it can be granted, as above.
-locals {
-  chug_reads = toset([
-    "chug-database-password",
-    "chug-files-signing-key",
-    "chug-github-app-key",
-    "chug-job-identity-key",
-    "chug-session-key",
-    "chug-web-client-secret",
-  ])
-}
-
-resource "azurerm_role_assignment" "chug" {
-  for_each = local.chug_reads
-
-  scope                = "${azurerm_key_vault.main.id}/secrets/${each.value}"
-  role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_user_assigned_identity.workload["chug"].principal_id
   principal_type       = "ServicePrincipal"
 }
 
