@@ -51,19 +51,19 @@ with no surge; pod security; memory requests, limits and a GOMEMLIMIT under
 the limit that the caches, each sized outright, fit inside; no priority
 class; two replicas each and a PodDisruptionBudget keeping one.
 
-EACH CALLER IN `chuggy` IS LET OUT TO ITS OWN DEPLOYMENT AND NOT THE OTHER,
-folded over every policy in `chuggy` that selects it for egress, the
-release's, gtr's and AKS's alike: a writer, the release's migration Job
-among them, reaches `spicedb` and a reader `spicedb-read`, on 50051 alone,
-and neither reaches the other on any port. A caller no policy isolates for egress reaches everything, and is refused. The
+EACH CALLER IS LET OUT TO ITS OWN DEPLOYMENT AND NOT THE OTHER, folded over
+every policy in its namespace that selects it for egress, the release's,
+gtr's and AKS's alike: a writer, the release's migration Job among them,
+reaches `spicedb` and a reader, the site in `chug-gy` among them,
+`spicedb-read`, on 50051 alone, and neither reaches the other on any port. A caller no policy isolates for egress reaches everything, and is refused. The
 provision pods reach nothing else but the resolver, Keto not at all.
 
 THE FIVE SPICEDB IS THE AUTHORITY OF, AND KETO THE SHADOW, AND NO OTHER
 PROCESS: the API and the access plane, which write, and the scheduler, the
 pool plane and the worker plane, which read, each read under its own prefix.
-No workload outside `spicedb` but those five, the provision CronJobs and the
-release migration Job's schema container sets a `CHUG_` variable ending in
-ACCESS_SHADOW, ACCESS_AUTHORITY or a SPICEDB_ one. Each of the five sets
+No workload outside `spicedb` but those five, the provision CronJobs, the
+release migration Job's schema container and the site sets a `CHUG_` variable
+ending in ACCESS_SHADOW, ACCESS_AUTHORITY or a SPICEDB_ one. Each of the five sets
 `<prefix>ACCESS_AUTHORITY=spicedb` and `<prefix>ACCESS_SHADOW=keto`, so going
 back is a revert, and no `<prefix>SPICEDB_TIMEOUT_MS` or
 `<prefix>KETO_TIMEOUT_MS`, so each bound is chuggy's default. Each holds
@@ -73,6 +73,16 @@ tests/keto.py holds where they point. Its `<prefix>SPICEDB_ENDPOINT` names its r
 Service on the port it publishes, which its folded egress reaches; and its
 `<prefix>SPICEDB_KEY_FILE` is a file of a read-only volume of its role's
 Secret, and no volume or variable of its pod holds the other role's.
+
+THE SITE READS `spicedb-read` AND NOTHING ELSE OF SPICEDB: its `web`
+container sets CHUG_SITE_SPICEDB_ENDPOINT and CHUG_SITE_SPICEDB_KEY_FILE and
+no other access variable, as chug.gy reads them. The endpoint names the
+`spicedb-read` Service on the port it publishes, which its folded egress
+reaches; the key file is a file of a read-only `spicedb-read` volume,
+optional, because its Deployment is `Recreate` and a pod waiting on a
+missing Secret would take the whole site down; and no volume or variable of
+its pod holds `spicedb-write`. It is no shadow: its Keto URL is gtr's, and
+nothing here checks it.
 
 THE PROVISION CRONJOBS ARE THE TWO THAT WRITE THE SCHEMA, each suspended,
 labelled for the policies above, with the stand-in image: chuggy's API at the
@@ -129,6 +139,12 @@ READ = "spicedb-read"
 SERVERS = (WRITE, READ)
 
 CONTROL = "chuggy"
+# The chug.gy site, a reader that is no shadow: (namespace, Deployment), its
+# container and the two variables it reads SpiceDB by.
+SITE = ("chug-gy", "chug-gy")
+SITE_CONTAINER = "web"
+SITE_ENDPOINT = "CHUG_SITE_SPICEDB_ENDPOINT"
+SITE_KEY_FILE = "CHUG_SITE_SPICEDB_KEY_FILE"
 SERVE_LAYER = "spicedb-serve"
 RELEASE_MIGRATE_LAYER = "chuggy-migrate"
 RELEASE_LAYER = "chuggy"
@@ -160,7 +176,7 @@ _spec.loader.exec_module(release_layer)
 CALLERS = {
     WRITE: {(CONTROL, "chuggy-api"), (CONTROL, "chuggy-access-plane"), (CONTROL, release_layer.MIGRATE_JOB)}
     | {(CONTROL, name) for name in PROVISION},
-    READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), ("chug-gy", "chug-gy")},
+    READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), SITE},
 }
 # The long-running processes SpiceDB is the authority of and Keto the shadow:
 # Deployment -> (prefix, the server it calls). The Secret holding each
@@ -743,14 +759,13 @@ control = workloads(CONTROL)
 reaches = {}
 for server in SERVERS:
     for namespace, caller in sorted(CALLERS[server]):
-        if namespace != CONTROL:
+        placed = workloads(namespace)
+        if caller not in placed:
+            refuse(f"the render places no workload {caller} in `{namespace}`, which calls {server}")
             continue
-        if caller not in control:
-            refuse(f"the render places no workload {caller} in `{CONTROL}`, which calls {server}")
-            continue
-        labels, _ = control[caller]
-        reach, blocks = egress_reach(CONTROL, labels, caller)
-        reaches[caller] = reach
+        labels, _ = placed[caller]
+        reach, blocks = egress_reach(namespace, labels, caller)
+        reaches[(namespace, caller)] = reach
         if reach is None:
             continue
         servers = {name: ports for (n, name), ports in reach.items() if n == NAMESPACE}
@@ -780,6 +795,23 @@ def reads_key(container, spec, key_file, secret_name):
         and secret.get("secretName") == secret_name
         and {"key": "key", "path": key_file.name} in (secret.get("items") or [])
     )
+
+
+def holds_other(name, spec, other):
+    """Refuse each volume or variable of SPEC's pod holding the Secret OTHER."""
+    for volume in spec.get("volumes") or []:
+        held = [(volume.get("secret") or {}).get("secretName")] + [
+            (source.get("secret") or {}).get("name") for source in (volume.get("projected") or {}).get("sources") or []
+        ]
+        if other in held:
+            refuse(f"{name} mounts {other}, the key of the server it does not call")
+    for each in containers(spec):
+        for entry in each.get("env") or []:
+            if ((entry.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") == other:
+                refuse(f"{name}/{each['name']} takes {other}, the key of the server it does not call, as {entry['name']}")
+        for source in each.get("envFrom") or []:
+            if (source.get("secretRef") or {}).get("name") == other:
+                refuse(f"{name}/{each['name']} takes {other} whole, the key of the server it does not call")
 
 
 def runs(container, root):
@@ -891,7 +923,10 @@ for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS}
         for container in containers(spec):
             if container is schema_init:
                 continue
+            site = (namespace, name) == SITE and any(c is container for c in spec.get("containers") or []) and container["name"] == SITE_CONTAINER
             for entry in container.get("env") or []:
+                if site and entry["name"] in (SITE_ENDPOINT, SITE_KEY_FILE):
+                    continue
                 if ACCESS_VARIABLE.fullmatch(entry["name"]):
                     refuse(f"{name}/{container['name']} in `{namespace}` sets {entry['name']}, and only {sorted(SHADOWS)} and the schema's writers call SpiceDB")
 
@@ -931,7 +966,7 @@ for name, (prefix, server) in sorted(SHADOWS.items()):
         port = None
     if target.hostname != f"{server}.{NAMESPACE}.svc.cluster.local" or port != published:
         refuse(f"{name}'s {prefix}SPICEDB_ENDPOINT {endpoint!r} is not the {server} Service on {published}")
-    reach = reaches.get(name) or {}
+    reach = reaches.get((CONTROL, name)) or {}
     if ("TCP", port) not in reach.get((NAMESPACE, server), set()):
         refuse(f"{name}'s {prefix}SPICEDB_ENDPOINT reaches {server} on {port}, which its egress does not let it out to")
     key_variable = f"{prefix}SPICEDB_KEY_FILE"
@@ -946,20 +981,40 @@ for name, (prefix, server) in sorted(SHADOWS.items()):
         or {"key": "key", "path": key_file.name} not in (secret.get("items") or [])
     ):
         refuse(f"{name}'s {key_variable} {env.get(key_variable)!r} is not the key of a read-only {KEYS[server]} volume its pod mounts")
-    other = next(KEYS[s] for s in SERVERS if s != server)
-    for volume in volumes.values():
-        held = [(volume.get("secret") or {}).get("secretName")] + [
-            (source.get("secret") or {}).get("name") for source in (volume.get("projected") or {}).get("sources") or []
-        ]
-        if other in held:
-            refuse(f"{name} mounts {other}, the key of the server it does not call")
-    for each in containers(spec):
-        for entry in each.get("env") or []:
-            if ((entry.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") == other:
-                refuse(f"{name}/{each['name']} takes {other}, the key of the server it does not call, as {entry['name']}")
-        for source in each.get("envFrom") or []:
-            if (source.get("secretRef") or {}).get("name") == other:
-                refuse(f"{name}/{each['name']} takes {other} whole, the key of the server it does not call")
+    holds_other(name, spec, next(KEYS[s] for s in SERVERS if s != server))
+
+# ------------------------------------------------------------- the site ----
+
+site_namespace, site_name = SITE
+site_deployment = of("Deployment", site_namespace).get(site_name)
+if site_deployment is None:
+    refuse(f"the render places no Deployment {site_name} in `{site_namespace}`, which reads {READ}")
+else:
+    _, spec = pod_spec(site_deployment)
+    container = next((c for c in spec.get("containers") or [] if c["name"] == SITE_CONTAINER), {})
+    entries = [e for e in container.get("env") or [] if e["name"] in (SITE_ENDPOINT, SITE_KEY_FILE)]
+    env = {e["name"]: e.get("value") for e in entries}
+    if len(env) != len(entries) or any("valueFrom" in e for e in entries):
+        refuse(f"{site_name}/{SITE_CONTAINER} names a SpiceDB variable twice, or takes one from an object")
+    published = ((services.get(READ) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
+    endpoint = env.get(SITE_ENDPOINT) or ""
+    target = urlsplit(f"//{endpoint}")
+    try:
+        port = target.port
+    except ValueError:
+        port = None
+    if target.hostname != f"{READ}.{NAMESPACE}.svc.cluster.local" or port != published:
+        refuse(f"{site_name}'s {SITE_ENDPOINT} {endpoint!r} is not the {READ} Service on {published}")
+    if ("TCP", port) not in (reaches.get(SITE) or {}).get((NAMESPACE, READ), set()):
+        refuse(f"{site_name}'s {SITE_ENDPOINT} reaches {READ} on {port}, which its egress does not let it out to")
+    if not reads_key(container, spec, env.get(SITE_KEY_FILE), KEYS[READ]):
+        refuse(f"{site_name}'s {SITE_KEY_FILE} {env.get(SITE_KEY_FILE)!r} is not the key of a read-only {KEYS[READ]} volume")
+    elif not any(
+        (v.get("secret") or {}).get("secretName") == KEYS[READ] and v["secret"].get("optional") is True
+        for v in spec.get("volumes") or []
+    ):
+        refuse(f"{site_name}'s {KEYS[READ]} volume is not optional, so a missing Secret holds its `Recreate` rollout, and the whole site, down")
+    holds_other(site_name, spec, KEYS[WRITE])
 
 for failure in failures:
     print(failure, file=sys.stderr)
@@ -968,5 +1023,5 @@ if failures:
 print(
     f"spicedb: {len(pods)} workloads in {NAMESPACE}, {connections} connections, "
     f"{WRITE}:{GRPC} from {len(CALLERS[WRITE])} callers and {READ}:{GRPC} from {len(CALLERS[READ])}, "
-    f"{len(SHADOWS)} processes with SpiceDB the authority and Keto the shadow, held"
+    f"{len(SHADOWS)} processes with SpiceDB the authority and Keto the shadow, and the site reading, held"
 )

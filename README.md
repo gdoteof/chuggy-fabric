@@ -1660,7 +1660,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `spicedb-app-password` | `spicedb`, `postgres-setup` | `spicedb` | `app-password` |
 | `spicedb-read-password` | `spicedb`, `postgres-setup` | `spicedb` | `read-password` |
 | `spicedb-write-key` | `spicedb`, `chuggy` | `spicedb-write` | `key` |
-| `spicedb-read-key` | `spicedb`, `chuggy` | `spicedb-read` | `key` |
+| `spicedb-read-key` | `spicedb`, `chuggy`, `chug-gy` | `spicedb-read` | `key` |
 | `chuggy-hosting-source-identity` | `chuggy-build` | `chuggy-hosting-source` | `identity` |
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 
@@ -1702,7 +1702,7 @@ reads it from the vault itself.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
-its callers in `chuggy` ([SpiceDB](#spicedb)).
+its callers in `chuggy` and `chug-gy` ([SpiceDB](#spicedb)).
 `spicedb` carries the passwords of the three roles on database
 `spicedb`: `spicedb_owner`, which runs SpiceDB's migrations,
 `spicedb_app_login`, which its read-write deployment serves as, and
@@ -1713,7 +1713,8 @@ without the DSNs. `spicedb-write` and `spicedb-read` are the two
 deployments' preshared keys, one each, and also land in `chuggy`: the
 API, the access plane, the release's migration Job and the provision Jobs
 there read `spicedb-write`, and
-the scheduler, the pool plane and the worker plane `spicedb-read`. An operator loads all five as
+the scheduler, the pool plane and the worker plane `spicedb-read`.
+`spicedb-read` lands in `chug-gy` too, for the site. An operator loads all five as
 [Bootstrap](#bootstrap) says.
 
 `chuggy-identity-keys` holds the keys the worker plane signs a job's
@@ -2766,6 +2767,18 @@ other three. Going back to Keto is a revert of that file.
 | `chuggy-pool-plane` | `CHUG_POOL_PLANE_` | `spicedb-read` | `spicedb-read` |
 | `chuggy-worker-plane` | `CHUG_WORKER_PLANE_` | `spicedb-read` | `spicedb-read` |
 
+**The chug.gy site is a reader beside the scheduler, the pool plane and the
+worker plane**, and no shadow. Its AKS patch in
+`cluster/aks/chug-gy/kustomization.yaml` gives its `web` container
+`CHUG_SITE_SPICEDB_ENDPOINT`, `spicedb-read`'s Service on 50051, and
+`CHUG_SITE_SPICEDB_KEY_FILE`, the key in `spicedb-read` as a file of a
+read-only volume at `/var/run/chug-gy/spicedb/key`. The volume is optional,
+because the Deployment is `Recreate` and a pod waiting on a missing Secret
+would take the site down; without the key a site that reads it serves no
+admin page. Until kasofsk/chug.gy reads them, the site asks Keto as
+[chug.gy's admin sign-in](#chuggys-admin-sign-in) says, and its Keto URL and
+egress stay.
+
 Checks, listings, claims, erasure, and the API's and the access plane's
 readiness are SpiceDB's. Each write goes to SpiceDB, then to Keto, and each
 check asks Keto beside SpiceDB without handing a caller Keto's answer; each
@@ -2830,7 +2843,8 @@ the provision Jobs in `chuggy`; `spicedb-read` the scheduler, the pool plane
 and the worker plane in `chuggy` and the site in `chug-gy`; both admit
 Prometheus on 9090, and reach DNS and the server alone. Each caller in
 `chuggy` is let out to the one it calls, on 50051, by
-`cluster/aks/chuggy-apps/spicedb.yaml`, and the provision Jobs to nothing
+`cluster/aks/chuggy-apps/spicedb.yaml`, the site by
+`cluster/aks/chug-gy/spicedb.yaml`, and the provision Jobs to nothing
 else but DNS. The four pods hold at most 112 of the server's connections.
 `tests/spicedb.py` holds all of this.
 
@@ -2917,7 +2931,8 @@ starts, so then restart the deployment that accepts it:
 chuggy processes also read their key only at start, so restart those of the
 same role too: `chuggy-api` and `chuggy-access-plane` for `spicedb-write`,
 `chuggy-scheduler`, `chuggy-pool-plane` and `chuggy-worker-plane` for
-`spicedb-read`. Between the two restarts that role's checks fail. A
+`spicedb-read`, and for `spicedb-read` the site, which reads its key at
+start too: `kubectl -n chug-gy rollout restart deployment/chug-gy`. Between the two restarts that role's checks fail. A
 provision Job and a release's migration Job read the key when they start. A
 role's password is rotated as Ory's are: set the vault value, let both
 Secrets refresh, delete the Job `spicedb-database` so it sets the password
