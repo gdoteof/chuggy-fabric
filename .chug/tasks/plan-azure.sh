@@ -88,7 +88,7 @@ rm -rf "$handoff"
 sh "$tasks/applier-apart.sh" azure "$main_commit"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/ticket" "$work/main" "$work/source" "$work/tools"
+mkdir "$work/ticket" "$work/main" "$work/source" "$work/tools" "$work/providers"
 git archive "$ticket_commit" infra/azure | tar -x -C "$work/ticket"
 git archive "$main_commit" infra/azure | tar -x -C "$work/main"
 
@@ -111,7 +111,8 @@ esac
 SOURCE_DIR="$work/source"
 WORK_DIR="$work"
 TOOLS_DIR="$work/tools"
-export TOOLS_DIR
+PROVIDERS_DIR="$work/providers"
+export TOOLS_DIR PROVIDERS_DIR
 python3 -I "$applier/fetch-terraform.py"
 
 python3 -I "$tasks/plan-azure.py" request "$work/token-request"

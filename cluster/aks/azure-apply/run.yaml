@@ -23,8 +23,8 @@
 # what was approved at the commit (approvals.py), and always succeeds.
 #
 # THE LIMITS ARE ESTIMATES (README.md, "Applying `infra/azure` after a
-# merge"). `init` writes the providers into the memory volume from `plan`,
-# whose limit is charged with them.
+# merge"). `init` unpacks the providers onto the disk volume `providers`, which
+# no secret is on, from `plan`, and `apply` runs them from there.
 #
 # RESTRICTED. Every step runs as a user, with no capability, on a read-only
 # root: the namespace's pod security enforces it (platform.yaml).
@@ -64,6 +64,8 @@ spec:
         medium: Memory
         sizeLimit: 512Mi
     - name: tools
+      emptyDir: {}
+    - name: providers
       emptyDir: {}
     - name: tmp
       emptyDir: {}
@@ -139,6 +141,7 @@ spec:
         - { name: SOURCE_DIR, value: /apply/source }
         - { name: WORK_DIR, value: /apply/work }
         - { name: TOOLS_DIR, value: /tools }
+        - { name: PROVIDERS_DIR, value: /providers }
         - { name: ARM_SUBSCRIPTION_ID, value: "${SUBSCRIPTION_ID}" }
       securityContext:
         runAsNonRoot: true
@@ -150,14 +153,16 @@ spec:
         readOnlyRootFilesystem: true
         seccompProfile: { type: RuntimeDefault }
       computeResources:
-        # Terraform's own use, an estimate of 1Gi, and the providers `init`
-        # writes into the memory volume, about 300 MB.
+        # Terraform's own use, an estimate of 1Gi, and what the memory volume
+        # holds beside the checkout: each provider's archive while init
+        # unpacks it, up to about 60 MB, and the plan.
         requests: { cpu: 250m, memory: 384Mi }
         limits: { memory: 1344Mi }
       volumeMounts:
         - { name: scripts, mountPath: /scripts, readOnly: true }
         - { name: apply, mountPath: /apply }
         - { name: tools, mountPath: /tools, readOnly: true }
+        - { name: providers, mountPath: /providers }
     - name: approvals
       image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
       imagePullPolicy: IfNotPresent
@@ -211,6 +216,7 @@ spec:
         - { name: SOURCE_DIR, value: /apply/source }
         - { name: WORK_DIR, value: /apply/work }
         - { name: TOOLS_DIR, value: /tools }
+        - { name: PROVIDERS_DIR, value: /providers }
         - { name: ARM_SUBSCRIPTION_ID, value: "${SUBSCRIPTION_ID}" }
       securityContext:
         runAsNonRoot: true
@@ -229,6 +235,7 @@ spec:
         - { name: scripts, mountPath: /scripts, readOnly: true }
         - { name: apply, mountPath: /apply }
         - { name: tools, mountPath: /tools, readOnly: true }
+        - { name: providers, mountPath: /providers, readOnly: true }
     - name: render
       image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
       imagePullPolicy: IfNotPresent
