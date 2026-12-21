@@ -94,6 +94,7 @@ locals {
     "chug-gy-admin-token",
     "chuggy-finalizer-credentials-rig-git",
     "chuggy-git-worker-password",
+    "chuggy-hosting-source-identity",
     "chuggy-api-idempotency-keying",
     "chuggy-github-app-portal-client-client-secret",
     "chuggy-identity-keys-key-1",
