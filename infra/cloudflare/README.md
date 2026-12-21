@@ -4,21 +4,25 @@ The Cloudflare API tokens chuggy's workloads use, each scoped to what it does.
 The Chuggy account's are declared here, so a plan shows what a token may do
 before it exists, and each one's credential goes from Cloudflare into
 infra/azure's Key Vault in the same apply, and nobody reads it on the way. The
-company account's are not declared here yet: they are made by that account's
-token administrator, and the table says where each one's credential is.
+company account's two were made before they were governed here, so each is
+imported (below), and the table says where each one's credential is.
 
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Account Analytics Read, on the account; no zone and no R2 | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
-| `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, not here |
+| `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
+| `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `chuggy-cutover` | Zone Read and DNS Write on chug.gy and vteng.io alone, and Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
 backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
 Scripts Write and Account Settings Write with probe tokens. The token
-administrator could make one that may, and a plan here would show it.
+administrator could make one that may, and a plan here would show it. In the
+company account, where the backup bucket moves, no token holds a group named
+`Workers R2 ... Write` but Workers R2 Storage Bucket Item Write, which is a
+bucket's objects alone; `tests/cloudflare-tokens.py` holds that.
 
 A token restricted to the egress address is of no use anywhere else: R2
 refuses it, S3 API included. The egress address is infra/azure's
@@ -34,6 +38,8 @@ its hour:
       --name cloudflare-token-admin --query value --output tsv) \
     TF_VAR_personal_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin-personal --query value --output tsv) \
+    TF_VAR_company_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-admin-company --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
     kubectl --context chuggy-production annotate --overwrite \
@@ -75,10 +81,11 @@ plan that changed it could lock it out.
 
 ## The second account
 
-chug.gy and vteng.io, and both tunnels, are not in the Chuggy account but in
-a second one, which the token administrator above cannot reach. That account
-has its own administrator, made once in the dashboard and held in the Key
-Vault as `cloudflare-token-admin-personal`, bounded as the first is: Account
+vteng.io and the first tunnel are not in the Chuggy account but in a second
+one, which the token administrator above cannot reach; chug.gy moved from it
+to the company account (below). That account has its own administrator, made
+once in the dashboard and held in the Key Vault as
+`cloudflare-token-admin-personal`, bounded as the first is: Account
 API Tokens Write on that account alone, from the operators' addresses and the
 cluster's egress address, and it and its secret expire 2027-12-11. It is
 given to Terraform as `TF_VAR_personal_token_admin` (the `personal`
@@ -89,8 +96,24 @@ here may change are given by ID (`cutover_zones`). Only the names and the
 IDs' form are checked here; an ID of the wrong zone shows when
 `cloudflare.py` finds no zone.
 
-`admit-operators.sh` sets both administrators' filters, so every plan here,
-which reads through both, works again once it has run.
+## The company account
+
+The company account holds chug.gy, its tunnel, chuggy's mail, and the R2
+bucket the Postgres backups move into. Its administrator, made once in the
+dashboard and held in the Key Vault as `cloudflare-token-admin-company`, is
+bounded as the others are: Account API Tokens Write on that account alone,
+from the operators' addresses and the cluster's egress address, and it
+expires 2027-12-20. It is given to Terraform as `TF_VAR_company_token_admin`
+(the `company` provider), and it too sees the one account it administers, so
+that account is named in no file here.
+
+Its two tokens, `claude-sessions` and `kratos-courier`, predate this
+Terraform, and `company.tf` imports each by its ID; once imported, each is
+updated in place and keeps its value. A token the administrator makes outside
+Terraform is in no plan here, so no plan shows what it may do.
+
+`admit-operators.sh` sets the three administrators' filters, so every plan
+here, which reads through all three, works again once it has run.
 
 ## When an operator's address changes
 
@@ -101,7 +124,7 @@ and then:
 
     ./admit-operators.sh
 
-It sets both administrators' filters to the addresses the AKS API admits,
+It sets the three administrators' filters to the addresses the AKS API admits,
 sending the requests from pods in the cluster (`admit-operators.py`), which
 the filters admit whatever the operator's address. It makes its own
 kubeconfig from Azure and refuses to go on unless its server is the AKS
@@ -113,8 +136,10 @@ When it is the cluster's egress address that has changed, and this machine's
 is still admitted, `./admit-operators.sh --from-here` sends the same request
 from here.
 
-Then apply this directory, which admits the new address to `claude-sessions`
-(and, for a new egress address, to the backup's token).
+Then apply this directory, which admits the new address to both
+`claude-sessions` tokens, the Chuggy account's and the company's, and to
+`kratos-courier` (and, for a new egress address, to `kratos-courier`, the
+backup's token and the Hosting API's token, as well).
 
 ## Running it
 
@@ -128,16 +153,20 @@ command that needs it, and not left in the shell:
       --name cloudflare-token-admin --query value --output tsv) \
     TF_VAR_personal_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin-personal --query value --output tsv) \
+    TF_VAR_company_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-admin-company --query value --output tsv) \
       terraform plan -var-file=environments/production.tfvars -out="$XDG_RUNTIME_DIR/plan.tfplan"
 
-The plan file holds the second administrator's value, as every plan file
-holds its variables: write it to a tmpfs such as `$XDG_RUNTIME_DIR` rather
-than this directory, and delete it once it is applied or abandoned.
+The plan file holds the second and the company administrators' values, as
+every plan file holds its variables: write it to a tmpfs such as
+`$XDG_RUNTIME_DIR` rather than this directory, and delete it once it is
+applied or abandoned.
 
 It reads infra/azure's Key Vault and egress address by name, so infra/azure
 is applied first, and the account's ID is looked up by name, so it is in no
 file here. infra/azure grants External Secrets read on each credential
 (`external_secrets_reads`), once it exists.
 
-The state, beside infra/azure's, holds each token's value, as infra/azure's
-holds the Postgres administrator's password.
+The state, beside infra/azure's, holds the value of each token made here, as
+infra/azure's holds the Postgres administrator's password; an imported token's
+value is not in it.
