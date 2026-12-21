@@ -8,9 +8,11 @@
 # name each provider reads its token from. An account added here adds its
 # reader and its key, and what reads the object changes with neither.
 locals {
-  # Everything a plan here refreshes: every resource is a token or a Key Vault
-  # secret, so Cloudflare's part is the account's tokens. A resource of a new
-  # kind adds the Read of its kind.
+  # Everything a plan here refreshes through an administrator's provider: each
+  # resource made through one is a token or a Key Vault secret, so Cloudflare's
+  # part is each account's tokens. chug.tf's record is made through
+  # cloudflare.company_dns, which is no administrator and has no reader here.
+  # A resource of a new kind made through an administrator adds its Read.
   reader_permissions = ["Account API Tokens Read"]
 }
 

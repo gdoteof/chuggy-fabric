@@ -46,7 +46,8 @@ a template's included, names `API Tokens Write` or `API Tokens Edit`, and
 none that holds a template names `API Tokens`, which this cannot resolve.
 
 WHAT IT CANNOT SEE: that a group of a name it reads exists, does what its
-name says, and lets the reader refresh everything a plan here refreshes.
+name says, and lets the reader refresh everything a plan here refreshes
+through its account's administrator.
 That is the plan's to show.
 
 THE CASES, (a) to (m), each on a copy of the layer, after the tree, each
