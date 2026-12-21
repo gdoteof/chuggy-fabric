@@ -11,7 +11,9 @@ OR `after` VALUE: a plan holds secrets, and the run's log is not where they go.
 
 The whole plan is refused when it is not a JSON object, has `errored` true or
 `complete` false, any resource change has a `module_address`, or an output that
-cluster/aks/settings.py reads is missing from `planned_values.outputs`.
+cluster/aks/settings.py reads is missing from `planned_values.outputs`. That
+file is read as data and never run, because it is among what a run applies
+(settings_outputs), and one that cannot be read so refuses the plan.
 
 Each managed resource change is then decided by the first rule that fits it:
 
@@ -29,7 +31,7 @@ Data sources are not changes and are ignored. tests/azure-apply-guard.py pins
 both lists and every rule.
 """
 
-import importlib.util
+import ast
 import json
 import re
 import sys
@@ -83,12 +85,34 @@ def effect(actions):
 
 
 def settings_outputs():
-    """The outputs cluster/aks/settings.py renders the cluster's settings from."""
+    """The outputs cluster/aks/settings.py renders the cluster's settings from.
+
+    READ AS DATA, NEVER RUN. settings.py is among what a run applies, a file
+    the source `fabric-azure` keeps, so running it would let what the guard
+    judges decide the guard's verdict. Its one top-level `SETTINGS = {...}` is
+    parsed and evaluated as a literal; nothing in the file is imported,
+    executed or run. A ValueError where SETTINGS is assigned anything but once,
+    or is not a literal dict of str to str."""
     path = Path(__file__).resolve().parent.parent / "settings.py"
-    spec = importlib.util.spec_from_file_location("settings", path)
-    settings = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(settings)
-    return frozenset(settings.SETTINGS.values())
+    tree = ast.parse(path.read_text(), filename=str(path))
+    assigned = [
+        node for node in tree.body
+        if (isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "SETTINGS" for t in node.targets))
+        or (isinstance(node, (ast.AnnAssign, ast.AugAssign))
+            and isinstance(node.target, ast.Name) and node.target.id == "SETTINGS")
+    ]
+    if len(assigned) != 1:
+        raise ValueError(f"SETTINGS is assigned {len(assigned)} times, not once")
+    node = assigned[0]
+    if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+        raise ValueError("SETTINGS is not assigned alone")
+    settings = ast.literal_eval(node.value)
+    if not isinstance(settings, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in settings.items()
+    ):
+        raise ValueError("SETTINGS is not a dict of str to str")
+    return frozenset(settings.values())
 
 
 def _resource(address):
@@ -184,7 +208,12 @@ def main(argv):
     except (OSError, ValueError) as error:
         print(f"refused: plan: cannot be read as JSON: {type(error).__name__}")
         return 1
-    found = refusals(plan, settings_outputs(), frozenset())
+    try:
+        outputs = settings_outputs()
+    except Exception as error:
+        print(f"refused: settings.py: cannot be read as data: {type(error).__name__}")
+        return 1
+    found = refusals(plan, outputs, frozenset())
     for refusal in found:
         print(_line(*refusal))
     if found:

@@ -487,7 +487,7 @@
         # bars named by every bucket its family's bounds give it.
         ticket-timings-dashboard = import ./tests/ticket-timings-dashboard.nix { inherit pkgs; };
 
-        # The evaluator command a Chuggy ticket runs, and the only check that
+        # The first command of a Chuggy ticket's checks, and the only check that
         # reads .chug/tasks/ci.sh.
         chug-ci = chugCi;
 
@@ -543,6 +543,11 @@
         # the ticket's tree could reach past its resources, and summarised
         # without a value; and the catalog's workloads and plan for it.
         plan-azure = import ./tests/plan-azure.nix { inherit pkgs; };
+
+        # And who may change it: infra/azure on the plan `azure` alone, and
+        # never in one ticket with what applies it, by main's
+        # applier-apart.sh in each ticket's checks and in plan-azure.sh.
+        applier-apart = import ./tests/applier-apart.nix { inherit pkgs; };
 
         # And the layer its run stands in: one identity alone in its
         # namespace, which may patch azure-settings and nothing else, reaching

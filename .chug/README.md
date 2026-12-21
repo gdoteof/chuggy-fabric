@@ -2,10 +2,10 @@
 
 `.chug/configurations/chuggy-fabric.json` is what chuggy works a ticket here
 under. An agent builds the change from `.chug/prompts/work.md`.
-`.chug/tasks/ci.sh` checks it, and a reviewer judges it by
-`.chug/tasks/review-change.md`, from `.chug/prompts/review.md`. Then, by
-default, a person approves it before it merges, because `main` is live and the
-merge is the deployment.
+`.chug/tasks/ci.sh` checks it, beside `main`'s `.chug/tasks/applier-apart.sh`,
+and a reviewer judges it by `.chug/tasks/review-change.md`, from
+`.chug/prompts/review.md`. Then, by default, a person approves it before it
+merges, because `main` is live and the merge is the deployment.
 
 A ticket lands only at a commit that holds `main`'s tip. If `main` moves while
 the ticket waits, the checks and the approval run again, and the review runs

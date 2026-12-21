@@ -25,12 +25,18 @@ and (d), each refused and its neighbour planned, the address bound in code
 points and not bytes.
 
 THE CATALOG (`catalog:` cases): `plan-azure`, `approval-azure`, the `azure`
-plan's stages in order, `approved` the default, and the output.
+plan's stages in order, its checks `ci-azure`, `approved` the default, and the
+output; and `ci-azure` held to `ci` but for its commands, its last running
+main's applier-apart.sh in mode `azure`, and no other plan running it.
 
 THE RUN (`run:` cases): the catalog's own command, under `sh -eu`, in a clone
 whose `origin main` is a commit of this tree's files, with `curl`, `timeout`
 and Terraform (put in place by a `fetch-terraform.py` of that commit) faked.
-The ticket's own plan-azure.sh is never what runs; init, plan and show take
+`sh` is a link to dash first on PATH, as /bin/sh is in the image a job runs
+in. The ticket's own plan-azure.sh and applier-apart.sh never run, and with
+both changed, init, plan and show still do; a ticket changing guard.py and
+infra/azure together is refused by main's applier-apart.sh before Terraform is
+called or azure-plan written. Init, plan and show take
 the flags the header names, from a directory outside the checkout holding
 main's lock; Terraform's environment; the subscription read from a token
 exchange that puts no token on a command line; nothing printed holding a
@@ -389,7 +395,7 @@ check(name, isinstance(approval.get("instructions"), str) and approval["instruct
 
 name = "catalog: the azure plan"
 check(name, catalog["plans"].get("azure") == [
-    {"name": "checks", "evaluators": ["ci"]},
+    {"name": "checks", "evaluators": ["ci-azure"]},
     {"name": "review", "evaluators": ["review"]},
     {"name": "plan", "evaluators": ["plan-azure"]},
     {"name": "approval", "evaluators": ["approval-azure"]},
@@ -397,6 +403,18 @@ check(name, catalog["plans"].get("azure") == [
 check(name, catalog["defaults"]["evaluation"] == "approved", "approved is not the default")
 check(name, {"name": "Azure plan", "path": "azure-plan/plan.md", "renderer": "Markdown",
              "mediaType": "text/markdown"} in catalog.get("outputs", []), f"outputs: {catalog.get('outputs')}")
+
+name = "catalog: ci-azure"
+ci, ci_azure = workloads.get("ci", {}), workloads.get("ci-azure", {})
+check(name, {k: v for k, v in ci_azure.items() if k != "commands"}
+      == {k: v for k, v in ci.items() if k != "commands"} and ci_azure, "is not ci but for its commands")
+azure_commands = ci_azure.get("commands", [])
+check(name, azure_commands and azure_commands[-1].endswith('applier-apart.sh" azure "$main"')
+      and "origin main" in azure_commands[-1] and "git archive" in azure_commands[-1],
+      f"commands: {azure_commands}")
+check(name, [p for p, stages in catalog["plans"].items()
+             if any("ci-azure" in s.get("evaluators", []) for s in stages)] == ["azure"],
+      "a plan but azure runs ci-azure")
 
 
 # THE RUN.
@@ -407,6 +425,7 @@ SUBSCRIPTION = "33333333-3333-3333-3333-333333333333"
 SHELL = shutil.which("dash") or "sh"
 FAKES = WORK / "fakes"
 FAKES.mkdir()
+(FAKES / "sh").symlink_to(SHELL)
 LOG = WORK / "calls.jsonl"
 CONFIG = WORK / "config.json"
 
@@ -494,6 +513,7 @@ def git(where, *arguments):
 
 ORIGIN = WORK / "origin"
 for relative in ("infra/azure", ".chug/tasks/plan-azure.sh", ".chug/tasks/plan-azure.py",
+                 ".chug/tasks/applier-apart.sh",
                  ".chug/configurations/chuggy-fabric.json",
                  "cluster/aks/azure-apply/guard.py", "cluster/aks/azure-apply/environment.sh"):
     source, target = ROOT / relative, ORIGIN / relative
@@ -507,17 +527,25 @@ MAIN = git(ORIGIN, "rev-parse", "HEAD")
 COMMAND = commands[0] if commands else "false"
 
 
-def clone(name, *changes):
+STUB = "echo \"the ticket's script ran\"\nexit 0\n"
+
+
+def clone(name, *changes, stubs=(), touch=()):
     """A checkout of a ticket on main: each change applied to its infra/azure,
-    and its own plan-azure.sh one that must never run."""
+    each of `stubs` under .chug/tasks replaced by a script that must never run,
+    and each of `touch` given a line."""
     checkout = WORK / "checkouts" / name
     subprocess.run(["git", "clone", "-q", str(ORIGIN), str(checkout)], env=GIT_ENV, check=True)
     git(checkout, "checkout", "-q", "-b", "ticket")
     for change in changes:
         change(checkout / "infra/azure")
-    (checkout / ".chug/tasks/plan-azure.sh").write_text("echo the ticket's script ran\nexit 1\n")
+    for stub in stubs:
+        (checkout / ".chug/tasks" / stub).write_text(STUB)
+    for relative in touch:
+        with open(checkout / relative, "a") as file:
+            file.write("# the ticket's\n")
     git(checkout, "add", "-A", "--force")
-    git(checkout, "commit", "-q", "-m", "ticket")
+    git(checkout, "commit", "-q", "--allow-empty", "-m", "ticket")
     return checkout
 
 
@@ -554,7 +582,6 @@ name = "run: a plan"
 checkout = clone(name, PLANNED["tree: a ticket's own lock and backend file"], PLANNED["tree: a resource changed"])
 status, printed, calls = run(checkout)
 check(name, status == 0, f"exit {status}: {printed}")
-check(name, "the ticket's script ran" not in printed, "the ticket's plan-azure.sh ran")
 check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"],
       f"terraform ran {[c['argv'] for c in terraform(calls)]}")
 if [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"]:
@@ -611,6 +638,23 @@ name = "run: a stale azure-plan is replaced"
 status, printed, calls = run(checkout, plan=0)
 check(name, status == 0 and sorted(p.name for p in (checkout / "azure-plan").iterdir()) == ["changes.json", "plan.md"]
       and "stale" not in (handed(checkout, "plan.md") or "stale"), f"exit {status}: {printed}")
+
+name = "run: the ticket's own scripts never run"
+checkout = clone(name, stubs=("plan-azure.sh", "applier-apart.sh"))
+status, printed, calls = run(checkout)
+check(name, status == 0, f"exit {status}: {printed}")
+check(name, "the ticket's script ran" not in printed, "the ticket's plan-azure.sh or applier-apart.sh ran")
+check(name, "applier-apart: clean on mode azure" in printed, f"main's applier-apart.sh did not run: {printed}")
+check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"],
+      f"terraform ran {[c['argv'] for c in terraform(calls)]}")
+
+name = "run: the guard and infra/azure together"
+checkout = clone(name, PLANNED["tree: a resource changed"], touch=("cluster/aks/azure-apply/guard.py",))
+status, printed, calls = run(checkout)
+check(name, status != 0, f"exit {status}")
+check(name, "applier-apart: this change touches both" in printed, f"printed: {printed}")
+check(name, not terraform(calls) and not calls, f"it ran {[c['program'] for c in calls]}")
+check(name, not (checkout / "azure-plan").exists(), "azure-plan was written")
 
 for name, change in (("run: a refused tree", REFUSED["tree: (a) a data block added"]),
                      ("run: a committed .terraform", REFUSED["tree: (c) a .terraform directory"])):
