@@ -9,7 +9,8 @@
 # cluster/chuggy/chuggy-pool-plane.yaml names it. The kubelet's gRPC probes
 # need no element: Cilium admits the node's own traffic to its pods. Each
 # caller in `chuggy` is let out to the one it calls by
-# ../chuggy-apps/spicedb.yaml; admitting one here makes no call.
+# ../chuggy-apps/spicedb.yaml, and the site by ../chug-gy/spicedb.yaml;
+# admitting one here makes no call.
 #
 # Out, from every pod here, the migration Job's included: the resolver, and
 # 5432 outside the cluster's pod and service ranges (infra/azure/aks.tf),

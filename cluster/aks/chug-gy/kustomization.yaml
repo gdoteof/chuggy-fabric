@@ -1,6 +1,7 @@
 # What the `chug-gy` layer applies on AKS: gtr's cluster/chug-gy/, its images
-# under the Container Registry and its claim on `managed-csi-zrs`, and
-# Traefik's read of this namespace's Secrets. Its hosts are gtr's, `chug.gy`
+# under the Container Registry and its claim on `managed-csi-zrs`,
+# Traefik's read of this namespace's Secrets, and the site's reads of
+# SpiceDB, below. Its hosts are gtr's, `chug.gy`
 # and `www.chug.gy`, and ../tunnel/config.yaml routes them.
 #
 # ITS IMAGES ARE THE DIGESTS gtr's FILE NAMES, built here for both platforms
@@ -25,11 +26,20 @@
 # discovery document names, which here is auth.chug.gy, and its client,
 # `chuggy-chug-gy`, is in the Hydra the cutover restores here
 # (cutover/README.md).
+#
+# ITS READS OF SpiceDB GO TO `spicedb-read`, over gRPC, with the key in
+# `spicedb-read` as a file of a read-only volume. The volume is optional, as
+# the admin and sign-in volumes are, because the Deployment is `Recreate` and
+# a pod waiting on a missing Secret would take the whole site down. Its way
+# out is ./spicedb.yaml, beside gtr's policy, which keeps the resolver, Hydra
+# and Keto; its Keto URL stays too, until the site no longer reads it.
+# README.md, "SpiceDB", says so.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../chug-gy
   - traefik.yaml
+  - spicedb.yaml
 components:
   - ../components/registry
   - ../components/azure-disk-zrs
@@ -45,3 +55,15 @@ patches:
               - name: web
                 env:
                   - { name: CHUG_SITE_OIDC_ISSUER, value: "https://auth.chug.gy" }
+                  - { name: CHUG_SITE_SPICEDB_ENDPOINT, value: "spicedb-read.spicedb.svc.cluster.local:50051" }
+                  - { name: CHUG_SITE_SPICEDB_KEY_FILE, value: /var/run/chug-gy/spicedb/key }
+                volumeMounts:
+                  - { name: spicedb-key, mountPath: /var/run/chug-gy/spicedb, readOnly: true }
+            volumes:
+              - name: spicedb-key
+                secret:
+                  secretName: spicedb-read
+                  defaultMode: 0444
+                  optional: true
+                  items:
+                    - { key: key, path: key }
