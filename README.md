@@ -1973,9 +1973,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **local-path.** As Storage above. `managed-csi` is AKS's.
 - **cloudflared.** gtr runs it as a NixOS service. `tunnel` runs two
   connectors, one per tunnel, as a tunnel proxies only its own Cloudflare
-  account's DNS records: `cloudflared` holds today's tunnel, for the old
-  chug.gy zone and the vteng.io names, and `cloudflared-company` the company
-  account's `chuggy-production`, for the zone moved there. Each runs two
+  account's DNS records: `cloudflared` holds the second account's
+  `chuggy-production`, for the vteng.io names, and `cloudflared-company` the
+  company account's, for chug.gy, which moved there on 2026-12-18. Each runs two
   replicas that may not share a node, with a disruption budget keeping one,
   and the two pods differ only in their label and their token's Secret. Both
   read the one set of routes, `cluster/aks/tunnel/config.yaml`, enumerated as
@@ -2135,11 +2135,12 @@ sirdocalot, from `runs/build-sirdocalot-run.yaml`; and the git service, from
 `runs/build-chuggy-git-run.yaml` at the commit `cluster/aks/chuggy-git/git.yaml`
 names. Each pod starts once its image is there.
 
-**DNS.** Each host is public once the chug.gy zone routes it to this
-cluster's tunnel, `chuggy-production`, and `cluster/aks/tunnel/config.yaml`
-already names all four. At the cutover `cutover/cloudflare.py switch` makes
-each a proxied CNAME to `<uuid>.cfargotunnel.com`, by the tunnel's UUID (as
-[Ingress](#ingress) says why), the apex's flattened. The first two move from
+**DNS.** Each host is public through the company account's chug.gy zone
+and its tunnel (`cloudflared-company`), and `cluster/aks/tunnel/config.yaml`
+already names all four. Each is a proxied CNAME to `<uuid>.cfargotunnel.com`,
+by the tunnel's UUID (as [Ingress](#ingress) says why), the apex's
+flattened. `cutover/cloudflare.py switch` made their records at the cutover,
+in the second account, before chug.gy moved on 2026-12-18. The first two move from
 gtr's tunnel; the other two are new names, which replace
 `track-record.vteng.io` and `sirdocalot.vteng.io`. Those two old names are
 served here too, until their callers move (`cutover/hosts.py`, `SERVED`).
@@ -2547,14 +2548,12 @@ the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 an override. Ory's UI's welcome page is a copy of gtr's
 with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
 
-**DNS.** Each of the ten is a proxied CNAME to this cluster's tunnel, by
-its UUID, not its name (["Ingress"](#ingress) says why). `cutover/cloudflare.py`
-writes them by Cloudflare's API and reads them back: `rehearse` routes the
-ten and the site's `chug.gy` and `www.chug.gy`, and `switch` routes the same
-and what becomes of each vteng.io name (`cutover/README.md`, "Switch").
-`oidc.chug.gy` has no vteng.io name before it (`cutover/hosts.py`,
-`AKS_ONLY`); `switch` run again after the cutover's makes it and changes
-nothing else.
+**DNS.** `cutover/cloudflare.py` wrote the ten and the site's `chug.gy` and
+`www.chug.gy` by Cloudflare's API, all at the cutover but `oidc.chug.gy`,
+which a later `switch` made. Since 2026-12-18 they are in the company
+account's zone, each a proxied CNAME to that account's tunnel, by its UUID,
+not its name (["Ingress"](#ingress) says why), and the script writes
+vteng.io alone (`cutover/README.md`, "Switch").
 
 **Hydra's clients** are made on this cluster's Hydra, whose database is new,
 by an operator, each secret going into the vault without being printed
@@ -2914,8 +2913,9 @@ exist.
 
 **What in Cloudflare could stand in the way.** Nothing in this repository sets
 the chug.gy zone's security, so nothing here rules any of these out. In the
-dashboard of the second account ([infra/cloudflare/README.md](infra/cloudflare/README.md),
-"The second account"), on chug.gy, an operator checks:
+company account's dashboard ([infra/cloudflare/README.md](infra/cloudflare/README.md),
+"The company account"), on its chug.gy zone, whose settings were not carried
+from the moved one, an operator checks:
 
 - **Bot Fight Mode** (Security, Bots) is off. It challenges requests it scores
   as automated, which a provider's fetch is, across the whole zone.
@@ -2951,14 +2951,9 @@ answers the two paths 404 until the next.
    A plane refusing a variable stays unready and the one before it keeps
    serving; `kubectl --context aks -n chuggy logs deploy/chuggy-worker-plane`
    names the variable.
-3. The DNS record, by the switch run again (`cutover/README.md`, "Switch",
-   step 3), with `CLOUDFLARE_API_TOKEN` the Key Vault's
-   `cloudflare-token-cutover`. The dry run prints one change, `create
-   oidc.chug.gy CNAME <uuid>.cfargotunnel.com proxied`; if it prints any
-   other, stop.
-
-       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>
-       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+3. The DNS record: `oidc.chug.gy` is a proxied CNAME to the company
+   account's tunnel in that account's zone, where it has been since the move.
+   `cutover/cloudflare.py` made it before then, and writes vteng.io alone now.
 
 4. Wait until the name resolves to Cloudflare, a minute or so:
 
@@ -3480,8 +3475,8 @@ Before it, Terraform has the outputs in the table above, the core pool labelled
 `chuggy.dev/durable=true`, and a Cloudflare tunnel made for the cluster with
 `cloudflared tunnel create chuggy-production`, whose routes are therefore the
 config file and not Cloudflare's dashboard. A second tunnel is made the same
-way in the company Cloudflare account, which chug.gy is moving to and whose
-records only a tunnel of that account proxies. The first tunnel's token is in
+way in the company Cloudflare account, which holds chug.gy since 2026-12-18
+and whose records only a tunnel of that account proxies. The first tunnel's token is in
 the Key Vault as `cloudflared-tunnel-token`, and the company account's tunnel's
 as `cloudflared-tunnel-company-token` from that account's login, each loaded
 without being printed:

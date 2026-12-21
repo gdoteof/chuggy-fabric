@@ -19,12 +19,12 @@ variable "egress_address" {
 }
 
 variable "cutover_zones" {
-  description = "The zones the cutover's token may change, by name to ID. The second account's token administrator may not read zones, so their IDs are given here."
+  description = "The zone the cutover's token may change, vteng.io, by name to ID. The second account's token administrator may not read zones, so its ID is given here. chug.gy left that account on 2026-12-18."
   type        = map(string)
 
   validation {
-    condition     = toset(keys(var.cutover_zones)) == toset(["chug.gy", "vteng.io"]) && alltrue([for id in values(var.cutover_zones) : can(regex("^[0-9a-f]{32}$", id))])
-    error_message = "cutover_zones names chug.gy and vteng.io, each by its 32-hex zone ID."
+    condition     = toset(keys(var.cutover_zones)) == toset(["vteng.io"]) && alltrue([for id in values(var.cutover_zones) : can(regex("^[0-9a-f]{32}$", id))])
+    error_message = "cutover_zones names vteng.io alone, by its 32-hex zone ID."
   }
 }
 

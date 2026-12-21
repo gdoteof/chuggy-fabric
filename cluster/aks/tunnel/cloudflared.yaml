@@ -2,11 +2,11 @@
 # outbound traffic and nothing is exposed on it (infra/azure/README.md).
 #
 # TWO CONNECTORS, ONE PER TUNNEL. A tunnel proxies only its own Cloudflare
-# account's DNS records, and chug.gy is moving to the company account:
-# `cloudflared` holds today's tunnel, which serves the old zone and the vteng.io
-# names, and `cloudflared-company` the company account's `chuggy-production`,
-# which serves the moved zone. Both read the one generated ConfigMap, whose
-# routes match by hostname.
+# account's DNS records, and chug.gy moved to the company account on
+# 2026-12-18: `cloudflared` holds the second account's `chuggy-production`,
+# which serves the vteng.io names, and `cloudflared-company` the company
+# account's `chuggy-production`, which serves chug.gy. Both read the one
+# generated ConfigMap, whose routes match by hostname.
 #
 # THE TUNNELS' TOKENS ARE SECRETS THIS DOES NOT DECLARE. `cloudflared-tunnel`
 # and `cloudflared-tunnel-company` carry them under `token`, and the `secrets`
