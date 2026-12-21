@@ -27,7 +27,8 @@ case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
 Terraform's server administrator, lands in `postgres-setup`, where the Jobs
 that make databases read it, and in no other; `postgres-backup-password`, the
 role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
-other. A key a template composes, as Ory's DSNs are, merges over the mapped
+other; `chuggy-hosting-source-identity`, the deploy key a build fetches
+chuggy-ai/chuggy-hosting with, in `chuggy-build`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
 keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
@@ -88,10 +89,12 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # Terraform's Postgres administrator, into the one namespace whose Jobs read
 # it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
 # and the role the backup dumps as, there, where a Job makes it, and where the
-# backup reads it, cluster/aks/postgres-backup/.
+# backup reads it, cluster/aks/postgres-backup/; and the deploy key on
+# chuggy-ai/chuggy-hosting, into the one namespace whose build fetches it.
 CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
+    "chuggy-hosting-source-identity": {"chuggy-build"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until

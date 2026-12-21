@@ -30,7 +30,26 @@ policy, or the reverse, is refused here and not by the cluster at cutover.
 A STEP THAT RUNS A COMMIT'S CODE HOLDS NOTHING. Every Task that signs in to
 the registry names, in `azure.workload.identity/skip-containers`, exactly the
 steps that do not, which are those that fetch or run a commit; none of those
-mounts the `registry` volume the credential is written to, or a Secret.
+mounts the `registry` volume the credential is written to, or a Secret, but
+one: the `fetch` of `build-half-chuggy-hosting` mounts `source-key`, the
+Secret `chuggy-hosting-source`, read-only and whole at /var/run/source-key,
+and is the one code step that holds anything, a read-only deploy key on the
+private chuggy-ai/chuggy-hosting, which a fetch with no credential cannot
+read.
+
+THAT KEY REACHES NO OTHER STEP BY ANOTHER ROAD. The Secret's name is in
+nothing else the layer renders, the ConfigMap of run files among them, and in
+no file under runs/, so no run can mount it on a step of its own;
+`build-half-chuggy-hosting` has no `stepTemplate` or `sidecars`, which would
+give the mount to every step; and no ServiceAccount in `chuggy-build` or
+`chuggy-publish` lists `secrets`, the list Tekton's credential init copies
+into every step of a run as that account.
+
+THE COPY IS ITS ORIGINAL. `build-half-chuggy-hosting` is `build-half`, and
+`build-chuggy-hosting-image` is `build-two-platform-image`, once the name, the
+`source-key` volume, its mount and `fetch`'s GIT_SSH_COMMAND, each held to
+exactly what it is, and the halves' Task are set aside: a change to the
+original not made to the copy is refused, as is one made to the copy alone.
 
 EGRESS IS PLATFORM.YAML'S, ADAPTED. No NetworkPolicy of the layer's
 namespaces admits 169.254.0.0/16, where the node's metadata service hands any
@@ -60,6 +79,7 @@ tests/aks-admission-policies.py holds, or means what it says, which is the API
 server's.
 """
 
+import copy
 import ipaddress
 import json
 import re
@@ -85,6 +105,32 @@ CODE = {
     (BUILD, "stage-worker-contract"): {"fetch", "prepare"},
     (BUILD, "stage-runner-release"): {"fetch", "prepare"},
     (PUBLISH, "publish-release"): {"fetch"},
+    (BUILD, "build-half-chuggy-hosting"): {"fetch", "build"},
+}
+# The one Secret a step that runs a commit's code may mount: the deploy key
+# the copy of build-half fetches chuggy-ai/chuggy-hosting with.
+SOURCE_SECRET = "chuggy-hosting-source"
+SOURCE_STEP = (BUILD, "build-half-chuggy-hosting", "fetch")
+SOURCE_VOLUME = {
+    "name": "source-key",
+    "secret": {
+        "secretName": SOURCE_SECRET,
+        "defaultMode": 0o444,
+        "optional": True,
+        "items": [{"key": "identity", "path": "identity"}, {"key": "known_hosts", "path": "known_hosts"}],
+    },
+}
+SOURCE_MOUNT = {"name": "source-key", "mountPath": "/var/run/source-key", "readOnly": True}
+SOURCE_SSH = {
+    "name": "GIT_SSH_COMMAND",
+    "value": "ssh -i /var/run/source-key/identity -o IdentitiesOnly=yes"
+    " -o UserKnownHostsFile=/var/run/source-key/known_hosts -o GlobalKnownHostsFile=/dev/null"
+    " -o StrictHostKeyChecking=yes",
+}
+# Each copy in chuggy-build, and its original.
+COPIES = {
+    ("Task", "build-half-chuggy-hosting"): "build-half",
+    ("Pipeline", "build-chuggy-hosting-image"): "build-two-platform-image",
 }
 METADATA = [ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32")]
 SUSPENDED = {(TRIGGERS, "build-trigger"), (TRIGGERS, "publish-trigger"), (ADMIT, "worker-admit"), (ADMIT, "chug-gy-admit")}
@@ -296,11 +342,84 @@ for namespace in ACCOUNT:
             refuse(f"Task {namespace}/{name} keeps the token from {sorted(skipped)}, not from the steps that run code, {sorted(code)}")
         if not code <= set(steps):
             refuse(f"Task {namespace}/{name} has no steps {sorted(code - set(steps))}")
-        secret_volumes = {v["name"] for v in task["spec"].get("volumes", []) if "secret" in v or "projected" in v}
+        volumes = {v["name"]: v for v in task["spec"].get("volumes", [])}
+        secret_volumes = {v for v, volume in volumes.items() if "secret" in volume or "projected" in volume}
         for step in code & set(steps):
-            mounted = {m["name"] for m in steps[step].get("volumeMounts", [])}
-            if mounted & ({"registry"} | secret_volumes):
-                refuse(f"step {step} of Task {namespace}/{name} runs code and mounts {sorted(mounted & ({'registry'} | secret_volumes))}")
+            mounts = steps[step].get("volumeMounts", [])
+            mounted = {m["name"] for m in mounts}
+            allowed = set()
+            if (namespace, name, step) == SOURCE_STEP and SOURCE_MOUNT["name"] in mounted:
+                if volumes.get(SOURCE_MOUNT["name"]) != SOURCE_VOLUME:
+                    refuse(f"Task {namespace}/{name}'s volume {SOURCE_MOUNT['name']} is {volumes.get(SOURCE_MOUNT['name'])}, not {SOURCE_VOLUME}")
+                elif [m for m in mounts if m["name"] == SOURCE_MOUNT["name"]] != [SOURCE_MOUNT]:
+                    refuse(f"step {step} of Task {namespace}/{name} mounts {SOURCE_MOUNT['name']} other than read-only and whole at {SOURCE_MOUNT['mountPath']}")
+                else:
+                    allowed = {SOURCE_MOUNT["name"]}
+            held = mounted & ({"registry"} | secret_volumes) - allowed
+            if held:
+                refuse(f"step {step} of Task {namespace}/{name} runs code and mounts {sorted(held)}")
+
+# --- That key reaches no other step by another road -------------------------
+
+(source_task,) = [d for d in documents if d["kind"] == "Task" and d["metadata"]["name"] == SOURCE_STEP[1]] or [None]
+if source_task is None or source_task["metadata"].get("namespace") != SOURCE_STEP[0]:
+    refuse(f"no Task {SOURCE_STEP[0]}/{SOURCE_STEP[1]} is rendered, which is what fetches with {SOURCE_SECRET}")
+else:
+    for field in ("stepTemplate", "sidecars"):
+        if field in source_task["spec"]:
+            refuse(f"Task {SOURCE_STEP[0]}/{SOURCE_STEP[1]} has a `{field}`, which reaches beyond `{SOURCE_STEP[2]}`")
+for document in documents:
+    seen = document
+    if document is source_task:
+        # Its one naming, the volume's, set aside.
+        seen = copy.deepcopy(document)
+        for volume in seen["spec"].get("volumes", []):
+            if volume.get("name") == SOURCE_VOLUME["name"] and volume.get("secret", {}).get("secretName") == SOURCE_SECRET:
+                del volume["secret"]["secretName"]
+    if SOURCE_SECRET in json.dumps(seen):
+        meta = document["metadata"]
+        refuse(f"{document['kind']} {meta.get('namespace')}/{meta['name']} names {SOURCE_SECRET}, which only the volume of {SOURCE_STEP[1]} may")
+for path in sorted((LAYER / "runs").iterdir()):
+    if SOURCE_SECRET in path.read_text():
+        refuse(f"runs/{path.name} names {SOURCE_SECRET}, which no run may mount")
+for namespace in ACCOUNT:
+    for name, account in of("ServiceAccount", namespace).items():
+        if "secrets" in account:
+            refuse(f"ServiceAccount {namespace}/{name} lists `secrets`, which Tekton gives every step of its runs")
+
+# --- The copy is its original -----------------------------------------------
+
+
+def set_aside(kind, document, original):
+    """The copy as its original would be, once what it is a copy for is
+    taken out, each piece held to exactly what it is."""
+    document = copy.deepcopy(document)
+    document["metadata"]["name"] = original
+    spec = document["spec"]
+    if kind == "Pipeline":
+        for task in spec.get("tasks", []):
+            if task.get("taskRef", {}).get("name") == SOURCE_STEP[1]:
+                task["taskRef"]["name"] = COPIES[("Task", SOURCE_STEP[1])]
+        return document
+    if SOURCE_VOLUME not in spec.get("volumes", []):
+        refuse(f"{kind} {document['metadata']['namespace']}/{SOURCE_STEP[1]} has no volume {SOURCE_VOLUME}")
+    spec["volumes"] = [v for v in spec.get("volumes", []) if v != SOURCE_VOLUME]
+    for step in spec.get("steps", []):
+        if step["name"] != SOURCE_STEP[2]:
+            continue
+        for field, entry in (("volumeMounts", SOURCE_MOUNT), ("env", SOURCE_SSH)):
+            if entry not in step.get(field, []):
+                refuse(f"step {step['name']} of {SOURCE_STEP[1]} has no {field} entry {entry}")
+            step[field] = [e for e in step.get(field, []) if e != entry]
+    return document
+
+
+for (kind, name), original in COPIES.items():
+    copied, source = of(kind, BUILD).get(name), of(kind, BUILD).get(original)
+    if copied is None or source is None:
+        refuse(f"{kind} {BUILD}/{name} or its original {original} is not rendered")
+    elif set_aside(kind, copied, original) != source:
+        refuse(f"{kind} {BUILD}/{name} is not {original} but for what it is a copy for")
 
 # --- Egress -----------------------------------------------------------------
 
