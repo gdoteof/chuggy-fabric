@@ -7,7 +7,7 @@ and README.md.
 
 EACH PIPELINE AND TASK RUNS IN ITS NAMESPACE, AS ITS ACCOUNT. A run file
 under runs/ is the only manifest for a run in the layer's namespaces. The
-trigger lists name one other, the `apply-azure` line's plan of infra/azure in
+trigger lists name one other, the `apply-azure` line's apply of infra/azure in
 `chuggy-apply`, which is read apart: that line and its run file are
 tests/aks-azure-apply.py's to hold. One in `chuggy-build` runs as `builder`,
 one in `chuggy-publish` as `release-publisher`, each of a Pipeline or Task its
@@ -274,7 +274,7 @@ def variable(policy, name):
     return next(v["expression"] for v in policy["spec"]["variables"] if v["name"] == name)
 
 
-# The line of the plan of infra/azure, in `chuggy-apply`: tests/aks-azure-apply.py's.
+# The line of the apply of infra/azure, in `chuggy-apply`: tests/aks-azure-apply.py's.
 APART = {"apply-azure"}
 
 

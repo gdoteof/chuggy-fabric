@@ -3,9 +3,10 @@
 # (platform.yaml), the one thing its account may write in the cluster
 # (settings.yaml), the source the trigger starts a run from (source.yaml), the
 # run itself, the Task and Pipeline `apply-azure` (run.yaml), and the
-# admission that holds every run there to runs/apply-azure-run.yaml in plan
-# mode (admission.yaml). `build-trigger` starts one after a merge that changes
-# what the source keeps, and a person may, from the same file.
+# admission that holds every run there to runs/apply-azure-run.yaml, in plan
+# or apply mode (admission.yaml). `build-trigger` starts one in apply mode
+# after a merge that changes what the source keeps, and a person may, in either
+# mode, from the same file.
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. guard.py and the scripts
 # beside it are what the run's steps run, from `apply-scripts` below, and

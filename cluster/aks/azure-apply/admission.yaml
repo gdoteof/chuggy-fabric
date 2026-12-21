@@ -1,26 +1,27 @@
-# WHAT RUNS IN `chuggy-apply` IS THE RUN FILE, IN PLAN MODE, AT WHAT WAS
-# MERGED. A run there runs the commit's Terraform with the applier's token,
-# and fetch.sh fetches any hash the remote serves, a ticket's unmerged branch
-# among them, so plan mode is safe only at the commit `fabric-azure` holds.
-# RBAC cannot say any of it: `create` on a PipelineRun takes any pipeline, pod
-# template, account and parameters.
+# WHAT RUNS IN `chuggy-apply` IS THE RUN FILE, AT WHAT WAS MERGED. A run there
+# runs the commit's Terraform with the applier's token, and fetch.sh fetches
+# any hash the remote serves, a ticket's unmerged branch among them, so a run
+# is safe only at the commit `fabric-azure` holds: what was reviewed and
+# merged, and nothing a branch carries. RBAC cannot say any of it: `create` on
+# a PipelineRun takes any pipeline, pod template, account and parameters.
 #
 # - `apply-azure-runs-the-run-file` holds every PipelineRun created here,
 #   whoever creates it, to runs/apply-azure-run.yaml: its labels and
 #   annotations as `build-trigger-creates-a-run-file` holds a build's
 #   (../build-system/triggers.yaml), its annotation required; every field of
 #   its `spec` but `params` the file's; its params `url`, `commit` and
-#   `mode: plan`, in that order; and the URL `fabric-azure` fetches, the
-#   commit its revision names and its digest, as
+#   `mode`, in that order, the mode `plan` or `apply`; and the URL
+#   `fabric-azure` fetches, the commit its revision names and its digest, as
 #   `build-trigger-builds-what-a-source-holds` holds a build. A binding with
 #   no `fabric-azure` to read refuses every run.
 # - `apply-azure-pods-are-tektons` holds every pod and TaskRun created here to
 #   Tekton's controller, the account the vendored release runs it as, and a
-#   TaskRun's `mode`, where it has one, to `plan`: so a pod here is one of a
-#   run the first admitted, and nothing starts the Task by itself.
+#   TaskRun's `mode`, where it has one, to `plan` or `apply`: so a pod here is
+#   one of a run the first admitted, and nothing starts the Task by itself.
 #
-# TURNING APPLY ON IS LOOSENING THE MODE RULE in each, which is the ticket
-# that does it. tests/aks-azure-apply.py writes the first policy's spec and
+# `apply` is the mode `build-trigger` starts a run in; `plan` is for a person
+# to read what a run would apply, and applies nothing. apply.sh refuses any
+# other mode. tests/aks-azure-apply.py writes the first policy's spec and
 # params from the run file, and tests/aks-admission-policies.py runs both.
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -85,9 +86,9 @@ spec:
     - expression: >-
         variables.params.exists(param, param.name == "mode")
         && variables.params.all(param, param.name != "mode"
-        || (type(param.value) == string && param.value == "plan"))
+        || (type(param.value) == string && param.value in ["plan", "apply"]))
       message: >-
-        a run in chuggy-apply is in plan mode: apply is not turned on
+        a run in chuggy-apply is in plan or apply mode
     - expression: >-
         has(params.status) && has(params.status.artifact)
         && variables.params.exists(param, param.name == "url"
@@ -138,9 +139,9 @@ spec:
     - expression: >-
         request.resource.resource != "taskruns" || !has(object.spec.params)
         || object.spec.params.all(param, param.name != "mode"
-        || (type(param.value) == string && param.value == "plan"))
+        || (type(param.value) == string && param.value in ["plan", "apply"]))
       message: >-
-        a TaskRun in chuggy-apply is in plan mode: apply is not turned on
+        a TaskRun in chuggy-apply is in plan or apply mode
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

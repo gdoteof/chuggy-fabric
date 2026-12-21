@@ -43,14 +43,14 @@ GitRepository's from cluster/flux-system/gotk-components.yaml, each installed
 and `Established` before any policy is created, and `fabric-azure` as the
 layer renders it, holding a commit and a digest set through the status
 subresource. The run file is written from it as run-trigger.sh writes it:
-  - created as `build-trigger`, it is admitted;
-  - with `mode: apply`, another commit, another URL or another digest, a
-    `pipelineSpec` for its `pipelineRef`, `taskRunSpecs` beside its spec, or
-    without its annotation, it is refused;
+  - created as `build-trigger` in `apply` mode or in `plan`, it is admitted;
+  - with `mode: destroy` or `mode: Apply`, another commit, another URL or
+    another digest, a `pipelineSpec` for its `pipelineRef`, `taskRunSpecs`
+    beside its spec, or without its annotation, it is refused;
   - a pod there from Tekton's controller is admitted, and from an
-    administrator refused; a TaskRun from the controller in plan mode is
-    admitted, and from an administrator, or from the controller with
-    `mode: apply`, refused.
+    administrator refused; a TaskRun from the controller in `apply` or
+    `plan` mode is admitted, and from an administrator, or from the
+    controller with `mode: destroy`, refused.
 Each refusal is held to its own rule's message, read off the policy: a
 policy whose param does not resolve refuses everything, and a refusal for
 that reason would otherwise pass for any of these.
@@ -382,7 +382,7 @@ def azure_runs(kubectl):
     controller = tekton_controller()
     url = azure_source["spec"]["url"]
     rules = {
-        "mode": message("apply-azure-runs-the-run-file", 'param.value == "plan"'),
+        "mode": message("apply-azure-runs-the-run-file", 'param.name == "mode"'),
         "source": message("apply-azure-runs-the-run-file", "params.status.artifact"),
         "spec": message("apply-azure-runs-the-run-file", "variables.spec"),
         "annotation": message("apply-azure-runs-the-run-file", "annotations.all("),
@@ -420,11 +420,11 @@ def azure_runs(kubectl):
         )
         return yaml.safe_load(text)
 
-    def apply_mode():
+    def in_mode(mode):
         found = run()
         for param in found["spec"]["params"]:
             if param["name"] == "mode":
-                param["value"] = "apply"
+                param["value"] = mode
         return found
 
     def own_pipeline():
@@ -472,7 +472,10 @@ def azure_runs(kubectl):
 
     checks = [
         lambda: admitted(run(), BUILD_TRIGGER, "the run file, written from fabric-azure, as build-trigger"),
-        lambda: refused(apply_mode(), BUILD_TRIGGER, "mode", "the run file in apply mode"),
+        lambda: admitted(in_mode("apply"), BUILD_TRIGGER, "the run file in apply mode, as build-trigger"),
+        lambda: admitted(in_mode("plan"), BUILD_TRIGGER, "the run file in plan mode, as build-trigger"),
+        lambda: refused(in_mode("destroy"), BUILD_TRIGGER, "mode", "the run file in destroy mode"),
+        lambda: refused(in_mode("Apply"), BUILD_TRIGGER, "mode", "the run file in mode Apply"),
         lambda: refused(run(commit="e" * 40), BUILD_TRIGGER, "source", "the run file at another commit"),
         lambda: refused(run(address="https://github.com/example/elsewhere.git"), BUILD_TRIGGER, "source",
                         "the run file at another URL"),
@@ -482,9 +485,10 @@ def azure_runs(kubectl):
         lambda: refused(unannotated(), BUILD_TRIGGER, "annotation", "the run file without its annotation"),
         lambda: admitted(pod(), controller, "a pod in chuggy-apply from Tekton's controller"),
         lambda: refused(pod(), "admin", "creator", "a pod in chuggy-apply from an administrator"),
-        lambda: admitted(taskrun(), controller, "a TaskRun in plan mode from Tekton's controller"),
+        lambda: admitted(taskrun("apply"), controller, "a TaskRun in apply mode from Tekton's controller"),
+        lambda: admitted(taskrun("plan"), controller, "a TaskRun in plan mode from Tekton's controller"),
         lambda: refused(taskrun(), "admin", "creator", "a TaskRun from an administrator"),
-        lambda: refused(taskrun("apply"), controller, "taskrun", "a TaskRun in apply mode from Tekton's controller"),
+        lambda: refused(taskrun("destroy"), controller, "taskrun", "a TaskRun in destroy mode from Tekton's controller"),
     ]
     deadline = time.monotonic() + 60
     while True:

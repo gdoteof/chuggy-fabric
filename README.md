@@ -2280,9 +2280,9 @@ other, and the Mac takes no part. No cache is shared between builds
 not rebuilt (`image.sh`), so an image first built for one platform needs a
 new commit to be built for two.
 
-**Two rules a trigger line may add.** `run-trigger.sh` decides a line of
+**Three rules a trigger line may add.** `run-trigger.sh` decides a line of
 `runs/build-triggers` as gtr's `image-trigger.sh` does, unless the line sets
-either of these; the `apply-azure` line sets both.
+any of these; the `apply-azure` line sets all three.
 
 - `NO_RETRY=true`: a failed run for the commit or the inputs the source holds
   is never started again, at any age, where otherwise it is retried after
@@ -2295,9 +2295,13 @@ either of these; the `apply-azure` line sets both.
   previous commit's Task and scripts. `build-trigger` is granted `get` on the
   Kustomization `azure-apply` alone (`triggers.yaml`), so a line that waits
   for another fails, and starts nothing.
+- `NOT_ON=<day>[,<day>]...`: nothing is started on a day it names, Monday to
+  Sunday as UTC has it, a retry included; a run already started runs on. A
+  run a node's drain must not meet names the days its node may be drained.
+  A value that is not days, spelled out and separated by commas, is refused.
 
 `tests/run-trigger.py` runs the script as `triggers.sh` runs a line, with
-each, both and neither.
+each, with them together and with none.
 
 **Secrets.** The `chuggy-report-build` mapping adds `chuggy-publish`, whose
 report Task reads it as `chuggy-build`'s does; no other mapping adds a
@@ -3228,13 +3232,12 @@ write.
 
 ### Applying `infra/azure` after a merge
 
-A Tekton run is to apply `infra/azure` after a merge. Today it plans only:
-`build-trigger` starts a run in plan mode after every merge that changes
-`infra/azure/` or `cluster/aks/settings.py`, a person may start one too, and
-admission refuses any run but that one; turning apply on is still to come, and
-is the change that loosens the mode rule. The layer `azure-apply` holds the
-run and everything it stands in, and is a layer of its own, so a fault in it
-stops it alone and suspending it is one object:
+A Tekton run applies `infra/azure` after a merge: `build-trigger` starts a
+run in apply mode after every merge that changes `infra/azure/` or
+`cluster/aks/settings.py`, a person may start one in either mode, `apply` or
+`plan`, which applies nothing, and admission refuses any run but those. The
+layer `azure-apply` holds the run and everything it stands in, and is a layer
+of its own, so a fault in it stops it alone and suspending it is one object:
 
 - the namespace `chuggy-apply`, which enforces `restricted`, and in it the
   service account `azure-applier`, annotated with `AZURE_APPLIER_CLIENT_ID`
@@ -3312,16 +3315,52 @@ steps' requests together stay under 1Gi, the room a `core` node has.
 **The trigger.** The line `apply-azure` of `runs/build-triggers` reads
 `fabric-azure` each minute and compares its digest, which moves only when a
 file the source keeps does, with the annotation `fabric.chuggy.dev/azure-inputs`
-of the newest run in `chuggy-apply`; where they differ it starts a run from
-`runs/apply-azure-run.yaml` at the commit the source holds, once the layer
-`azure-apply` has applied that commit, so the run uses that commit's Task and
-scripts. A change to `cluster/aks/azure-apply/` alone starts nothing. A run
-that failed is never retried by the trigger: a person reads it, then deletes
-it, and the next minute starts another for what the source then holds.
+of the newest apply-mode run in `chuggy-apply`; where they differ it starts a
+run from `runs/apply-azure-run.yaml` at the commit the source holds, once the
+layer `azure-apply` has applied that commit, so the run uses that commit's
+Task and scripts. A plan-mode run, which a person starts, is not the
+trigger's: it neither waits for one nor deletes it. A change to
+`cluster/aks/azure-apply/` alone starts nothing, and on a Sunday (UTC)
+nothing is started at all. A run that failed is never retried by the
+trigger.
+
+**What holds a run against a drain.** An apply whose pod is evicted part way
+stops without releasing the state's lease, and may leave in Azure a resource
+the state does not name. The Task carries
+`cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, so the autoscaler
+does not take its node. AKS schedules its upgrades, of Kubernetes' patches and
+of the node image, in two windows `infra/azure/aks.tf` declares, each Sunday
+09:00 to 13:00 UTC; the line sets `NOT_ON=Sunday`, so no run starts on a
+Sunday, and one started at the last minute of Saturday has ended by its
+pipeline timeout of 3h30m, at 03:30 on Sunday, before either window opens.
+`tests/aks-azure-apply.py` holds every day from a window's opening less that
+timeout to its close to the days the line names. There is no
+PodDisruptionBudget: a drain honours one only for its timeout, 30 minutes
+unless `drain_timeout_in_minutes` on `core` raises it, which is
+`infra/azure`'s; `minAvailable: 1` fires kube-prometheus-stack's
+`KubePdbNotEnoughHealthyPods` between runs, and `maxUnavailable: 0` makes AKS
+refuse every upgrade. What this does not hold a run against: maintenance AKS
+deems urgent or critical, which it makes outside the windows; node
+auto-repair, which is not scheduled; an upgrade AKS finishes after its window
+closes, or one stopped at a drain's timeout, which resumes at the cluster's
+next update; a person's upgrade or drain; and the loss of a node. Before an
+upgrade or a drain, read `kubectl -n chuggy-apply get pipelineruns`, and wait
+for any run still going.
+
+A RUN THAT FAILED IS READ BEFORE IT IS DELETED, because deleting it is the
+retry: the next minute the trigger starts another, which applies whatever
+the source then holds. Where the guard refused, a person applies the change
+by hand from main, and then deletes the run, so that the next run plans
+nothing and its success is what chuggy counts as applied. A lease a stopped
+apply left held fails the next run after five minutes, the `-lock-timeout`
+of `plan.sh` and `apply.sh`; a person breaks it with
+`terraform force-unlock <lock id>` once no run is going. A plan-mode run
+shows what a retry would apply.
 
 A person starts a run the same way, from a checkout of main, with the three
-values `fabric-azure` holds:
+values `fabric-azure` holds and the mode, `plan` or `apply`:
 
+    mode=plan
     IFS='|' read -r url revision digest <<EOF
     $(kubectl -n flux-system get gitrepository fabric-azure \
         -o jsonpath='{.spec.url}{"|"}{.status.artifact.revision}{"|"}{.status.artifact.digest}')
@@ -3329,27 +3368,36 @@ values `fabric-azure` holds:
     sed -e "s|@source-url@|$url|" \
         -e "s|@source-commit@|${revision##*@sha1:}|" \
         -e "s|@source-inputs@|$digest|" \
+        -e "s|value: apply|value: $mode|" \
         cluster/aks/azure-apply/runs/apply-azure-run.yaml |
       kubectl create -f -
 
-How it ended is the action `plan-azure` on that commit in chuggy, and in the
-cluster:
+Start a plan-mode run only when no apply-mode run is going or due: its plan
+holds the state's lease, so an apply-mode run that meets it fails after five
+minutes and, under `NO_RETRY`, waits for a person. How a run ended is the action `apply-azure`,
+or `plan-azure` in plan mode, on that commit in chuggy, and in the cluster:
 
     kubectl -n chuggy-apply get pipelinerun <run>
     kubectl -n chuggy-apply get pods -l tekton.dev/pipelineRun=<run>,tekton.dev/pipelineTask=apply
     kubectl -n chuggy-apply logs <pod> -c step-plan
     kubectl -n chuggy-apply logs <pod> -c step-guard
+    kubectl -n chuggy-apply logs <pod> -c step-apply
 
-ADMISSION HOLDS EVERY RUN IN `chuggy-apply` TO THE RUN FILE, IN PLAN MODE, AT
-WHAT WAS MERGED (`cluster/aks/azure-apply/admission.yaml`). A PipelineRun
-there, whoever creates it, is refused unless its spec is the run file's but
-its params, its params are `url`, `commit` and `mode: plan`, in that order,
-and its URL, commit and inputs annotation are what `fabric-azure` holds;
-where that source is not there, every run is refused. A plan runs the
-commit's Terraform with the applier's token, and `fetch.sh` fetches any hash
-the remote serves, a ticket's unmerged branch among them, so plan mode is
-safe only at what was merged. A pod or a TaskRun there is refused unless
-Tekton's controller creates it, and a TaskRun's `mode` is `plan`.
+Delete the run once it is read, `kubectl -n chuggy-apply delete pipelinerun
+<run>`: the trigger expires its own apply-mode runs, and never a plan-mode
+one.
+
+ADMISSION HOLDS EVERY RUN IN `chuggy-apply` TO THE RUN FILE, IN PLAN OR APPLY
+MODE, AT WHAT WAS MERGED (`cluster/aks/azure-apply/admission.yaml`). A
+PipelineRun there, whoever creates it, is refused unless its spec is the run
+file's but its params, its params are `url`, `commit` and `mode`, in that
+order, the mode `plan` or `apply`, and its URL, commit and inputs annotation
+are what `fabric-azure` holds; where that source is not there, every run is
+refused. A run runs the commit's Terraform with the applier's token, and
+`fetch.sh` fetches any hash the remote serves, a ticket's unmerged branch
+among them, so a run is safe only at what was merged. A pod or a TaskRun
+there is refused unless Tekton's controller creates it, and a TaskRun's
+`mode` is `plan` or `apply`.
 `tests/aks-azure-apply.py` refuses a binding in any layer that grants more
 than a read in `chuggy-apply` but `build-trigger`'s and Tekton's controller's:
 writing the Task, the Pipeline or `apply-scripts`, or a token for
@@ -3380,9 +3428,12 @@ what leaves the job; `tests/plan-azure.py` holds it and the catalog's entries.
 
 A person approving sees `azure-plan/plan.md`: main's commit and the ticket's,
 Terraform's version, and each change's address and effect, and no attribute
-value. A Developer may approve creates and updates. A Delete or a Replace, or
-the one Replace of `infra/azure` handed back where no plan was made, is an
-Admin's to answer.
+value. Only an Admin may answer it: what lands is applied unattended by the
+next run `build-trigger` starts, so the approver is the last person to read a
+change before Azure carries it out. The stage keeps its destructive rule,
+Admin too, because chuggy lists a stage's Delete and Replace approvals, and
+the one Replace of `infra/azure` handed back where no plan was made, only
+where it has one, and those are what the guard is to ask chuggy for.
 
 WHAT A RUN APPLIES IS CHANGED ON THE PLAN `azure` ALONE, AND NEVER WITH WHAT
 APPLIES IT. Every ticket's checks run `main`'s `.chug/tasks/applier-apart.sh`

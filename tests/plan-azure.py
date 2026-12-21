@@ -385,7 +385,7 @@ check(name, len(commands) == 1 and "origin main" in commands[0] and "git archive
 
 name = "catalog: approval-azure"
 approval = workloads.get("approval-azure", {})
-check(name, approval.get("runner") == "Approval" and approval.get("approvers") == "Developer",
+check(name, approval.get("runner") == "Approval" and approval.get("approvers") == "Admin",
       f"runner or approvers: {approval}")
 check(name, approval.get("shows") == {
     "evaluator": "plan-azure", "document": "azure-plan/plan.md", "changes": "azure-plan/changes.json"},
