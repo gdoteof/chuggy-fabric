@@ -1,10 +1,11 @@
-# A run of infra/azure in plan mode, the one shape of run admission takes in
+# A run of infra/azure in apply mode, the one shape of run admission takes in
 # `chuggy-apply` (../admission.yaml). `build-trigger` creates one after every
 # merge that changes what `fabric-azure` keeps, writing the source's URL, the
 # commit of its revision and its digest for @source-url@, @source-commit@ and
 # @source-inputs@ (../../build-system/run-trigger.sh), and a person creates one
-# with the same three values (README.md, "Applying `infra/azure` after a
-# merge"). NOT APPLIED: `trigger-runs` carries it to the trigger.
+# with the same three values, in this mode or in `plan` (README.md, "Applying
+# `infra/azure` after a merge"). NOT APPLIED: `trigger-runs` carries it to the
+# trigger.
 #
 # NO DOLLAR-BRACE ANYWHERE, comments included: `build-system` substitutes
 # `trigger-runs` strictly.
@@ -32,7 +33,7 @@ spec:
   - name: commit
     value: "@source-commit@"
   - name: mode
-    value: plan
+    value: apply
   timeouts:
     pipeline: 3h30m0s
     tasks: 3h10m0s

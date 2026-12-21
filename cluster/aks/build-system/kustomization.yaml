@@ -16,7 +16,7 @@
 # from; runs/build-track-record-run.yaml, runs/build-sirdocalot-run.yaml,
 # runs/build-chuggy-git-run.yaml and runs/build-chuggy-hosting-run.yaml are a
 # person's to create. `trigger-runs` also carries
-# ../azure-apply/runs/apply-azure-run.yaml, the plan of infra/azure
+# ../azure-apply/runs/apply-azure-run.yaml, the apply of infra/azure
 # `build-trigger` starts, which is that layer's file.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

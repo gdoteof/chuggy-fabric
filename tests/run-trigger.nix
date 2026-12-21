@@ -1,7 +1,7 @@
 # run-trigger.sh, run as the AKS `build-trigger` CronJob runs a line of
-# runs/build-triggers, with NO_RETRY and WAIT_FOR_LAYER set on that line, over
-# a line that compares a commit and one that compares inputs. The cases are in
-# run-trigger.py's header.
+# runs/build-triggers, with NO_RETRY, WAIT_FOR_LAYER and NOT_ON set on that
+# line, over a line that compares a commit and one that compares inputs. The
+# cases are in run-trigger.py's header.
 { pkgs }:
 
 let

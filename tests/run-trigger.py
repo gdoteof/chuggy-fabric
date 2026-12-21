@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a line of `runs/build-triggers` through `run-trigger.sh` as the AKS
-`build-trigger` CronJob runs it, with the two rules a line may add set on it,
-and hold what it starts.
+`build-trigger` CronJob runs it, with the three rules a line may add set on
+it, and hold what it starts.
 
 THE SAME HARNESS AS image-trigger.py, OVER triggers.sh. The scripts, the run
 files and the trigger list are the files of the ConfigMaps the rendered
@@ -9,10 +9,12 @@ CronJob mounts, and the pod's own `command`, `triggers.sh`, is run under a
 BusyBox shell with every environment value the manifest writes. TRIGGERS is a
 list of one line: a line the render carries (`contract`, unless the command
 line names another), with `${REGISTRY_LOGIN_SERVER}` written as Flux would,
-and NO_RETRY and WAIT_FOR_LAYER added as a case says. `kubectl` and `date +%s`
-are stood in for as image-trigger.py's header argues: only the calls the
-script makes, only where a Role bound to the pod's ServiceAccount grants
-them, the script's own `jsonpath` evaluated over whole objects.
+and NO_RETRY, WAIT_FOR_LAYER and NOT_ON added as a case says, refused where
+the line sets one already. `kubectl` and `date +%s` are stood in for as
+image-trigger.py's header argues: only the calls the script makes, only where
+a Role bound to the pod's ServiceAccount grants them, the script's own
+`jsonpath` evaluated over whole objects. `date +%s` is the present, or the
+instant a case names, and the case's runs are stamped against it.
 
 THE GRANTS ARE THE RENDER'S. The render grants the trigger `get` on one
 Kustomization in `flux-system`, `azure-apply`, the layer the `apply-azure`
@@ -34,7 +36,13 @@ THE CASES:
   that is not there, or a read refused, is a failure that starts nothing; a
   name that is not one is refused;
 - both: a failed run is not retried though the layer is current, and a new
-  commit waits for the layer and then starts.
+  commit waits for the layer and then starts;
+- NOT_ON=Sunday: a run starts at the last second of Saturday (UTC) and the
+  first of Monday, and not at the first or the last of Sunday; a failed run
+  past the delay is not retried at Sunday's last second and is at Monday's
+  first; with WAIT_FOR_LAYER, nothing is read of the layer on Sunday;
+  `Saturday,Sunday` holds Saturday and starts on Monday; a value that is not
+  days spelled out and separated by commas is refused.
 """
 
 import datetime
@@ -61,6 +69,12 @@ OTHER_COMMIT = "b" * 40
 DIGEST = "sha256:" + "f" * 64
 OTHER_DIGEST = "sha256:" + "e" * 64
 SOURCE_URL = "https://source.example.invalid/repository.git"
+
+# Instants, in seconds since 1970-01-01 (a Thursday), UTC.
+SATURDAY_LAST = 1797724799  # Saturday 23:59:59
+SUNDAY_FIRST = 1797724800  # Sunday 00:00:00
+SUNDAY_LAST = 1797811199  # Sunday 23:59:59
+MONDAY_FIRST = 1797811200  # Monday 00:00:00
 
 FAILURES = []
 
@@ -298,7 +312,7 @@ class Pod:
         if self.line[1] != "run-trigger.sh":
             refuse(f"{line} runs {self.line[1]}, not run-trigger.sh")
         variables = dict(word.split("=", 1) for word in self.line[2:])
-        for name in ("NO_RETRY", "WAIT_FOR_LAYER"):
+        for name in ("NO_RETRY", "WAIT_FOR_LAYER", "NOT_ON"):
             if name in variables:
                 refuse(f"{line} sets {name} already, and this suite adds it")
         self.source = variables["SOURCE"]
@@ -380,16 +394,18 @@ class Suite:
         self.work = Path(work)
         self.now = int(time.time())
 
-    def run(self, name, created, state, commit=COMMIT, decided=None):
+    def run(self, name, created, state, commit=COMMIT, decided=None, now=None):
         """A run of the line's Task for its image as the API server holds it,
         for COMMIT or another and, where the line compares inputs, for
-        theirs. `created` and `decided` are seconds before now."""
+        theirs. `created` and `decided` are seconds before now, or before the
+        instant given."""
         pod = self.pod
+        now = self.now if now is None else now
         reference = "pipelineRef" if pod.kind == "pipelineruns" else "taskRef"
         found = {
             "apiVersion": "tekton.dev/v1",
             "kind": "PipelineRun" if pod.kind == "pipelineruns" else "TaskRun",
-            "metadata": {"name": name, "namespace": pod.runs, "creationTimestamp": stamp(self.now - created)},
+            "metadata": {"name": name, "namespace": pod.runs, "creationTimestamp": stamp(now - created)},
             "spec": {
                 reference: {"name": pod.task},
                 "params": [
@@ -405,14 +421,15 @@ class Suite:
             status = {"running": "Unknown", "succeeded": "True", "failed": "False"}[state]
             when = created if decided is None else decided
             found["status"] = {
-                "conditions": [{"type": "Succeeded", "status": status, "lastTransitionTime": stamp(self.now - when)}]
+                "conditions": [{"type": "Succeeded", "status": status, "lastTransitionTime": stamp(now - when)}]
             }
         return found
 
-    def case(self, name, runs=(), held=None, layers=(), **variables):
+    def case(self, name, runs=(), held=None, layers=(), now=None, **variables):
         """Run triggers.sh over a list of the line, with the variables added
-        to it, once."""
+        to it, once, with `date +%s` the present or the instant given."""
         pod = self.pod
+        now = self.now if now is None else now
         case = self.work / name
         case.mkdir(parents=True)
         held = held or source(pod.source)
@@ -441,7 +458,7 @@ class Suite:
         clock = programs / "date"
         clock.write_text(
             f"#!{sys.executable}\nimport os, sys\n"
-            f"if sys.argv[1:] == ['+%s']:\n    print({self.now})\nelse:\n"
+            f"if sys.argv[1:] == ['+%s']:\n    print({now})\nelse:\n"
             f"    os.execv({str(self.busybox / 'date')!r}, ['date'] + sys.argv[1:])\n"
         )
         for program in (stand_in, clock):
@@ -588,6 +605,43 @@ def main():
         "both-new-commit-layer-current", runs=failed_long_ago, held=moved, layers=[layer(OTHER_COMMIT)],
         commit=OTHER_COMMIT, NO_RETRY="true", WAIT_FOR_LAYER=LAYER,
     )
+
+    # NOT_ON.
+    for instant, day in ((SATURDAY_LAST, "saturday-last"), (MONDAY_FIRST, "monday-first")):
+        suite.starts(
+            f"not-on-sunday-{day}", runs=[run("r1", 600, "succeeded", OTHER_COMMIT, now=instant)], now=instant,
+            NOT_ON="Sunday",
+        )
+    for instant, day in ((SUNDAY_FIRST, "sunday-first"), (SUNDAY_LAST, "sunday-last")):
+        suite.nothing(
+            f"not-on-sunday-{day}", runs=[run("r1", 600, "succeeded", OTHER_COMMIT, now=instant)], now=instant,
+            says="it is Sunday, UTC, and no run of", NOT_ON="Sunday",
+        )
+    suite.nothing(
+        "not-on-a-retry", runs=[run("r1", 3600, "failed", decided=past, now=SUNDAY_LAST)], now=SUNDAY_LAST,
+        says="it is Sunday, UTC", NOT_ON="Sunday",
+    )
+    suite.starts(
+        "not-on-a-retry-monday", runs=[run("r1", 3600, "failed", decided=past, now=MONDAY_FIRST)], now=MONDAY_FIRST,
+        says="retrying", NOT_ON="Sunday",
+    )
+    suite.nothing(
+        "not-on-reads-no-layer", runs=[run("r1", 600, "succeeded", OTHER_COMMIT, now=SUNDAY_FIRST)],
+        layers=[layer()], now=SUNDAY_FIRST, says="it is Sunday, UTC", reads_layer=False,
+        NOT_ON="Sunday", WAIT_FOR_LAYER=LAYER,
+    )
+    suite.nothing(
+        "not-on-saturday-and-sunday", runs=[run("r1", 600, "succeeded", OTHER_COMMIT, now=SATURDAY_LAST)],
+        now=SATURDAY_LAST, says="it is Saturday, UTC", NOT_ON="Saturday,Sunday",
+    )
+    suite.starts(
+        "not-on-saturday-and-sunday-monday", runs=[run("r1", 600, "succeeded", OTHER_COMMIT, now=MONDAY_FIRST)],
+        now=MONDAY_FIRST, NOT_ON="Saturday,Sunday",
+    )
+    for index, value in enumerate(("sunday", "Sun", "0", "Sunday,", ",Sunday", "Saturday,,Sunday", "Sunday;x")):
+        suite.expect(
+            suite.case(f"not-on-is-not-days-{index}", runs=for_another, NOT_ON=value), fails=True, says=f"NOT_ON '{value}'"
+        )
 
     if FAILURES:
         raise SystemExit(f"run-trigger: {len(FAILURES)} failed: {', '.join(FAILURES)}")

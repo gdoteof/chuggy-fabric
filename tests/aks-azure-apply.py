@@ -67,9 +67,9 @@ with no `retries`, and a `finally` reporting `$(params.mode)-azure
 $(tasks.apply.status)` at the run's commit through `report-actions`, which
 reads `chuggy-report-azure`.
 
-THE RUN FILE IS IN PLAN MODE. runs/apply-azure-run.yaml, which the layer
+THE RUN FILE IS IN APPLY MODE. runs/apply-azure-run.yaml, which the layer
 does not render, starts `apply-azure` with run-trigger.sh's three
-placeholders, the inputs' as its one annotation, and `mode: plan`, as
+placeholders, the inputs' as its one annotation, and `mode: apply`, as
 `azure-applier` with no API token, on the `core` pool with no toleration,
 under timeouts of 3h30m, 3h10m and 15m. It holds no `${` anywhere, since
 `build-system` substitutes `trigger-runs` strictly.
@@ -101,14 +101,22 @@ layer renders grants everything but `view`'s, which reads: `edit` and
 chart binds its account to `cluster-admin` unless its values set
 `clusterRoleBinding.create: false`.
 
+NO RUN STARTS WHEN AKS MAY DRAIN ITS NODE. infra/azure/aks.tf declares
+exactly two `maintenance_window*` blocks, each of flat attributes, Weekly,
+every week, at `+00:00` on a weekday. For each, every UTC day from its
+opening less the run file's pipeline timeout to its close is a day LINE's
+NOT_ON names: a run started before the window opens has ended by then, and
+none starts inside it.
+
 ADMISSION HOLDS EVERY RUN THERE TO THE FILE. `apply-azure-runs-the-run-file`
 matches the PipelineRuns created in `chuggy-apply`, of anyone, and holds
 their spec but params to the run file's, their param names and order to the
-file's, `mode` to the file's, and their annotations to the file's; its binding
-denies, and reads `flux-system/fabric-azure`, refusing every run where it is
-not there. `apply-azure-pods-are-tektons` matches the pods and TaskRuns
-created there and admits those of the account the vendored release's
-controller Deployment runs as. `build-trigger-creates-a-run-file` does not
+file's, `mode` to MODES, which hold the file's, and their annotations to the
+file's; its binding denies, and reads `flux-system/fabric-azure`, refusing
+every run where it is not there. `apply-azure-pods-are-tektons` matches the
+pods and TaskRuns created there and admits those of the account the vendored
+release's controller Deployment runs as, a TaskRun's `mode` held to MODES.
+`build-trigger-creates-a-run-file` does not
 match `chuggy-apply`. That each refuses what it says is
 tests/aks-admission-policies.py's.
 
@@ -380,8 +388,9 @@ RUN_ANNOTATIONS = {"fabric.chuggy.dev/azure-inputs": "@source-inputs@"}
 RUN_PARAMS = [
     {"name": "url", "value": "@source-url@"},
     {"name": "commit", "value": "@source-commit@"},
-    {"name": "mode", "value": "plan"},
+    {"name": "mode", "value": "apply"},
 ]
+MODES = ["plan", "apply"]
 TIMEOUTS = {"pipeline": "3h30m0s", "tasks": "3h10m0s", "finally": "15m0s"}
 CORE = {"chuggy.dev/durable": "true", "kubernetes.io/os": "linux", "kubernetes.io/arch": "arm64"}
 
@@ -621,8 +630,8 @@ if "${" in RUN_FILE.read_text():
 TRIGGER = ("ServiceAccount", "chuggy-triggers", "build-trigger")
 LINE = (
     "apply-azure run-trigger.sh SOURCE=fabric-azure RUNS_NAMESPACE=chuggy-apply KIND=pipelineruns "
-    "TASK=apply-azure SUBJECT_PARAM=mode IMAGE=plan INPUTS_ANNOTATION=fabric.chuggy.dev/azure-inputs "
-    "RUN_MANIFEST=/runs/apply-azure-run.yaml NO_RETRY=true WAIT_FOR_LAYER=azure-apply"
+    "TASK=apply-azure SUBJECT_PARAM=mode IMAGE=apply INPUTS_ANNOTATION=fabric.chuggy.dev/azure-inputs "
+    "RUN_MANIFEST=/runs/apply-azure-run.yaml NO_RETRY=true WAIT_FOR_LAYER=azure-apply NOT_ON=Sunday"
 )
 RUNS_ROLE = [{"apiGroups": ["tekton.dev"], "resources": ["pipelineruns"], "verbs": ["list", "create", "delete"]}]
 
@@ -681,6 +690,56 @@ if runs_binding is None or runs_binding.get("roleRef") != {
     "apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "build-trigger-runs"
 } or [(s.get("kind"), s.get("namespace"), s.get("name")) for s in runs_binding.get("subjects") or []] != [TRIGGER]:
     refuse(f"layer {LAYER} does not bind {TRIGGER} alone to Role {NAMESPACE}/build-trigger-runs")
+
+# --- the maintenance windows ------------------------------------------------
+
+AKS_TF = ROOT / "infra" / "azure" / "aks.tf"
+WINDOWS = {"maintenance_window_auto_upgrade", "maintenance_window_node_os"}
+# Monday first, so that a day's index over a week of minutes counts from
+# Monday 00:00.
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+DAY = 24 * 60
+
+
+def minutes_of(timeout):
+    found = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", timeout or "")
+    if not found or not timeout:
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in found.groups())
+    return hours * 60 + minutes + (1 if seconds else 0)
+
+
+not_on = set(dict(word.split("=", 1) for word in LINE.split()[2:]).get("NOT_ON", "").split(","))
+longest = minutes_of(TIMEOUTS["pipeline"])
+tf = AKS_TF.read_text()
+blocks = re.findall(r"^\s*(maintenance_window\w*)\s*\{([^}]*)\}", tf, re.MULTILINE)
+if sorted(re.findall(r"\b(maintenance_window\w*)\b", tf)) != sorted(WINDOWS) or sorted(name for name, _ in blocks) != sorted(WINDOWS):
+    refuse(f"{AKS_TF.relative_to(ROOT)} declares {re.findall(r'(maintenance_window[A-Za-z_]*)', tf)}, not {sorted(WINDOWS)} once each")
+for name, body in blocks:
+    if "{" in body:
+        refuse(f"{name} in {AKS_TF.relative_to(ROOT)} nests a block, which this does not read")
+        continue
+    attributes = dict(re.findall(r'^\s*(\w+)\s*=\s*"?([^"\n]*?)"?\s*$', body, re.MULTILINE))
+    start = re.fullmatch(r"(\d\d):(\d\d)", attributes.get("start_time", ""))
+    if (
+        attributes.get("frequency") != "Weekly"
+        or attributes.get("interval") != "1"
+        or attributes.get("utc_offset") != "+00:00"
+        or attributes.get("day_of_week") not in WEEKDAYS
+        or not start
+        or not attributes.get("duration", "").isdigit()
+    ):
+        refuse(f"{name} in {AKS_TF.relative_to(ROOT)} is {attributes}, not Weekly every week at +00:00 on a weekday")
+        continue
+    opens = WEEKDAYS.index(attributes["day_of_week"]) * DAY + int(start.group(1)) * 60 + int(start.group(2))
+    closes = opens + int(attributes["duration"]) * 60
+    days = [WEEKDAYS[day % 7] for day in range((opens - longest) // DAY, closes // DAY + 1)]
+    if not set(days) <= not_on:
+        refuse(
+            f"{name} opens {attributes['day_of_week']} {attributes['start_time']} UTC for {attributes['duration']}h, so a run "
+            f"started on {', '.join(sorted(set(days) - not_on))} may meet it within its {TIMEOUTS['pipeline']}, and "
+            f"`{LINE.split()[0]}` holds only {sorted(not_on)}"
+        )
 
 # --- nothing else writes there ----------------------------------------------
 
@@ -942,12 +1001,9 @@ else:
         names = next((json.loads(m.group(1)) for v in validations for m in [re.search(r"param\.name\) == (\[[^\]]*\])", v)] if m), None)
         if names != [p.get("name") for p in file_params]:
             refuse(f"{RUNS_POLICY} holds a run's params to {names}, and the run file passes {[p.get('name') for p in file_params]}")
-        modes = [
-            m.group(1) for v in validations if '"mode"' in v for m in [re.search(r'param\.value == "([^"]*)"', v)] if m
-        ]
         file_mode = [p.get("value") for p in file_params if p.get("name") == "mode"]
-        if modes != file_mode:
-            refuse(f"{RUNS_POLICY} holds a run's mode to {modes}, and the run file's is {file_mode}")
+        if len(file_mode) != 1 or file_mode[0] not in MODES:
+            refuse(f"the run file's mode is {file_mode}, not one of {MODES}")
         allowed = next(
             (json.loads(m.group(1)) for v in validations
              for m in [re.search(r"name in\s+(\[[^\]]*\])", v)] if m and "annotations" in v),
@@ -960,6 +1016,22 @@ else:
         "name": SOURCE, "namespace": "flux-system", "parameterNotFoundAction": "Deny"
     } or (binding.get("spec") or {}).get("matchResources"):
         refuse(f"{RUNS_POLICY} is not bound once, denying, to flux-system/{SOURCE}, refusing where it is not there")
+
+def modes_of(policy):
+    """What each of the policy's validations that holds `"mode"`'s value holds
+    it in, None where that is not a list."""
+    found = []
+    for validation in (policy.get("spec") or {}).get("validations") or []:
+        expression = validation.get("expression", "")
+        if '"mode"' in expression and "param.value" in expression:
+            listed = re.search(r"param\.value in (\[[^\]]*\])", expression)
+            found.append(json.loads(listed.group(1)) if listed else None)
+    return found
+
+
+for name, policy in ((RUNS_POLICY, runs_policy), (PODS_POLICY, pods_policy)):
+    if policy is not None and modes_of(policy) != [MODES]:
+        refuse(f"{name} holds a mode to {modes_of(policy)}, not to {MODES} once")
 
 if pods_policy is None or objects.get(key(pods_policy)) is None:
     refuse(f"layer {LAYER} declares no ValidatingAdmissionPolicy {PODS_POLICY}")
@@ -989,4 +1061,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it, in plan mode, when build-trigger does")
+print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it, in apply mode, when build-trigger does, and never in a maintenance window")

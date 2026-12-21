@@ -647,9 +647,10 @@
         image-trigger = imageTrigger;
 
         # And AKS's copy of it, run-trigger.sh, run as a line of its trigger
-        # list: the rules a line may add, that a failed run is not retried
-        # and that nothing starts before a layer has applied the commit, and
-        # that a line setting neither is decided as before.
+        # list: the rules a line may add, that a failed run is not retried,
+        # that nothing starts before a layer has applied the commit and that
+        # nothing starts on a day the line names, and that a line setting
+        # none is decided as before.
         run-trigger = runTrigger;
 
         # And what a run publishes: the overlay over this repository's own two

@@ -1,15 +1,15 @@
 #!/bin/sh
 # Whether a run of one Pipeline or Task for one image is started now, and the
-# runs that are kept: gtr's image-trigger.sh, over KIND, with two rules a
+# runs that are kept: gtr's image-trigger.sh, over KIND, with three rules a
 # line may add.
 #
 # triggers.sh runs this for each run `build-trigger` starts but chuggy's
-# release, which gtr's trigger.sh starts: the builds, and the plan of
-# infra/azure, whose `mode` is its SUBJECT_PARAM. Every rule but the two below is
-# image-trigger.sh's, and argued in its header: one source, at most one
-# unfinished run of the image, a run for the commit or the inputs the source
-# holds, a failed run retried after RETRY_DELAY_SECONDS, the newest KEEP_RUNS
-# kept.
+# release, which gtr's trigger.sh starts: the builds, and the apply of
+# infra/azure, whose `mode` is its SUBJECT_PARAM. Every rule but the three
+# below is image-trigger.sh's, and argued in its header: one source, at most
+# one unfinished run of the image, a run for the commit or the inputs the
+# source holds, a failed run retried after RETRY_DELAY_SECONDS, the newest
+# KEEP_RUNS kept.
 #
 # KIND IS WHAT DIFFERS. A two-platform image is two pods, one a platform, so
 # its build is a PipelineRun of `build-two-platform-image`; a stage of a
@@ -35,7 +35,14 @@
 # layer a line waits for: a line that waits for another is refused by the
 # API server, and starts nothing.
 #
-# A line that sets neither is decided as image-trigger.sh decides it.
+# NOT_ON=<day>[,<day>]... IS FOR A RUN A NODE'S DRAIN MUST NOT MEET. A run
+# whose pod is evicted part way has left what it changes partly changed, and
+# the days a line names are those on which its node may be drained. Each day
+# is Monday to Sunday as UTC has it, read off the `date +%s` the retry delay
+# is measured from; on a day it names nothing is started, a retry included,
+# and the line is decided again the next minute. What has started runs on.
+#
+# A line that sets none is decided as image-trigger.sh decides it.
 set -eu
 
 say() {
@@ -76,6 +83,18 @@ WAIT_FOR_LAYER=${WAIT_FOR_LAYER:-}
 case $WAIT_FOR_LAYER in
   *[!a-z0-9.-]*) refuse "WAIT_FOR_LAYER '$WAIT_FOR_LAYER' is not a Kustomization's name" ;;
 esac
+NOT_ON=${NOT_ON:-}
+case $NOT_ON in
+  ,* | *, | *,,* | *[!A-Za-z,]*) refuse "NOT_ON '$NOT_ON' is not days separated by commas" ;;
+esac
+for named in $(printf '%s\n' "$NOT_ON" | tr , ' '); do
+  case $named in
+    Sunday | Monday | Tuesday | Wednesday | Thursday | Friday | Saturday) ;;
+    *) refuse "NOT_ON '$NOT_ON' names '$named', which is not a day" ;;
+  esac
+done
+# The clock, read once: the day NOT_ON is held to, and the retry delay.
+now=$(date +%s)
 
 # The URL the source fetches, and the revision and the digest of the artifact
 # it holds, the last two empty until it holds one.
@@ -140,6 +159,18 @@ applied_by() {
 }
 
 start() {
+  if [ -n "$NOT_ON" ]; then
+    # 1970-01-01, day 0, was a Thursday.
+    set -- Sunday Monday Tuesday Wednesday Thursday Friday Saturday
+    shift $(( (now / 86400 + 4) % 7 ))
+    day=$1
+    case ,$NOT_ON, in
+      *,"$day",*)
+        say "it is $day, UTC, and no run of $IMAGE starts on $NOT_ON: nothing is started"
+        return
+        ;;
+    esac
+  fi
   if [ -n "$WAIT_FOR_LAYER" ]; then
     # An assignment of its own, as the source's read is.
     applied=$(applied_by "$WAIT_FOR_LAYER")
@@ -203,7 +234,7 @@ EOF
   elif [ -n "$NO_RETRY" ]; then
     say "$newest failed on $held at $decided, and is not retried: nothing is started until it is deleted"
   else
-    retry_after=$(date -u -d "@$(($(date +%s) - RETRY_DELAY_SECONDS))" +%Y-%m-%dT%H:%M:%SZ)
+    retry_after=$(date -u -d "@$((now - RETRY_DELAY_SECONDS))" +%Y-%m-%dT%H:%M:%SZ)
     if awk -v decided="$decided" -v after="$retry_after" 'BEGIN { exit !(decided "" > after "") }'; then
       say "$newest failed on $held at $decided, inside the retry delay: nothing is started"
     else

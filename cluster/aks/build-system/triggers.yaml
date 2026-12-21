@@ -9,7 +9,7 @@
 #   and the Kustomization `azure-apply`, which a line waits for; and lists,
 #   creates and deletes runs in `chuggy-build`. It runs runs/build-triggers:
 #   gtr's trigger.sh for chuggy's release, run-trigger.sh for every other
-#   build and for the plan of infra/azure. Its grant on runs in `chuggy-apply`
+#   build and for the apply of infra/azure. Its grant on runs in `chuggy-apply`
 #   is the azure-apply layer's, beside that namespace, and so is the
 #   admission that holds a run there: a Role here would fail this layer's
 #   apply on a cluster without that namespace.

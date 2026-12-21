@@ -1,7 +1,8 @@
 # What a run of infra/azure is: the Task `apply-azure`, seven steps in one pod
 # as `azure-applier`, and the Pipeline that runs it once and reports how it
 # ended as the action `plan-azure` or `apply-azure` at the fabric's commit.
-# runs/apply-azure-run.yaml is what a person starts one from, in plan mode.
+# runs/apply-azure-run.yaml is what `build-trigger` starts one from, in apply
+# mode, and a person in either mode.
 #
 # THE GUARD IS A GATE BECAUSE NO STEP SETS `onError`. A step that fails stops
 # every step after it, so a plan guard.py refuses is never applied, and an

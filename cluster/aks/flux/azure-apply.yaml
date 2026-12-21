@@ -2,9 +2,10 @@
 # applies infra/azure after a merge stands in, the account it signs in to
 # Azure as, where its pods may go, the one thing that account may write in the
 # cluster, `build-trigger`'s grant on runs there, the source it reads, the run
-# itself, and the admission that holds every run to the run file in plan
-# mode. `build-trigger` starts a run after a merge that changes what the
-# source keeps, once this layer has applied that commit.
+# itself, and the admission that holds every run to the run file, in plan or
+# apply mode. `build-trigger` starts a run in apply mode after a merge that
+# changes what the source keeps, once this layer has applied that commit, on
+# any day but Sunday (UTC).
 #
 # A LAYER OF ITS OWN, and not part of `build-system`, so that a fault here
 # stops this layer alone and suspending it is one object.
