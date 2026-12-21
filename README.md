@@ -2708,8 +2708,8 @@ the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
 not the `chuggy` layer's control plane, and sharing nothing with it. To keep
 the two apart, everything of the orchestrator's is named `chug` and kept in
 files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`
-and `cluster/aks/postgres-setup/chug.{yaml,sql}`. What Terraform makes for
-it is tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
+and `cluster/aks/postgres-setup/chug.{yaml,sql}`. Its identity is tagged
+`app = "chug"`. Its vault secrets are `chug-*`, which the
 chug.gy site's `chug-gy-*` are not.
 
 It reads its secrets from the vault itself, by name, as its configuration
@@ -2721,13 +2721,19 @@ assignment each, and on nothing else, so none of them is in a Kubernetes
 Secret: its database password, the files signing key, the GitHub App key,
 the job identity key, the session key and the web client's secret.
 
-All six are Terraform's resources. The database password is Terraform's
-value too, made as the server administrator's is. The other five are the
-server's own keys, copied from where it ran before: an operator loads each
-value with `az keyvault secret set`, the PEMs as text and the others as
-base64 with content type `application/octet-stream`, which the server
-decodes. Terraform ignores their values and every other attribute, and holds
-only that each exists and who reads it. They were taken over by `import`.
+No secret value is Terraform's. Each secret is declared in
+`infra/azure/chug.tf` as an Azure Resource Manager resource (`azapi`), which
+Resource Manager answers without its value, so no plan, state or Terraform
+identity holds or reads one. Each value is only ever given through the API,
+by an operator with `az keyvault secret set`: the PEMs as text, the files
+and session keys and the web client's secret as base64 with content type
+`application/octet-stream`, which the server decodes, and the database
+password as a value made for it. A secret is loaded first and then declared
+by `import`; Terraform never makes or changes one, and ignores every
+attribute of each, since a write through Resource Manager without a value is
+no way to keep one. The same file declares the company account's DNS token
+for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
+to declare `chug.chug.gy`'s record, and which nothing in the cluster reads.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations at each start.

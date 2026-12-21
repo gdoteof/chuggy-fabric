@@ -1,36 +1,38 @@
 # The orchestrator at chug.chug.gy: chuggy-ai/chuggy's server, the `chug` app.
 # It is not the older chuggy, and shares nothing with it. Everything of its
-# here is in this file and named `chug`, and what Terraform makes for it is
-# tagged `app = "chug"`; the keys it takes over keep the tags they were
-# loaded with (README.md, "The orchestrator at chug.chug.gy").
+# here is in this file and named `chug`, and its identity is tagged
+# `app = "chug"` (README.md, "The orchestrator at chug.chug.gy").
+#
+# NO SECRET VALUE IS TERRAFORM'S. Each secret below is declared here, and its
+# value is only ever given through the API, by an operator with
+# `az keyvault secret set`. They are Azure Resource Manager resources
+# (azapi), which Resource Manager answers without a value, so no plan, state
+# or Terraform identity holds or reads one. A secret is loaded before it is
+# declared, and declared by `import`: Terraform never makes or changes one,
+# and ignores every attribute of each, since a write through Resource
+# Manager without a value is no way to keep one.
 locals {
-  chug_tags = merge(local.tags, { app = "chug" })
+  chug_secrets = toset([
+    # `chug_owner`'s password, which the Job that makes the role reads too,
+    # through External Secrets (cluster/aks/secrets/chug.yaml).
+    "chug-database-password",
+    # The server's own keys, copied from where it ran before. The server
+    # reads an `application/octet-stream` secret as base64 and decodes it,
+    # and any other as text.
+    "chug-files-signing-key",
+    "chug-github-app-key",
+    "chug-job-identity-key",
+    "chug-session-key",
+    "chug-web-client-secret",
+    # The company account's DNS token for chug.gy, which infra/cloudflare is
+    # given as TF_VAR_company_dns_token to declare chug.chug.gy's record
+    # (infra/cloudflare/chug.tf). Nothing in the cluster reads it.
+    "cloudflare-token-company-dns",
+  ])
 
-  # The secrets the server reads itself, by workload identity, as its
-  # configuration names them (its `secrets` of kind AzureKeyVault), with the
-  # content type each is kept as: the server reads an
-  # `application/octet-stream` secret as base64 and decodes it, any other as
-  # text. These five are the server's own keys, copied from where it ran
-  # before, so their values are not Terraform's: Terraform holds that each
-  # secret exists and who may read it, and never its value.
-  chug_copied_secrets = {
-    "chug-files-signing-key" = "application/octet-stream"
-    "chug-github-app-key"    = "application/x-pem-file"
-    "chug-job-identity-key"  = "application/x-pem-file"
-    "chug-session-key"       = "application/octet-stream"
-    "chug-web-client-secret" = "application/octet-stream"
-  }
-
-  # Each secret as it was first loaded, by the version Terraform takes it
-  # over at.
-  chug_imported_versions = {
-    "chug-database-password" = "dcb59cbea19f47378d3146884146bcaa"
-    "chug-files-signing-key" = "d5258434cccc442f89a96c6a2cdc758a"
-    "chug-github-app-key"    = "f3b58dd16a66427fa57197f5edafa942"
-    "chug-job-identity-key"  = "2a7d5b5fe37744f89d40c6b01e041520"
-    "chug-session-key"       = "51d8940a95864e4cb384076d24c29c2d"
-    "chug-web-client-secret" = "5c49af418268444fb35118ea5a6bf5aa"
-  }
+  # What the server reads by workload identity, as its configuration names
+  # them (its `secrets` of kind AzureKeyVault), and no other.
+  chug_reads = setsubtract(local.chug_secrets, ["cloudflare-token-company-dns"])
 }
 
 # The identity the server signs in as, federated with the service account
@@ -39,7 +41,7 @@ resource "azurerm_user_assigned_identity" "chug" {
   name                = "${local.name}-chug"
   resource_group_name = azurerm_resource_group.main.name
   location            = var.location
-  tags                = local.chug_tags
+  tags                = merge(local.tags, { app = "chug" })
 }
 
 resource "azurerm_federated_identity_credential" "chug" {
@@ -50,35 +52,13 @@ resource "azurerm_federated_identity_credential" "chug" {
   subject                   = "system:serviceaccount:chug:chug"
 }
 
-# `chug_owner`'s password, made here as the administrator's is
-# (postgres.tf). The Job that makes the role reads it through External
-# Secrets (cluster/aks/secrets/chug.yaml), and the server from the vault.
-resource "random_password" "chug_database" {
-  length  = 64
-  special = false
-}
+resource "azapi_resource" "chug_secret" {
+  for_each = local.chug_secrets
 
-resource "azurerm_key_vault_secret" "chug_database_password" {
-  name         = "chug-database-password"
-  key_vault_id = azurerm_key_vault.main.id
-  value        = random_password.chug_database.result
-  content_type = "text/plain"
-  tags         = local.chug_tags
-}
-
-# The server's own keys. Their values are loaded into the vault by an
-# operator, never by Terraform: `value` is required of the resource and
-# ignored, and so is every other attribute, because the provider writes a
-# changed content type or tag as a new version holding `value`. A new
-# value, or a new content type, is a new version an operator loads with
-# `az keyvault secret set`.
-resource "azurerm_key_vault_secret" "chug" {
-  for_each = local.chug_copied_secrets
-
-  name         = each.key
-  key_vault_id = azurerm_key_vault.main.id
-  value        = "loaded by an operator"
-  content_type = each.value
+  type      = "Microsoft.KeyVault/vaults/secrets@2023-07-01"
+  name      = each.key
+  parent_id = azurerm_key_vault.main.id
+  body      = { properties = {} }
 
   lifecycle {
     ignore_changes = all
@@ -86,26 +66,18 @@ resource "azurerm_key_vault_secret" "chug" {
 }
 
 import {
-  to = azurerm_key_vault_secret.chug_database_password
-  id = "${azurerm_key_vault.main.vault_uri}secrets/chug-database-password/${local.chug_imported_versions["chug-database-password"]}"
+  for_each = local.chug_secrets
+
+  to = azapi_resource.chug_secret[each.key]
+  id = "${azurerm_key_vault.main.id}/secrets/${each.key}"
 }
 
-import {
-  for_each = local.chug_copied_secrets
-
-  to = azurerm_key_vault_secret.chug[each.key]
-  id = "${azurerm_key_vault.main.vault_uri}secrets/${each.key}/${local.chug_imported_versions[each.key]}"
-}
-
-# Key Vault Secrets User on each of the six, one assignment each, and on no
-# other secret.
+# Key Vault Secrets User on each secret the server reads, one assignment
+# each, and on no other secret.
 resource "azurerm_role_assignment" "chug" {
-  for_each = merge(
-    { for name, secret in azurerm_key_vault_secret.chug : name => secret.resource_versionless_id },
-    { "chug-database-password" = azurerm_key_vault_secret.chug_database_password.resource_versionless_id },
-  )
+  for_each = local.chug_reads
 
-  scope                = each.value
+  scope                = azapi_resource.chug_secret[each.key].id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.chug.principal_id
   principal_type       = "ServicePrincipal"
@@ -114,7 +86,7 @@ resource "azurerm_role_assignment" "chug" {
 # External Secrets reads the database password, and no other of these, for
 # the Job in `postgres-setup` that gives it to the role.
 resource "azurerm_role_assignment" "external_secrets_chug" {
-  scope                = azurerm_key_vault_secret.chug_database_password.resource_versionless_id
+  scope                = azapi_resource.chug_secret["chug-database-password"].id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
   principal_type       = "ServicePrincipal"
