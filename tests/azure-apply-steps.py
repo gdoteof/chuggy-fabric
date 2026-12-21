@@ -39,6 +39,16 @@ THE CASES:
   hash, leaves an executable `terraform` alone in $TOOLS_DIR, and at another
   hash leaves nothing; both architectures pinned, another refused; the version
   inside infra/azure/versions.tf's `required_version`;
+- approvals.py, imported, with an `open_url` and a `sleep` of this check's:
+  every case ends 0, prints neither the bearer nor anything of the body, and
+  keeps an answer only at mode 0600. A 200 is kept, asked once as a GET of
+  APPROVALS/COMMIT whose unredirected headers alone carry `Bearer <token>`,
+  the token's blanks dropped; a 404, 400, 401 or 302 is asked once and keeps
+  nothing, an old ANSWER removed; one longer than ANSWER_MAX is not kept; a
+  503 and a transport error are asked again, WAIT apart, ATTEMPTS times in
+  all, which with TIMEOUT stay within a minute; and no bearer, a blank or
+  non-printable one, a bad commit or an address that is not https of a path
+  alone asks nothing. Its opener follows no redirect;
 - read, not run: no file in cluster/aks/azure-apply spells `force-unlock`.
 
 WHAT IT CANNOT SHOW. The real Terraform, and so whether its flags and the
@@ -47,8 +57,10 @@ real archives against their pins; HTTPS; the workload identity token; and the
 read-only root filesystem.
 """
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -56,6 +68,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -382,6 +396,164 @@ def version(text):
 pinned = version(fetch.VERSION)
 check(version(floor) <= pinned[: len(version(floor))] and pinned <= version(ceiling),
       f"Terraform {fetch.VERSION} is outside >= {floor}, <= {ceiling}")
+
+# approvals.py, imported, asking a stand-in for chuggy.
+spec = importlib.util.spec_from_file_location("approvals", STEPS / "approvals.py")
+approvals = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(approvals)
+BEARER_TOKEN = "REPORTER-BEARER-VALUE"
+BODY_MARKER = "ANSWER-BODY-MARKER"
+APPROVALS = "https://app.chug.gy/api/v1/tenants/vteng/projects/chuggy/actions/apply-azure/approvals"
+ASKED_COMMIT = "c" * 40
+BODY = json.dumps({"commit": ASKED_COMMIT, "approved": [], "excluded": [], "complete": False,
+                   "marker": BODY_MARKER}).encode()
+
+
+class Answered:
+    """A response as urlopen gives one."""
+
+    def __init__(self, status, body):
+        self.status, self.body = status, body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return self.body if size < 0 else self.body[:size]
+
+
+# The token with blanks about it and within it, which chuggy drops.
+BEARER_FILE = " REPORTER-BEARER \t-VAL\r\nUE\n"
+
+
+def ask_approvals(name, answers, bearer=BEARER_FILE, **env):
+    """Run approvals.main with `answers` given in turn, the last repeated:
+    a status, (200, body) or an exception. (exit, printed, asked, sleeps,
+    the answer kept or None)."""
+    base = WORK / f"approvals-{name}"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True)
+    bearer_path = base / "token"
+    if bearer is not None:
+        bearer_path.write_bytes(bearer.encode() if isinstance(bearer, str) else bearer)
+    answer = base / "approvals.json"
+    if "ANSWER" not in env:
+        answer.write_text("an old answer")
+    environ = {"APPROVALS": APPROVALS, "COMMIT": ASKED_COMMIT, "BEARER": str(bearer_path), "ANSWER": str(answer)}
+    environ = {k: v for k, v in dict(environ, **env).items() if v is not None}
+    asked, sleeps, pending = [], [], list(answers)
+
+    def open_url(request, timeout):
+        asked.append((request, timeout))
+        given = pending.pop(0) if len(pending) > 1 else pending[0]
+        if isinstance(given, BaseException):
+            raise given
+        status, body = given if isinstance(given, tuple) else (given, BODY)
+        if status != 200:
+            raise urllib.error.HTTPError(request.full_url, status, "an answer", {}, io.BytesIO(body))
+        return Answered(status, body)
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+        status = approvals.main(environ, open_url=open_url, sleep=sleeps.append)
+    printed = printed.getvalue()
+    check(status == 0, f"approvals, {name}: exit {status}")
+    check(BEARER_TOKEN not in printed, f"approvals, {name}: printed the bearer")
+    check(BODY_MARKER not in printed, f"approvals, {name}: printed the body")
+    check(all(line.startswith("approvals: ") for line in printed.splitlines()),
+          f"approvals, {name}: printed {printed!r}")
+    kept = None
+    if answer.exists():
+        mode = stat.S_IMODE(answer.stat().st_mode)
+        check(mode == 0o600, f"approvals, {name}: kept at mode {mode:o}")
+        kept = answer.read_bytes()
+    return printed, asked, sleeps, kept
+
+
+printed, asked, sleeps, kept = ask_approvals("200", [200])
+check(kept == BODY, f"approvals, 200: kept {kept!r}")
+check(printed == f"approvals: chuggy answered 200, {len(BODY)} bytes, kept for the guard\n",
+      f"approvals, 200: printed {printed!r}")
+check(len(asked) == 1 and not sleeps, f"approvals, 200: asked {len(asked)} times, slept {sleeps}")
+if asked:
+    request, timeout = asked[0]
+    check(request.get_method() == "GET" and request.full_url == f"{APPROVALS}/{ASKED_COMMIT}",
+          f"approvals, 200: asked {request.get_method()} {request.full_url}")
+    check(request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER_TOKEN}", "Accept": "application/json"},
+          f"approvals, 200: unredirected headers {sorted(request.unredirected_hdrs)}")
+    check(request.headers == {} and request.data is None, "approvals, 200: a redirected header or a body")
+    check(timeout == approvals.TIMEOUT, f"approvals, 200: a timeout of {timeout}")
+
+for status in (404, 400, 401, 302):
+    printed, asked, sleeps, kept = ask_approvals(str(status), [status])
+    check(len(asked) == 1 and not sleeps and kept is None,
+          f"approvals, {status}: asked {len(asked)} times, kept {kept!r}")
+    check(f"chuggy answered {status}, so nothing is approved" in printed, f"approvals, {status}: {printed!r}")
+
+printed, asked, sleeps, kept = ask_approvals("at-most", [(200, b" " * approvals.ANSWER_MAX)])
+check(kept is not None and len(kept) == approvals.ANSWER_MAX, "approvals, ANSWER_MAX bytes: not kept")
+printed, asked, sleeps, kept = ask_approvals("too-long", [(200, BODY + b" " * approvals.ANSWER_MAX)])
+check(len(asked) == 1 and kept is None, f"approvals, over ANSWER_MAX: asked {len(asked)} times, kept {kept is not None}")
+
+printed, asked, sleeps, kept = ask_approvals("503-503-200", [503, 503, 200])
+check(kept == BODY and len(asked) == 3 and sleeps == [approvals.WAIT] * 2,
+      f"approvals, 503, 503, 200: asked {len(asked)}, slept {sleeps}, kept {kept is not None}")
+for name, given in (("503", 503), ("URLError", urllib.error.URLError("refused")), ("timeout", TimeoutError())):
+    printed, asked, sleeps, kept = ask_approvals(f"{name}-throughout", [given])
+    check(len(asked) == approvals.ATTEMPTS and sleeps == [approvals.WAIT] * (approvals.ATTEMPTS - 1)
+          and kept is None, f"approvals, {name} throughout: asked {len(asked)}, slept {sleeps}")
+check(approvals.ATTEMPTS * approvals.TIMEOUT + (approvals.ATTEMPTS - 1) * approvals.WAIT <= 60,
+      "approvals: ATTEMPTS, TIMEOUT and WAIT bound the step past a minute")
+printed, asked, sleeps, kept = ask_approvals("raised", [ValueError(BEARER_TOKEN)])
+check(len(asked) == 1 and kept is None and "ValueError" in printed, f"approvals, an exception: {printed!r}")
+
+for name, bearer, env in (
+    ("no-bearer", None, {}),
+    ("empty-bearer", "", {}),
+    ("blank-bearer", " \t\r\n", {}),
+    ("vertical-tab", "two\x0bwords", {}),
+    ("no-break-space", "two words", {}),
+    ("non-ascii", "tokén", {}),
+    ("control", "tok\x00en", {}),
+    ("short-commit", BEARER_TOKEN, {"COMMIT": "c" * 39}),
+    ("long-commit", BEARER_TOKEN, {"COMMIT": "c" * 64}),
+    ("uppercase-commit", BEARER_TOKEN, {"COMMIT": "C" * 40}),
+    ("commit-newline", BEARER_TOKEN, {"COMMIT": "c" * 40 + "\n"}),
+    ("no-commit", BEARER_TOKEN, {"COMMIT": None}),
+    ("http", BEARER_TOKEN, {"APPROVALS": "http" + APPROVALS[len("https"):]}),
+    ("query", BEARER_TOKEN, {"APPROVALS": APPROVALS + "?x=1"}),
+    ("user", BEARER_TOKEN, {"APPROVALS": "https://u@app.chug.gy/approvals"}),
+    ("no-path", BEARER_TOKEN, {"APPROVALS": "https://app.chug.gy"}),
+    ("no-approvals", BEARER_TOKEN, {"APPROVALS": None}),
+):
+    printed, asked, sleeps, kept = ask_approvals(name, [200], bearer=bearer, **env)
+    check(not asked and kept is None, f"approvals, {name}: asked {len(asked)} times, kept {kept is not None}")
+
+printed, asked, sleeps, kept = ask_approvals("no-answer", [200], ANSWER=None)
+check(not asked, f"approvals, no ANSWER: asked {len(asked)} times")
+
+proxied = {k: os.environ.get(k) for k in ("https_proxy", "HTTPS_PROXY")}
+os.environ.update({k: "http://proxy.invalid:3128" for k in proxied})
+try:
+    opener = approvals.build_opener()
+finally:
+    for k, v in proxied.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+redirects = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+check(len(redirects) == 1 and type(redirects[0]) is not urllib.request.HTTPRedirectHandler,
+      f"approvals: the opener's redirect handlers are {[type(h).__name__ for h in redirects]}")
+if redirects:
+    request = urllib.request.Request(f"{APPROVALS}/{ASKED_COMMIT}")
+    check(redirects[0].redirect_request(request, None, 302, "Found", {}, "https://elsewhere.invalid/") is None,
+          "approvals: the redirect handler follows a redirect")
+proxies = [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+check(all(h.proxies == {} for h in proxies), "approvals: the opener takes a proxy from the environment")
 
 # Read, not run.
 for path in sorted(STEPS.rglob("*")):
