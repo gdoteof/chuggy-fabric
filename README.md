@@ -2211,7 +2211,7 @@ namespace may run it as any service account there.
 | Namespace and account | Identity | Pushes to |
 |---|---|---|
 | `chuggy-build/builder` | `BUILD_PUSH_CLIENT_ID` | `staging/` |
-| `chuggy-publish/release-publisher` | `RELEASE_PUBLISH_CLIENT_ID` | `chuggy/api`, `chuggy/web`, `chuggy/release`, `chuggy/worker`, `chuggy/worker-runtime`, `chuggy/chat`, `chug-gy/web`, `chug-gy/docs`, `track-record/server`, `sirdocalot/server`, `chuggy-git/server` |
+| `chuggy-publish/release-publisher` | `RELEASE_PUBLISH_CLIENT_ID` | `chuggy/api`, `chuggy/web`, `chuggy/release`, `chuggy/worker`, `chuggy/worker-runtime`, `chuggy/chat`, `chug-gy/web`, `chug-gy/docs`, `track-record/server`, `sirdocalot/server`, `chuggy-git/server`, `chuggy-hosting/api` |
 
 A trailing `/` is every repository under it. The publisher reads `staging/`
 and pushes nothing there; the builder neither reads nor pushes anything else.

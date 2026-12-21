@@ -17,7 +17,8 @@
       "chug-gy/docs",
       "track-record/server",
       "sirdocalot/server",
-      "chuggy-git/server"
+      "chuggy-git/server",
+      "chuggy-hosting/api"
     ]
   }
 }
