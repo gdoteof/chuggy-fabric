@@ -38,9 +38,10 @@ otherwise a download writes into the lock every hash the registry's checksums
 list, other platforms' included, so a lock that changes at an unchanged
 version is refused in review. The exception is a `h1:` of a package whose
 `zh:` the lock already records, such as the linux_arm64 lines `terraform
-providers lock -platform=linux_arm64` adds at these versions: the applier
-(`cluster/aks/azure-apply`) runs on Arm nodes, and Terraform refuses a
-provider whose unpacked directory matches no `h1:`. No build is new, so no new
+providers lock -platform=linux_arm64` adds at these versions, and the
+darwin_arm64 lines: the applier (`cluster/aks/azure-apply`) runs on Arm
+nodes, an operator may run a layer from an Apple silicon Mac, and Terraform
+refuses a provider whose unpacked directory matches no `h1:`. No build is new, so no new
 evidence is owed. An upgrade is one pull request that changes both files.
 `tests/terraform-pins.py` refuses a `versions.tf` in any shape but one CLI
 range and one exact version of each provider, anything else under
