@@ -528,7 +528,12 @@
         # and services where the NetworkPolicies expect them.
         azure-infra = azureInfra;
 
-        # And the guard a merged plan of it is read by before it is applied:
+        # The company Cloudflare account's tokens under infra/cloudflare: none
+        # writes R2 beyond a bucket's objects, and each administrator a plan
+        # reads is admitted by admit-operators.sh.
+        cloudflare-tokens = import ./tests/cloudflare-tokens.nix { inherit pkgs; };
+
+        # And the guard a merged plan of infra/azure is read by before it is applied:
         # what it refuses, its two lists pinned, and no value printed.
         azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
 

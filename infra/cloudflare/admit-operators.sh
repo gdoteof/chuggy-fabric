@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets each Cloudflare token administrator's address filter, the Chuggy
-# account's (cloudflare-token-admin) and the second account's
-# (cloudflare-token-admin-personal, README.md), to the addresses the AKS API
+# account's (cloudflare-token-admin), the second account's
+# (cloudflare-token-admin-personal) and the company account's
+# (cloudflare-token-admin-company, README.md), to the addresses the AKS API
 # admits: the operators' (the Azure account layer's operator_ip_ranges) and
 # the cluster's egress address.
 #
@@ -29,7 +30,7 @@ vault=chuggy-production-kv
 egress=chuggy-production-egress
 # Each administrator's Key Vault secret and its account's name, empty for the
 # one account the token sees, which is named in no file.
-administrators="cloudflare-token-admin:Chuggy cloudflare-token-admin-personal:"
+administrators="cloudflare-token-admin:Chuggy cloudflare-token-admin-personal: cloudflare-token-admin-company:"
 # The spend check's image, which the cluster already runs.
 image=python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
 

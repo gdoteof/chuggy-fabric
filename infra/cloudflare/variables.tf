@@ -33,3 +33,9 @@ variable "personal_token_admin" {
   type        = string
   sensitive   = true
 }
+
+variable "company_token_admin" {
+  description = "The company account's token administrator, the Key Vault secret cloudflare-token-admin-company. Given as TF_VAR_company_token_admin, never in a file."
+  type        = string
+  sensitive   = true
+}

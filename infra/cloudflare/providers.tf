@@ -12,6 +12,14 @@ provider "cloudflare" {
   api_token = var.personal_token_admin
 }
 
+# The company account's token administrator, the Key Vault secret
+# cloudflare-token-admin-company (README.md, "The company account"), given as
+# TF_VAR_company_token_admin as the second is.
+provider "cloudflare" {
+  alias     = "company"
+  api_token = var.company_token_admin
+}
+
 provider "azurerm" {
   features {}
 
