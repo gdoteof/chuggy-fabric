@@ -90,11 +90,14 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
 # and the role the backup dumps as, there, where a Job makes it, and where the
 # backup reads it, cluster/aks/postgres-backup/; and the deploy key on
-# chuggy-ai/chuggy-hosting, into the one namespace whose build fetches it.
+# chuggy-ai/chuggy-hosting, into the one namespace whose build fetches it;
+# and the orchestrator's database password, into the one namespace whose Job
+# gives it to the role: the server reads it from the vault itself.
 CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
     "chuggy-hosting-source-identity": {"chuggy-build"},
+    "chug-database-password": {"postgres-setup"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until

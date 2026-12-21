@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Hold the AKS `postgres-setup` layer to what it renders, and run its Ory,
-chuggy, sirdocalot and SpiceDB Jobs' scripts as the rendered pods give them,
+chuggy, sirdocalot, SpiceDB and orchestrator Jobs' scripts as the rendered pods give them,
 against a PostgreSQL made to answer as Azure's does.
 
     postgres-setup.py <repository root> <tofu output -json sample> <work directory>
@@ -50,6 +50,10 @@ THE CASES:
   not create one; the read login reads it, may not write it, and its
   transactions are read-only by default; the backup reads it, and the
   administrator holds no CREATE on it afterwards;
+- the orchestrator's Job, run after Ory's for the same reason, makes `chug`,
+  `public` `chug_owner`'s; the owner signs in and creates a table there, as
+  the server's migrations do at start, which `postgres_backup` reads, and
+  the administrator holds no CREATE on it afterwards;
 - a second run of each succeeds and changes none of it;
 - each script without its ALTER SCHEMA, on a new server's databases, fails
   its Job, at the check, rather than completing.
@@ -100,6 +104,9 @@ SIRDOCALOT = "sirdocalot-database"
 # SpiceDB's, after Ory's as well. Its owner migrates; the read-write servers
 # sign in as the app login, the read-only servers as the read login.
 SPICEDB = "spicedb-database"
+# The orchestrator's, after Ory's as well. One role, its owner, which the
+# server signs in as and which runs its migrations in `public`.
+CHUG = "chug-database"
 SPICEDB_LOGINS = {
     "spicedb_owner": "SPICEDB_OWNER_PASSWORD",
     "spicedb_app_login": "SPICEDB_APP_PASSWORD",
@@ -394,6 +401,9 @@ def password_of(role):
     if role == "sirdocalot_owner":
         ref = pod_of(SIRDOCALOT)[2]["SIRDOCALOT_PASSWORD"]["valueFrom"]["secretKeyRef"]
         return secret_value(ref["name"], ref["key"])
+    if role == "chug_owner":
+        ref = pod_of(CHUG)[2]["CHUG_PASSWORD"]["valueFrom"]["secretKeyRef"]
+        return secret_value(ref["name"], ref["key"])
     ref = ENV[variable[role]]["valueFrom"]["secretKeyRef"]
     return secret_value(ref["name"], ref["key"])
 
@@ -486,6 +496,33 @@ def sirdocalot_cases(sockets):
         refuse(f"{database}: the administrator keeps CREATE on it")
 
 
+def chug_cases(sockets):
+    """The orchestrator's owner signs in and makes a table in `public`, as the
+    server's migrations do at start; the backup reads it; the administrator
+    keeps no CREATE on the database."""
+    owner, database = "chug_owner", "chug"
+    public = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
+                 database=database).stdout.strip()
+    if public != owner:
+        refuse(f"{database}: public is {public}'s, not {owner}'s")
+    migrated = sql(
+        sockets,
+        "CREATE TABLE public.migrated (id int PRIMARY KEY); INSERT INTO public.migrated VALUES (1);",
+        database=database, user=owner, password=password_of(owner), check=False,
+    )
+    if migrated.returncode != 0:
+        refuse(f"{database}: its owner cannot migrate: {migrated.stderr.strip()}")
+        return
+    read = sql(sockets, "SELECT count(*) FROM public.migrated;",
+               database=database, user=BACKUP, password=password_of(BACKUP), check=False)
+    if read.returncode != 0 or read.stdout.strip() != "1":
+        refuse(f"{database}: {BACKUP} cannot read it: {read.stderr.strip()}")
+    create = sql(sockets, f"SELECT has_database_privilege('{ADMIN}', '{database}', 'CREATE')",
+                 database=database).stdout.strip()
+    if create != "f":
+        refuse(f"{database}: the administrator keeps CREATE on it")
+
+
 def spicedb_cases(sockets):
     """SpiceDB's owner migrates; the app login reads and writes and makes
     nothing; the read login reads and writes nothing, by grant and by its
@@ -559,9 +596,14 @@ def cases():
         if spicedb.returncode != 0:
             refuse(f"{SPICEDB} failed on a server answering as Azure's:\n{spicedb.stdout}{spicedb.stderr}")
             return
+        chug = run_job("chug-first", sockets, job=CHUG)
+        if chug.returncode != 0:
+            refuse(f"{CHUG} failed on a server answering as Azure's:\n{chug.stdout}{chug.stderr}")
+            return
         after = state(sockets)
         sirdocalot_cases(sockets)
         spicedb_cases(sockets)
+        chug_cases(sockets)
         for database in DATABASES:
             owner = sql(sockets, "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public'",
                         database=database).stdout.strip()
@@ -614,6 +656,7 @@ def cases():
         again = run_job("chuggy-again", sockets, job=CHUGGY_JOB)
         sirdocalot_again = run_job("sirdocalot-again", sockets, job=SIRDOCALOT)
         spicedb_again = run_job("spicedb-again", sockets, job=SPICEDB)
+        chug_again = run_job("chug-again", sockets, job=CHUG)
         if second.returncode != 0:
             refuse(f"the Job does not run again:\n{second.stdout}{second.stderr}")
         elif again.returncode != 0:
@@ -622,16 +665,19 @@ def cases():
             refuse(f"{SIRDOCALOT} does not run again:\n{sirdocalot_again.stdout}{sirdocalot_again.stderr}")
         elif spicedb_again.returncode != 0:
             refuse(f"{SPICEDB} does not run again:\n{spicedb_again.stdout}{spicedb_again.stderr}")
+        elif chug_again.returncode != 0:
+            refuse(f"{CHUG} does not run again:\n{chug_again.stdout}{chug_again.stderr}")
         elif state(sockets) != after:
             refuse(f"a second run changed the server:\n{after}\n{state(sockets)}")
     finally:
         stop_server(data)
 
-    for job in (JOB, CHUGGY_JOB, SIRDOCALOT, SPICEDB):
+    for job in (JOB, CHUGGY_JOB, SIRDOCALOT, SPICEDB, CHUG):
         data, sockets = server(f"unowned-{job}")
         try:
-            # sirdocalot's and SpiceDB's grant to the backup role Ory's Job makes.
-            if job in (SIRDOCALOT, SPICEDB) and run_job(f"unowned-{job}-ory", sockets).returncode != 0:
+            # sirdocalot's, SpiceDB's and the orchestrator's grant to the backup
+            # role Ory's Job makes.
+            if job in (SIRDOCALOT, SPICEDB, CHUG) and run_job(f"unowned-{job}-ory", sockets).returncode != 0:
                 refuse(f"{JOB} does not run on a new server before {job}")
                 continue
             script = CONFIGMAPS[pod_of(job)[0]["volumes"][0]["configMap"]["name"]]["data"]
@@ -652,4 +698,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB}, {JOB}, {SIRDOCALOT} and {SPICEDB} each run twice on an Azure-like server, held")
+print(f"postgres setup: {len(jobs)} Jobs in {NAMESPACE}, {CHUGGY_JOB}, {JOB}, {SIRDOCALOT}, {SPICEDB} and {CHUG} each run twice on an Azure-like server, held")
