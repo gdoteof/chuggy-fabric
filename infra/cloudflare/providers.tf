@@ -20,6 +20,16 @@ provider "cloudflare" {
   api_token = var.company_token_admin
 }
 
+# The company account's DNS token for chug.gy, which the administrator above
+# does not hold: the Key Vault secret
+# cloudflare-token-company-dns (README.md, "The company account's DNS"),
+# given as TF_VAR_company_dns_token as the administrators are, so that no state
+# holds it.
+provider "cloudflare" {
+  alias     = "company_dns"
+  api_token = var.company_dns_token
+}
+
 provider "azurerm" {
   features {}
 
