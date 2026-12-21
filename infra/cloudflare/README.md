@@ -138,6 +138,23 @@ points at, by its ID (`company_tunnel`). It is not an administrator and
 `admit-operators.sh` does not set its filter: when an operator's address
 changes, its filter is edited in the dashboard.
 
+## The backup bucket
+
+The company account's `chuggy-postgres-backups`, its lock and lifecycle
+(cluster/aks/postgres-backup/r2/) and the copies of the backups already made
+are made by an operator with `backup-bucket.sh`, from main at a named commit;
+its header says how, and which token does what. Each token it makes lasts an
+hour and admits this machine's address alone, and is deleted when it exits,
+whatever the path; `./backup-bucket.sh tidy` deletes one it could not.
+
+They are not declared here. A plan could read them with Workers R2 Storage
+Read, but changing them takes Workers R2 Storage Write in the account that
+holds the backups, held by whoever applies for as long as the apply runs, and
+no token there may hold it (above). A hand apply would make the same
+exception `make` makes; an applier could hold no such token, so it could plan
+a drift it could never apply. Declared, they would add only that drift, which
+a check reading them with Storage Read shows as well.
+
 ## The readers
 
 The nightly drift check plans this directory as the readers, not as the

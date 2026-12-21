@@ -533,6 +533,11 @@
         # reads is admitted by admit-operators.sh.
         cloudflare-tokens = import ./tests/cloudflare-tokens.nix { inherit pkgs; };
 
+        # The company account's backup bucket, made and filled by
+        # infra/cloudflare/backup-bucket.sh, run against fakes: its tokens
+        # deleted whatever the path, and no secret in an argument or output.
+        backup-bucket = import ./tests/backup-bucket.nix { inherit pkgs; };
+
         # And the guard a merged plan of infra/azure is read by before it is applied:
         # what it refuses, its two lists pinned, and no value printed.
         azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
