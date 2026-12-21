@@ -3370,8 +3370,10 @@ node's disk. The pod runs on the `core` pool, which the guard refuses to
 change, and the autoscaler does not take its node while it runs.
 
 THE MEMORY LIMITS ARE ESTIMATES, to be read off the first runs: Terraform's
-own use on arm64 is unmeasured, taken as 1Gi for `apply` and 1Gi beside the
-providers `init` writes into the memory volume, about 300 MB, for `plan`. The
+own use on arm64 is unmeasured, taken as 1Gi for `apply` and for `plan`. The
+providers are no secret and are not in memory: `init` unpacks them, about
+650 MB, into Terraform's plugin cache on the disk volume `providers`, which
+`plan` writes and `apply` reads, and links each from the data directory. The
 steps' requests together stay under 1Gi, the room a `core` node has.
 
 **The trigger.** The line `apply-azure` of `runs/build-triggers` reads

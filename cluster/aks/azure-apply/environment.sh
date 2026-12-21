@@ -1,8 +1,9 @@
 # What plan.sh and apply.sh run Terraform with; each sources this first.
 #
 # SOURCE_DIR is the fabric checked out at the merged commit, WORK_DIR a memory
-# volume only this run reads, and TOOLS_DIR where fetch-terraform.py put
-# `terraform`, which is called by that name with TOOLS_DIR first on PATH.
+# volume only this run reads, TOOLS_DIR where fetch-terraform.py put
+# `terraform`, which is called by that name with TOOLS_DIR first on PATH, and
+# PROVIDERS_DIR a disk volume Terraform's plugin cache is in.
 #
 # AKS workload identity gives the pod AZURE_CLIENT_ID, AZURE_TENANT_ID and
 # AZURE_FEDERATED_TOKEN_FILE. The azurerm backend of Terraform 1.9.8 reads none
@@ -21,12 +22,18 @@
 # apply, bounded at 100 minutes and killed 30 after that, so 650 minutes.
 #
 # The root filesystem is read-only, /tmp included, and the checkout is left as
-# it was fetched: Terraform's data directory, where init puts the providers and
-# the backend's settings for the steps after it, and the HOME and TMPDIR it
-# downloads each provider through and starts it on a socket in, are under
-# WORK_DIR.
+# it was fetched: Terraform's data directory, where init puts the backend's
+# settings and a link to each provider for the steps after it, and the HOME
+# and TMPDIR it downloads each provider through and starts it on a socket in,
+# are under WORK_DIR.
+#
+# THE PROVIDERS ARE ON DISK. init unpacks each into the plugin cache,
+# PROVIDERS_DIR, and links it from the data directory: they are no secret, and
+# unpacked they are larger than the memory volume (azapi alone is about
+# 400 MB on linux_arm64). `plan` writes the cache and `apply` reads it.
 
 : "${SOURCE_DIR:?is unset or empty}" "${WORK_DIR:?is unset or empty}" "${TOOLS_DIR:?is unset or empty}"
+: "${PROVIDERS_DIR:?is unset or empty}"
 : "${AZURE_CLIENT_ID:?is unset or empty}" "${AZURE_TENANT_ID:?is unset or empty}"
 : "${AZURE_FEDERATED_TOKEN_FILE:?is unset or empty}" "${ARM_SUBSCRIPTION_ID:?is unset or empty}"
 
@@ -41,6 +48,7 @@ export ARM_USE_CLI=false
 export TF_IN_AUTOMATION=1
 export CHECKPOINT_DISABLE=1
 export TF_DATA_DIR="$WORK_DIR/terraform-data"
+export TF_PLUGIN_CACHE_DIR="$PROVIDERS_DIR"
 export HOME="$WORK_DIR/home"
 export TMPDIR="$WORK_DIR/tmp"
 mkdir -p "$TF_DATA_DIR" "$HOME" "$TMPDIR"

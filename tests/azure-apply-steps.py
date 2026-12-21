@@ -160,8 +160,9 @@ class Run:
         self.infra = self.source / "infra/azure"
         self.work = self.base / "work"
         self.tools = self.base / "tools"
+        self.providers = self.base / "providers"
         self.bin = self.base / "bin"
-        for directory in (self.infra / "environments", self.work, self.tools, self.bin):
+        for directory in (self.infra / "environments", self.work, self.tools, self.providers, self.bin):
             directory.mkdir(parents=True)
         (self.infra / "versions.tf").write_text("# the checkout\n")
         self.token = self.base / "token"
@@ -179,6 +180,7 @@ class Run:
             "SOURCE_DIR": str(self.source),
             "WORK_DIR": str(self.work),
             "TOOLS_DIR": str(self.tools),
+            "PROVIDERS_DIR": str(self.providers),
             "AZURE_FEDERATED_TOKEN_FILE": str(self.token),
             **POD,
         }
@@ -249,9 +251,10 @@ for call in plan.calls("terraform"):
     check("ARM_OIDC_TOKEN" not in env, f"{what}: ARM_OIDC_TOKEN is set")
     check(TOKEN not in json.dumps(env), f"{what}: the token's value is in the environment")
     check(env["PATH"].split(":")[0] == str(plan.tools), f"{what}: TOOLS_DIR is not first on PATH")
+    check(env.get("TF_PLUGIN_CACHE_DIR") == str(plan.providers), f"{what}: TF_PLUGIN_CACHE_DIR is {env.get('TF_PLUGIN_CACHE_DIR')!r}")
 
-# A missing or empty one of the pod's three, or the subscription, starts nothing.
-for name in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE", "ARM_SUBSCRIPTION_ID"):
+# A missing or empty one of the pod's three, the subscription or PROVIDERS_DIR starts nothing.
+for name in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE", "ARM_SUBSCRIPTION_ID", "PROVIDERS_DIR"):
     for value, how in ((None, "unset"), ("", "empty")):
         missing = Run(f"missing-{name}-{how}", plan=2)
         status, printed = missing.run("plan.sh", **{name: value})
