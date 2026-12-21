@@ -11,6 +11,11 @@
 # cluster/aks/azure-apply fetch-terraform.py, environment.sh and guard.py's
 # `effect`, all main's.
 #
+# FIRST it runs main's applier-apart.sh in mode `azure`, beside it: a ticket
+# changing both what applies infra/azure and infra/azure itself fails the job
+# there, before anything is planned or a token minted, whatever catalog
+# revision the ticket was filed on.
+#
 # WHAT IT PLANS. A directory built outside the checkout: the ticket's
 # infra/azure, with .terraform.lock.hcl and environments/production.backend.hcl
 # taken from main, and nothing else named `.terraform*`, no `terraform.d`, no
@@ -80,6 +85,7 @@ main_commit=$(git rev-parse --verify "$main_commit^{commit}")
 handoff="$checkout/azure-plan"
 
 rm -rf "$handoff"
+sh "$tasks/applier-apart.sh" azure "$main_commit"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/ticket" "$work/main" "$work/source" "$work/tools"

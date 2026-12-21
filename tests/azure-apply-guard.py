@@ -12,6 +12,13 @@ SECRET-BEFORE-OR-AFTER, and no line the guard prints may carry one.
 PROTECTED and BY_HAND are written out below as well as in the guard, so a
 change to either list is a change to this file, and each must name a resource
 infra/azure declares, so a rename there fails here until the list follows it.
+
+SETTINGS.PY IS READ AS DATA. The guard is copied beside a settings.py whose
+code writes a marker file before and after its SETTINGS: its outputs are still
+the real file's, it allows create.json, and the marker never exists. SETTINGS
+assigned twice, built by a call, or holding a value that is not a string is a
+ValueError, and run on the one built by a call the guard exits 1 with
+`refused: settings.py: cannot be read as data: ValueError`.
 """
 
 import copy
@@ -201,6 +208,60 @@ for actions in (["forget"], ["read"], ["obliterate"], [], ["delete", "update"], 
         failures.append(f"effect({actions}) mapped")
     except ValueError:
         pass
+
+# settings.py is read as data: none of its code runs, and a SETTINGS that is
+# not one literal dict of str to str is refused.
+with tempfile.TemporaryDirectory() as scratch:
+    scratch = Path(scratch)
+    (scratch / "azure-apply").mkdir()
+    copied = scratch / "azure-apply/guard.py"
+    copied.write_text(GUARD.read_text())
+    marker = scratch / "ran"
+    real = (ROOT / "cluster/aks/settings.py").read_text()
+    literal = re.search(r"^SETTINGS = \{.*?^\}$", real, re.M | re.S)[0]
+    planted = (
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('before')\n"
+        f"{literal}\nPath({str(marker)!r}).write_text('after')\n"
+    )
+    settings_path = scratch / "settings.py"
+
+    def copied_guard():
+        spec = importlib.util.spec_from_file_location("copied_guard", copied)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    settings_path.write_text(planted)
+    try:
+        check(copied_guard().settings_outputs() == OUTPUTS, "data: the outputs are not settings.py's")
+    except Exception as error:
+        failures.append(f"data: settings_outputs raised {type(error).__name__}")
+    result = subprocess.run([sys.executable, "-I", str(copied), str(PLANS / "create.json")],
+                            capture_output=True, text=True)
+    check(result.returncode == 0, f"data: create.json exit {result.returncode}: {result.stdout}{result.stderr}")
+    check(not marker.exists(), "data: settings.py's code ran")
+
+    body = literal.split("{", 1)[1].rsplit("}", 1)[0]
+    for label, text in (
+        ("assigned twice", f"{literal}\n{literal}\n"),
+        ("built by a call", f"SETTINGS = dict(**{{{body}}})\n"),
+        ("a value not a string", literal.replace("{", "{\n    'NUMBER': 1,", 1) + "\n"),
+    ):
+        settings_path.write_text(text)
+        try:
+            copied_guard().settings_outputs()
+            failures.append(f"data: {label}: read")
+        except ValueError:
+            pass
+        except Exception as error:
+            failures.append(f"data: {label}: raised {type(error).__name__}, not ValueError")
+        if label == "built by a call":
+            result = subprocess.run([sys.executable, "-I", str(copied), str(PLANS / "create.json")],
+                                    capture_output=True, text=True)
+            check(result.returncode == 1 and result.stdout.splitlines()
+                  == ["refused: settings.py: cannot be read as data: ValueError"],
+                  f"data: {label}: exit {result.returncode}: {result.stdout}{result.stderr}")
+    check(not marker.exists(), "data: settings.py's code ran")
 
 for failure in failures:
     print(f"FAIL: {failure}", file=sys.stderr)

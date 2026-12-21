@@ -32,7 +32,28 @@
       },
       "ci": {
         "runner": "Commands",
-        "commands": [".chug/tasks/ci.sh"],
+        "commands": [
+          ".chug/tasks/ci.sh",
+          "git fetch --quiet --no-tags origin main; main=$(git rev-parse --verify 'FETCH_HEAD^{commit}'); tasks=$(mktemp -d); git archive \"$main\" .chug/tasks | tar -x -C \"$tasks\"; sh \"$tasks/.chug/tasks/applier-apart.sh\" other \"$main\""
+        ],
+        "worker": {
+          "setup": [],
+          "files": []
+        },
+        "authority": {
+          "tools": ["shell"],
+          "credentials": [],
+          "network": true,
+          "filesystem": "WriteWorkspace",
+          "mayCompleteTask": false
+        }
+      },
+      "ci-azure": {
+        "runner": "Commands",
+        "commands": [
+          ".chug/tasks/ci.sh",
+          "git fetch --quiet --no-tags origin main; main=$(git rev-parse --verify 'FETCH_HEAD^{commit}'); tasks=$(mktemp -d); git archive \"$main\" .chug/tasks | tar -x -C \"$tasks\"; sh \"$tasks/.chug/tasks/applier-apart.sh\" azure \"$main\""
+        ],
         "worker": {
           "setup": [],
           "files": []
@@ -121,7 +142,7 @@
       "azure": [
         {
           "name": "checks",
-          "evaluators": ["ci"]
+          "evaluators": ["ci-azure"]
         },
         {
           "name": "review",

@@ -3384,6 +3384,23 @@ value. A Developer may approve creates and updates. A Delete or a Replace, or
 the one Replace of `infra/azure` handed back where no plan was made, is an
 Admin's to answer.
 
+WHAT A RUN APPLIES IS CHANGED ON THE PLAN `azure` ALONE, AND NEVER WITH WHAT
+APPLIES IT. Every ticket's checks run `main`'s `.chug/tasks/applier-apart.sh`
+after `ci.sh`, never the ticket's own. `ci`, which every other plan checks
+with, refuses any change to what a run applies, `infra/azure` or
+`cluster/aks/settings.py`, so none lands without being planned and shown to
+an approver. `ci-azure`, the `azure` plan's, refuses a change touching both
+that and what applies it: the azure-apply layer, the scripts and trigger line
+that start and run it, and `.chug/`, which decides how a ticket is evaluated.
+`plan-azure.sh` runs the same check before it plans anything. Both sides are
+listed, each path with why, in that file's header, and
+`tests/applier-apart.py` holds them to the tree. Renaming a resource the
+guard lists therefore takes two tickets, the guard's list first. File an
+`infra/azure` ticket only once any applier change it would stack on has
+merged: its checks read the ticket's change from its merge base with `main`,
+so they refuse it until then, and its agent, set to make them pass, may undo
+the other change.
+
 ### Bootstrap
 
 An operator runs it once, after merge; nothing in this repository does.
