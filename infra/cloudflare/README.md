@@ -40,6 +40,8 @@ its hour:
       --name cloudflare-token-admin-personal --query value --output tsv) \
     TF_VAR_company_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin-company --query value --output tsv) \
+    TF_VAR_company_dns_token=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-company-dns --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backup \
       -var-file=environments/production.tfvars
     kubectl --context chuggy-production annotate --overwrite \
@@ -116,6 +118,25 @@ Terraform is in no plan here, so no plan shows what it may do.
 `admit-operators.sh` sets the three administrators' filters, so every plan
 here, which reads through all three, works again once it has run.
 
+## The company account's DNS
+
+The company administrator holds no DNS right, so the records declared here
+in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy` for the
+orchestrator) are written with a token made once in that account's
+dashboard, `terraform-chug-gy-dns`: DNS Write on chug.gy alone, from the
+operators' addresses and not the cluster's egress address, since nothing in
+the cluster uses it, expiring 2027-12-21. Being made by hand rather than by
+the administrator, its value is in no state. It is the Key Vault secret
+`cloudflare-token-company-dns`, loaded with `az keyvault secret set` and
+declared in infra/azure/chug.tf without its value, and is given to
+Terraform as `TF_VAR_company_dns_token` (the `company_dns` provider). It
+cannot list zones beyond its own, so the zone is given by ID
+(`company_zones`), not `cutover_zones`'s, which is the second account's
+chug.gy, and the company account's tunnel, which every proxied chug.gy name
+points at, by its ID (`company_tunnel`). It is not an administrator and
+`admit-operators.sh` does not set its filter: when an operator's address
+changes, its filter is edited in the dashboard.
+
 ## When an operator's address changes
 
 Apply the account layer and infra/azure with the new address, as the account
@@ -156,10 +177,12 @@ command that needs it, and not left in the shell:
       --name cloudflare-token-admin-personal --query value --output tsv) \
     TF_VAR_company_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-admin-company --query value --output tsv) \
+    TF_VAR_company_dns_token=$(az keyvault secret show --vault-name chuggy-production-kv \
+      --name cloudflare-token-company-dns --query value --output tsv) \
       terraform plan -var-file=environments/production.tfvars -out="$XDG_RUNTIME_DIR/plan.tfplan"
 
-The plan file holds the second and the company administrators' values, as
-every plan file holds its variables: write it to a tmpfs such as
+The plan file holds the second and the company administrators' values and
+the company DNS token's, as every plan file holds its variables: write it to a tmpfs such as
 `$XDG_RUNTIME_DIR` rather than this directory, and delete it once it is
 applied or abandoned.
 

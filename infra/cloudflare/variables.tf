@@ -39,3 +39,29 @@ variable "company_token_admin" {
   type        = string
   sensitive   = true
 }
+
+variable "company_dns_token" {
+  description = "The company account's DNS token for chug.gy, the Key Vault secret cloudflare-token-company-dns. Given as TF_VAR_company_dns_token, never in a file."
+  type        = string
+  sensitive   = true
+}
+
+variable "company_zones" {
+  description = "The company account's zones whose records are declared here, by name to ID. Its DNS token may not list zones beyond its own, so the IDs are given here."
+  type        = map(string)
+
+  validation {
+    condition     = toset(keys(var.company_zones)) == toset(["chug.gy"]) && alltrue([for id in values(var.company_zones) : can(regex("^[0-9a-f]{32}$", id))])
+    error_message = "company_zones names chug.gy, by its 32-hex zone ID."
+  }
+}
+
+variable "company_tunnel" {
+  description = "The ID of the company account's tunnel, which the cluster's cloudflared-company connects as and chug.gy's proxied names point at."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.company_tunnel))
+    error_message = "company_tunnel is a tunnel's UUID."
+  }
+}
