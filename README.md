@@ -1662,6 +1662,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `spicedb-write-key` | `spicedb`, `chuggy` | `spicedb-write` | `key` |
 | `spicedb-read-key` | `spicedb`, `chuggy` | `spicedb-read` | `key` |
 | `chuggy-hosting-source-identity` | `chuggy-build` | `chuggy-hosting-source` | `identity` |
+| `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1693,6 +1694,11 @@ the R2 credential, which `infra/cloudflare` writes. The nine rows after
 AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
+
+The last row is the orchestrator's ([The orchestrator at
+chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
+the Job that gives it to the role and in no other namespace, since the server
+reads it from the vault itself.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
@@ -2697,6 +2703,48 @@ pull its worker image through `registry.chug.gy` and take the job.
   by `cutover/hydra-clients.py`.
 - Anything outside configured with one of gtr's hosts in the table above is
   pointed at its chug.gy host.
+
+### The orchestrator at chug.chug.gy
+
+chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
+the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
+not the `chuggy` layer's control plane, and sharing nothing with it. To keep
+the two apart, everything of the orchestrator's is named `chug` and kept in
+files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`
+and `cluster/aks/postgres-setup/chug.{yaml,sql}`. Its identity is tagged
+`app = "chug"`. Its vault secrets are `chug-*`, which the
+chug.gy site's `chug-gy-*` are not.
+
+It reads its secrets from the vault itself, by name, as its configuration
+names them (its `secrets` of kind `AzureKeyVault`), signing in as the managed
+identity `chuggy-production-chug`, federated with the service account `chug`
+in the namespace `chug`, whose client ID is the output `chug_client_id`. That
+identity holds Key Vault Secrets User on each of its six secrets, one role
+assignment each, and on nothing else, so none of them is in a Kubernetes
+Secret: its database password, the files signing key, the GitHub App key,
+the job identity key, the session key and the web client's secret.
+
+No secret value is Terraform's. Each secret is declared in
+`infra/azure/chug.tf` as an Azure Resource Manager resource (`azapi`), which
+Resource Manager answers without its value, so no plan, state or Terraform
+identity holds or reads one. Each value is only ever given through the API,
+by an operator with `az keyvault secret set`: the PEMs as text, the files
+and session keys and the web client's secret as base64 with content type
+`application/octet-stream`, which the server decodes, and the database
+password as a value made for it. A secret is loaded first and then declared
+by `import`; Terraform never makes or changes one, and ignores every
+attribute of each, since a write through Resource Manager without a value is
+no way to keep one. The same file declares the company account's DNS token
+for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
+to declare `chug.chug.gy`'s record, and which nothing in the cluster reads.
+
+Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
+which the server signs in as and which runs its migrations at each start.
+`chug-database` in `postgres-setup` makes both
+(`cluster/aks/postgres-setup/chug.sql`), and gives the role the vault's
+`chug-database-password`, the one of its secrets External Secrets also
+reads, into `postgres-setup` alone. `postgres_backup` reads it as it reads
+every database, so the daily backup dumps it.
 
 ### SpiceDB
 
