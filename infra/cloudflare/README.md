@@ -10,6 +10,7 @@ token administrator, and the table says where each one's credential is.
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
+| `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Account Analytics Read, on the account; no zone and no R2 | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, not here |
 | `chuggy-cutover` | Zone Read and DNS Write on chug.gy and vteng.io alone, and Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
