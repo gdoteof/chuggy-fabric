@@ -4,7 +4,7 @@ The Cloudflare API tokens chuggy's workloads use, each scoped to what it does.
 The Chuggy account's are declared here, so a plan shows what a token may do
 before it exists, and each one's credential goes from Cloudflare into
 infra/azure's Key Vault in the same apply, and nobody reads it on the way. The
-company account's two were made before they were governed here, so each is
+company account's three were made before they were governed here, so each is
 imported (below), and the table says where each one's credential is.
 
 | Token | May | From | Into the Key Vault as |
@@ -14,6 +14,7 @@ imported (below), and the table says where each one's credential is.
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
 | `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `terraform-chug-gy-dns` | DNS Write on chug.gy alone, in the company account; expires 2027-12-22 04:59 UTC | the operators' addresses alone | `cloudflare-token-company-dns`, the `company_dns` provider's: made in the dashboard, and governed here since |
 | `chuggy-reader`, one in each account here | the Read of each kind a plan here refreshes through an administrator, and nothing that writes: now Account API Tokens Read | the cluster's egress address alone | `cloudflare-token-readers`, one JSON object of all of them, read by the nightly plan |
 | `chuggy-cutover` | Zone Read, DNS Write, Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
@@ -111,32 +112,34 @@ expires 2027-12-20. It is given to Terraform as `TF_VAR_company_token_admin`
 (the `company` provider), and it too sees the one account it administers, so
 that account is named in no file here.
 
-Its two tokens, `claude-sessions` and `kratos-courier`, predate this
-Terraform, and `company.tf` imports each by its ID; once imported, each is
-updated in place and keeps its value. A token the administrator makes outside
-Terraform is in no plan here, so no plan shows what it may do.
+The three it imports, `claude-sessions`, `kratos-courier` and
+`terraform-chug-gy-dns`, predate this Terraform, and `company.tf` imports
+each by its ID; once imported, each is updated in place and keeps its value.
+A token the administrator makes outside Terraform is in no plan here, so no
+plan shows what it may do.
 
-`admit-operators.sh` sets the three administrators' filters, so every plan
-here, which reads through all three, works again once it has run.
+`admit-operators.sh` sets the three administrators' filters, so a plan that
+reads through them alone, the targeted one below among them, works again once
+it has run; a whole plan also reads through `terraform-chug-gy-dns` (below).
 
 ## The company account's DNS
 
 The company administrator holds no DNS right, so the records declared here
 in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy` for the
 orchestrator) are written with a token made once in that account's
-dashboard, `terraform-chug-gy-dns`: DNS Write on chug.gy alone, from the
-operators' addresses and not the cluster's egress address, since nothing in
-the cluster uses it, expiring 2027-12-21. Being made by hand rather than by
-the administrator, its value is in no state. It is the Key Vault secret
-`cloudflare-token-company-dns`, loaded with `az keyvault secret set` and
-declared in infra/azure/chug.tf without its value, and is given to
-Terraform as `TF_VAR_company_dns_token` (the `company_dns` provider). It
-cannot list zones beyond its own, so the zone is given by ID
-(`company_zones`), not `cutover_zones`'s, which is the second account's
-chug.gy, and the company account's tunnel, which every proxied chug.gy name
-points at, by its ID (`company_tunnel`). It is not an administrator and
-`admit-operators.sh` does not set its filter: when an operator's address
-changes, its filter is edited in the dashboard.
+dashboard and governed here since (`company.tf`), `terraform-chug-gy-dns`:
+DNS Write on chug.gy alone, from the operators' addresses and not the
+cluster's egress address, since nothing in the cluster uses it, expiring
+2027-12-22 04:59 UTC. It was imported, so its value is in no state. It is
+the Key Vault secret `cloudflare-token-company-dns`, loaded with
+`az keyvault secret set` and declared in infra/azure/chug.tf without its
+value, and is given to Terraform as `TF_VAR_company_dns_token` (the
+`company_dns` provider). It cannot list zones beyond its own, so the zone is
+given by ID (`company_zones`), not `cutover_zones`'s, which is the second
+account's chug.gy, and the company account's tunnel, which every proxied
+chug.gy name points at, by its ID (`company_tunnel`). It is not an
+administrator and `admit-operators.sh` does not set its filter; applying
+here does (below).
 
 ## The backup bucket
 
@@ -198,9 +201,16 @@ is still admitted, `./admit-operators.sh --from-here` sends the same request
 from here.
 
 Then apply this directory, which admits the new address to both
-`claude-sessions` tokens, the Chuggy account's and the company's, and to
-`kratos-courier` (and, for a new egress address, to `kratos-courier`, the
-backup's token, the Hosting API's token and the readers, as well).
+`claude-sessions` tokens, the Chuggy account's and the company's, to
+`kratos-courier` and to `terraform-chug-gy-dns` (and, for a new egress
+address, to `kratos-courier`, the backup's token, the Hosting API's token and
+the readers, as well).
+
+A plan here reads chug.gy's records through `terraform-chug-gy-dns`, so from
+an address it does not yet admit, a plan of the whole directory fails, and
+one with `-target=cloudflare_account_token.company_dns`, which reads through
+the administrators alone, does not. That one is applied first, then the whole
+directory.
 
 ## Running it
 

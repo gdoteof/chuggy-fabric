@@ -278,3 +278,37 @@ resource "cloudflare_account_token" "kratos_courier" {
     }
   }
 }
+
+# The company_dns provider writes chug.gy's records with this token's value
+# (README.md, "The company account's DNS"). It is DNS Write on chug.gy alone,
+# which the company administrator does not hold, and it was made in the
+# dashboard. It admits the operators' addresses alone, as nothing in the
+# cluster uses it, so after one changes, applying here admits the new one, the
+# targeted apply first (README.md, "When an operator's address changes"). Its
+# value is the Key Vault's cloudflare-token-company-dns and is not in this
+# state: an update in place keeps it.
+import {
+  to = cloudflare_account_token.company_dns
+  id = "${local.company_account_id}/ca70929eb9eaa29601b3f5e7ce5cf013"
+}
+
+resource "cloudflare_account_token" "company_dns" {
+  provider   = cloudflare.company
+  account_id = local.company_account_id
+  name       = "terraform-chug-gy-dns"
+  expires_on = "2027-12-22T04:59:59Z"
+
+  policies = [{
+    effect            = "allow"
+    permission_groups = [{ id = local.company_permission_groups["com.cloudflare.api.account.zone/DNS Write"] }]
+    resources = jsonencode({
+      "com.cloudflare.api.account.zone.${var.company_zones["chug.gy"]}" = "*"
+    })
+  }]
+
+  condition = {
+    request_ip = {
+      in = local.operator_ip_ranges
+    }
+  }
+}

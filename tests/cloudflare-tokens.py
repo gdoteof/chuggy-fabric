@@ -18,8 +18,8 @@ finding.
 ACCOUNT. A token block is the company account's when it has
 `provider = cloudflare.company`, and it has that exactly when it has
 `account_id = local.company_account_id`: one without the other is a finding.
-The company's `company_claude_sessions` and `kratos_courier` must be found,
-each the company account's.
+The company's `company_claude_sessions`, `kratos_courier` and `company_dns`
+must be found, each the company account's.
 
 R2. A token's groups are in its `policies`. Each string in that value, and in
 the value of each `local.<name>` it reads, and of each local those read, is a
@@ -62,7 +62,7 @@ import tempfile
 from pathlib import Path
 
 LAYER = Path("infra/cloudflare")
-COMPANY_BLOCKS = ("company_claude_sessions", "kratos_courier")
+COMPANY_BLOCKS = ("company_claude_sessions", "kratos_courier", "company_dns")
 WRITES_R2 = re.compile(r"Workers R2 .* Write")
 OBJECTS_ONLY = "Workers R2 Storage Bucket Item Write"
 ADMINISTRATOR = re.compile(r"cloudflare-token-admin(?:-[a-z0-9]+)*")
