@@ -42,17 +42,20 @@ THE CASES:
   sha256; it refuses a target not empty and a claim a server still mounts,
   and fails a copy that differs from its source; `empty` leaves only
   `lost+found`; a dry run runs nothing;
-- cloudflare.py: rehearse, switch and rollback each make their names as
-  hosts.py says, read back, the rehearsal every chug.gy name, the site's
-  included, and no vteng.io one; the switch's redirects are 308s keeping path and
-  query, but for the paths hosts.SERVED_PATHS names, whose name the switch
-  points at AKS's tunnel; the rollback returns each redirected name on AKS's
-  tunnel to gtr's, and neither refuses nor changes one that is not;
-  the rules are written before any name, so a refused rule changes none; a
-  rule that is not the cutover's is kept through both; each is a
-  no-op run twice; the switch run again creates a name of hosts.AKS_ONLY
-  that is missing and writes nothing else; a name holding an A record is refused before anything
-  changes; the token is never printed;
+- cloudflare.py: infra/cloudflare's production.tfvars gives the cutover
+  token vteng.io alone; without a token it refuses; `rehearse` and
+  `rollback` are refused and write nothing; a dry run writes nothing and asks
+  for no zone but vteng.io; the switch points every hosts.SERVED and
+  hosts.SERVED_PATHS name at AKS's tunnel, leaves every other redirected name
+  and whoami on gtr's, writes under vteng.io's zone alone, keeps a rule that
+  is not the cutover's, and writes each redirect as a 308 keeping path and
+  query, auth.vteng.io's excepting its served path; a second switch writes
+  nothing; a lost served name is created alone; with hosts.SERVED_PATHS
+  emptied in a copy, the switch rewrites the rules alone, auth.vteng.io's
+  without its exception, and leaves its record on AKS's tunnel; the rules are
+  written before any name, so a refused rule changes none; a name holding an
+  A record is refused before anything changes; no zone vteng.io stops it
+  before any write; every call carries the token, which is never printed;
 - trigger-once.sh: the Job is the CronJob's own but for its one line, which
   is the only one triggers.sh is handed; the three publish lines that make a
   GitHub release are refused; a dry run creates nothing;
@@ -502,7 +505,8 @@ def hydra_cases():
 
 
 class Cloudflare(http.server.BaseHTTPRequestHandler):
-    zones = {"chug.gy": "zone-chug", "vteng.io": "zone-vteng"}
+    zones = {"vteng.io": "zone-vteng"}
+    asked = []
     records = []
     rules = {}
     writes = []
@@ -532,7 +536,11 @@ class Cloudflare(http.server.BaseHTTPRequestHandler):
         if method != "GET":
             Cloudflare.writes.append((method, url.path))
         if parts == ["zones"]:
-            return self.reply(200, [{"id": self.zones[query["name"]], "name": query["name"]}])
+            # Cloudflare answers a zone the token does not reach, or one
+            # deleted, with an empty list.
+            Cloudflare.asked.append(query["name"])
+            found = self.zones.get(query["name"])
+            return self.reply(200, [{"id": found, "name": query["name"]}] if found else [])
         zone = parts[1]
         if parts[2] == "dns_records":
             if method == "GET":
@@ -571,58 +579,64 @@ class Cloudflare(http.server.BaseHTTPRequestHandler):
 
 
 def cloudflare_cases():
+    tfvars = (ROOT / "infra/cloudflare/environments/production.tfvars").read_text()
+    block = re.search(r"^cutover_zones\s*=\s*\{([^}]*)\}", tfvars, re.M)
+    check(block is not None and re.findall(r'"([^"]+)"\s*=', block.group(1)) == ["vteng.io"],
+          f"production.tfvars' cutover_zones names vteng.io alone: {block and block.group(1)}")
+
     server, url = serve(Cloudflare)
     aks, gtr = "aaaa-aks", "bbbb-gtr"
     A, G = f"{aks}.cfargotunnel.com", f"{gtr}.cfargotunnel.com"
+    RULES = "/zones/zone-vteng/rulesets/phases/http_request_dynamic_redirect/entrypoint"
 
     def record(name, content, kind="CNAME"):
-        zone = "zone-chug" if name.endswith("chug.gy") else "zone-vteng"
-        Cloudflare.records.append({"zone": zone, "id": f"r{len(Cloudflare.records)}", "type": kind,
+        Cloudflare.records.append({"zone": "zone-vteng", "id": f"r{len(Cloudflare.records)}", "type": kind,
                                    "name": name, "content": content, "proxied": True})
-    for name in hosts.SITE:
-        record(name, G)
     for name in list(hosts.MOVED) + ["whoami.vteng.io"]:
         record(name, G)
     record("gtr-ip.vteng.io", "203.0.113.7", "A")
-    record("mail.chug.gy", "192.0.2.1", "A")
     other_rule = {"ref": "someone-else", "expression": '(http.host eq "old.vteng.io")', "action": "redirect"}
     Cloudflare.rules["zone-vteng"] = [other_rule]
     env = {**os.environ, "CLOUDFLARE_API_TOKEN": TOKEN}
-    script = [sys.executable, str(CUTOVER / "cloudflare.py")]
+    printed = []
 
-    def cf(mode, *extra):
+    def cf(mode, *extra, cutover=CUTOVER):
         Cloudflare.writes.clear()
-        return subprocess.run(script + [mode, "--aks-tunnel", aks, "--gtr-tunnel", gtr, "--api", url, *extra],
+        Cloudflare.asked.clear()
+        done = subprocess.run([sys.executable, str(cutover / "cloudflare.py"), mode, "--aks-tunnel", aks,
+                               "--gtr-tunnel", gtr, "--api", url, *extra],
                               env=env, capture_output=True, text=True)
+        printed.append(done.stdout + done.stderr)
+        return done
 
     def cname(name):
         found = [r["content"] for r in Cloudflare.records if r["name"] == name and r["type"] == "CNAME"]
         return found[0] if len(found) == 1 else (None if not found else found)
 
-    done = subprocess.run(script + ["rehearse", "--aks-tunnel", aks, "--gtr-tunnel", gtr, "--api", url],
+    done = subprocess.run([sys.executable, str(CUTOVER / "cloudflare.py"), "switch", "--aks-tunnel", aks,
+                           "--gtr-tunnel", gtr, "--api", url],
                           env={k: v for k, v in env.items() if k != "CLOUDFLARE_API_TOKEN"}, capture_output=True, text=True)
     check(done.returncode != 0, "cloudflare.py without a token refuses")
 
-    done = cf("rehearse")
-    check(done.returncode == 0 and not Cloudflare.writes, f"a rehearse dry run writes nothing: {done.stderr}")
-    done = cf("rehearse", "--apply")
-    check(done.returncode == 0, f"rehearse: {done.stderr}")
-    for name in hosts.CHUG_GY:
-        check(cname(name) == A, f"rehearse: {name} -> {cname(name)}")
-    for name in hosts.MOVED:
-        check(cname(name) == G, f"rehearse leaves {name} on gtr")
-    check(Cloudflare.rules["zone-vteng"] == [other_rule], "rehearse writes no rule")
-    done = cf("rehearse", "--apply")
-    check(done.returncode == 0 and not Cloudflare.writes, "a second rehearse writes nothing")
+    # chug.gy left the second account: no mode writes it.
+    for mode in ("rehearse", "rollback"):
+        before = json.dumps(Cloudflare.records)
+        done = cf(mode, "--apply")
+        check(done.returncode != 0 and not Cloudflare.writes and json.dumps(Cloudflare.records) == before,
+              f"cloudflare.py has no {mode}: {done.returncode} {Cloudflare.writes}")
+
+    done = cf("switch")
+    check(done.returncode == 0 and not Cloudflare.writes, f"a switch dry run writes nothing: {done.stderr}")
+    check(Cloudflare.asked == ["vteng.io"], f"the switch asks for vteng.io alone: {Cloudflare.asked}")
 
     done = cf("switch", "--apply")
     check(done.returncode == 0, f"switch: {done.stderr}")
-    for name in hosts.CHUG_GY:
-        check(cname(name) == A, f"switch: {name} on AKS")
     for name in hosts.SERVED + list(hosts.SERVED_PATHS):
         check(cname(name) == A, f"switch: {name} served by AKS")
     for name in [n for n in hosts.REDIRECTED if n not in hosts.SERVED_PATHS] + ["whoami.vteng.io"]:
         check(cname(name) == G, f"switch: {name} left on gtr's tunnel")
+    check(all(path.startswith("/zones/zone-vteng/") for _, path in Cloudflare.writes),
+          f"the switch writes under vteng.io's zone alone: {Cloudflare.writes}")
     rules = Cloudflare.rules["zone-vteng"]
     check(rules[0] == other_rule, "switch keeps a rule that is not the cutover's")
     ours = {r["expression"]: r for r in rules[1:]}
@@ -647,59 +661,63 @@ def cloudflare_cases():
     done = cf("switch", "--apply")
     check(done.returncode == 0 and not Cloudflare.writes, f"a second switch writes nothing: {Cloudflare.writes}")
 
-    # A name hosts.py gains after the switch is made by running the switch
-    # again, which creates that name and writes nothing else.
-    for added in hosts.AKS_ONLY:
-        Cloudflare.records[:] = [r for r in Cloudflare.records if r["name"] != added]
-        done = cf("switch")
-        check(done.returncode == 0 and not Cloudflare.writes
-              and done.stdout.splitlines()[0] == f"create {added} CNAME {A} proxied"
-              and len([line for line in done.stdout.splitlines() if not line.startswith("#")]) == 1,
-              f"a switch after the switch would create {added} alone: {done.stdout}")
-        done = cf("switch", "--apply")
-        check(done.returncode == 0 and Cloudflare.writes == [("POST", "/zones/zone-chug/dns_records")]
-              and cname(added) == A,
-              f"a switch after the switch creates {added} alone: {Cloudflare.writes} {done.stderr}")
+    # A served name lost since is made by running the switch again, which
+    # creates that name and writes nothing else.
+    lost = hosts.SERVED[0]
+    Cloudflare.records[:] = [r for r in Cloudflare.records if r["name"] != lost]
+    done = cf("switch", "--apply")
+    check(done.returncode == 0 and Cloudflare.writes == [("POST", "/zones/zone-vteng/dns_records")]
+          and cname(lost) == A,
+          f"a switch after the switch creates {lost} alone: {Cloudflare.writes} {done.stderr}")
 
-    # A redirected name on AKS's tunnel goes back to gtr's too, whether or not
-    # hosts.SERVED_PATHS names it (now: it may not, once the bridge is gone).
-    next(r for r in Cloudflare.records if r["name"] == "grafana.vteng.io")["content"] = A
-    # One the switch never moved, holding what the cutover would refuse, is
-    # left as it is: a rollback in a hurry is not stopped by a name it need
-    # not touch.
-    headlamp = next(r for r in Cloudflare.records if r["name"] == "headlamp.vteng.io")
-    headlamp.update(type="A", content="192.0.2.50")
-    done = cf("rollback", "--apply")
-    check(done.returncode == 0, f"rollback: {done.stderr}")
-    check(headlamp["type"] == "A" and headlamp["content"] == "192.0.2.50",
-          "rollback leaves a redirected name that is not on AKS's tunnel as it is")
-    headlamp.update(type="CNAME", content=G)
-    for name in hosts.CHUG_GY:
-        check(cname(name) == (G if name in hosts.SITE else None), f"rollback: {name} -> {cname(name)}")
-    for name in hosts.MOVED:
-        check(cname(name) == G, f"rollback: {name} on gtr")
-    check(all(cname(name) == G for name in hosts.REDIRECTED), "rollback returns every redirected name to gtr")
-    check(Cloudflare.rules["zone-vteng"] == [other_rule], "rollback removes the redirects and keeps the other rule")
-    check(cname("mail.chug.gy") is None and any(r["name"] == "mail.chug.gy" for r in Cloudflare.records),
-          "a name the cutover does not move is untouched")
+    # The bridge's end (cutover/README.md, "After", step 3): with
+    # hosts.SERVED_PATHS emptied, the switch rewrites the rules alone, and
+    # auth.vteng.io's record stays on AKS's tunnel.
+    bridge = WORK / "bridge-end" / "cutover"
+    shutil.copytree(CUTOVER, bridge, ignore=shutil.ignore_patterns("__pycache__"))
+    text = (bridge / "hosts.py").read_text()
+    emptied = re.sub(r"^SERVED_PATHS = \{[^}]*\}", "SERVED_PATHS = {}", text, flags=re.M)
+    check(emptied != text, "the bridge's end empties SERVED_PATHS in the copy's hosts.py")
+    (bridge / "hosts.py").write_text(emptied)
+    done = cf("switch", "--apply", cutover=bridge)
+    ours = {r["ref"]: r for r in Cloudflare.rules["zone-vteng"] if str(r.get("ref", "")).startswith("chuggy-cutover-")}
+    check(done.returncode == 0 and Cloudflare.writes == [("PUT", RULES)],
+          f"the bridge's end writes the rules alone: {Cloudflare.writes} {done.stderr}")
+    check(ours.get("chuggy-cutover-auth", {}).get("expression") == '(http.host eq "auth.vteng.io")',
+          f"the bridge's end leaves auth.vteng.io's rule no exception: {ours.get('chuggy-cutover-auth')}")
+    check(cname("auth.vteng.io") == A, "the bridge's end leaves auth.vteng.io's record on AKS's tunnel")
 
-    # The rules are written first: Cloudflare refusing them leaves every name as it was.
+    # The rules are written first: Cloudflare refusing them leaves every name
+    # as it was, a name change pending included.
+    Cloudflare.rules["zone-vteng"] = [other_rule]
+    next(r for r in Cloudflare.records if r["name"] == hosts.SERVED[-1])["content"] = G
     before = json.dumps(Cloudflare.records)
     Cloudflare.refuse_rules = True
     done = cf("switch", "--apply")
     Cloudflare.refuse_rules = False
-    check(done.returncode != 0 and Cloudflare.writes == [("PUT", "/zones/zone-vteng/rulesets/phases/"
-                                                          "http_request_dynamic_redirect/entrypoint")]
+    check(done.returncode != 0 and Cloudflare.writes == [("PUT", RULES)]
           and json.dumps(Cloudflare.records) == before,
           f"a refused rule write changes no name: {Cloudflare.writes} {done.stderr}")
 
-    record("www.chug.gy", "192.0.2.9", "A")
+    served = next(r for r in Cloudflare.records if r["name"] == hosts.SERVED[0])
+    served.update(type="A", content="192.0.2.9")
     before = json.dumps(Cloudflare.records)
     done = cf("switch", "--apply")
-    check(done.returncode != 0 and "www.chug.gy" in done.stderr and json.dumps(Cloudflare.records) == before,
+    check(done.returncode != 0 and hosts.SERVED[0] in done.stderr and not Cloudflare.writes
+          and json.dumps(Cloudflare.records) == before,
           f"a name holding an A record is refused before anything changes: {done.stderr}")
+    served.update(type="CNAME", content=A)
+
+    # Once Cloudflare deletes a zone, or the token no longer reaches it, the
+    # script stops before any write.
+    Cloudflare.zones = {}
+    done = cf("switch", "--apply")
+    Cloudflare.zones = {"vteng.io": "zone-vteng"}
+    check(done.returncode != 0 and "reaches no zone vteng.io" in done.stderr and not Cloudflare.writes,
+          f"no zone vteng.io stops the switch before any write: {done.stderr}")
+
     check(all(a == f"Bearer {TOKEN}" for a in Cloudflare.auth), "every call carries the token")
-    check(TOKEN not in done.stdout + done.stderr, "the token is never printed")
+    check(all(TOKEN not in out for out in printed), "the token is never printed")
     server.shutdown()
 
 

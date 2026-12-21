@@ -18,7 +18,7 @@ what it would do, and acts only with `--apply`. Each is tested
 | `keto-principals.py` | moves every principal in Keto's relation tuples likewise |
 | `images.py`, `copy-images.sh` | list production's image digests, copy them into the Container Registry |
 | `claims.sh` | copies a volume from gtr to AKS and compares every file by sha256 |
-| `cloudflare.py` | points the names at a tunnel and redirects gtr's, by Cloudflare's API |
+| `cloudflare.py` | points the bridge's vteng.io names at a tunnel and redirects gtr's others, by Cloudflare's API |
 | `trigger-once.sh` | runs one line of AKS's suspended triggers, for the first release |
 | `aks-psql.sh` | runs SQL against AKS's Postgres as its administrator, from a pod |
 | `hosts.py` | the names: gtr's, AKS's, and what each vteng.io name becomes |
@@ -122,15 +122,17 @@ Each of these holds before the cutover is scheduled:
    contexts for both clusters, and an Azure sign-in that can push the
    repositories `copy-images.sh` copies (the operator's own, not a
    workload's). It also means `crane`, `CLOUDFLARE_API_TOKEN` set to the Key Vault's
-   `cloudflare-token-cutover` (Zone Read and DNS Write on chug.gy and
-   vteng.io, Dynamic URL Redirects Write and Analytics Read on vteng.io;
-   infra/cloudflare), and
+   `cloudflare-token-cutover` (Zone Read, DNS Write, Dynamic URL Redirects
+   Write and Analytics Read on vteng.io; infra/cloudflare), and
    admin on both GitHub Apps' settings.
 6. **A rehearsal has passed every check in ["Verify"](#verify)** on the
    chug.gy names, then been emptied again
    (["Rehearsal"](#rehearsal)).
 
 ## Rehearsal
+
+This is the record of the rehearsal before 2026-12-13. `cloudflare.py` has no
+`rehearse` or `rollback` now, because chug.gy left the second account.
 
 The rehearsal is the cutover itself, with three differences:
 
@@ -711,6 +713,9 @@ with `fetch failed` and the `chuggy` layer stayed unready until the DNS step.
 
 **3. DNS, by API:**
 
+As run on 2026-12-13. `switch` now writes vteng.io alone (["After"](#after),
+step 3).
+
     stamp dns
     cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>
     cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
@@ -969,7 +974,8 @@ then everything above. It points the site's names, the five served names and
 `auth.vteng.io` back at gtr's tunnel, deletes the other chug.gy names and
 removes the six redirect rules. Cloudflare's proxied records change within a
 minute. GitHub's old callback was kept, so sign-in at `id.vteng.io` works at
-once.
+once. `rollback` is gone, as chug.gy moved; gtr is no fallback, as
+["After"](#after) says.
 
 **The point after which rolling back loses AKS's writes** is the first write
 a member, runner or worker makes to AKS. That moment follows the `--apply` of
@@ -1088,8 +1094,13 @@ the bridge was turned off in [Ory's domain](#data-orys-domain), skip step 2. The
    exception, so `/oauth2/token` answers 308 before the tunnel stops routing
    it:
 
-       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID>          # the one rule
-       cutover/cloudflare.py switch --aks-tunnel <chuggy-production UUID> --gtr-tunnel <gtr's UUID> --apply
+       cutover/cloudflare.py switch --aks-tunnel b4cddee5-c9f2-4f36-9058-209c56e8bcfd --gtr-tunnel 84115dde-a1d0-4e8a-832a-e4da2cf98180          # the one rule
+       cutover/cloudflare.py switch --aks-tunnel b4cddee5-c9f2-4f36-9058-209c56e8bcfd --gtr-tunnel 84115dde-a1d0-4e8a-832a-e4da2cf98180 --apply
+
+   `CLOUDFLARE_API_TOKEN` is the Key Vault's `cloudflare-token-cutover`.
+   `--aks-tunnel` is the second account's `chuggy-production`, which the
+   Deployment `cloudflared` runs and which serves the vteng.io names, and not
+   the company account's tunnel of the same name, which serves chug.gy.
 
    Then merge. The name's record stays on AKS's tunnel, which no longer
    routes it.

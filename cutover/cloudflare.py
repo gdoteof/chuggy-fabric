@@ -1,43 +1,39 @@
 #!/usr/bin/env python3
-"""Point the cutover's names at a tunnel, and redirect gtr's, through
-Cloudflare's API (cutover/README.md, "Switch").
+"""Point the bridge's vteng.io names at the second account's tunnel, and
+redirect the rest of gtr's to chug.gy, through Cloudflare's API
+(cutover/README.md, "Switch" and "After").
 
-    cloudflare.py rehearse|switch|rollback --aks-tunnel <uuid> --gtr-tunnel <uuid> [--apply]
+    cloudflare.py switch --aks-tunnel <uuid> --gtr-tunnel <uuid> [--apply]
 
-The token is read from CLOUDFLARE_API_TOKEN and never printed; it needs
-Zone Read and DNS Write on chug.gy and vteng.io, and Dynamic URL Redirects
-Write (Single Redirect rules) on vteng.io: the Key Vault's
-`cloudflare-token-cutover` (infra/cloudflare). Each name is a proxied CNAME to `<uuid>.cfargotunnel.com`,
-by the tunnel's UUID, which is what `cloudflared tunnel route dns` writes and
-which this writes by API instead, so it can be read back, rolled back and
-tested.
+The token is read from CLOUDFLARE_API_TOKEN and never printed; it needs Zone
+Read, DNS Write and Dynamic URL Redirects Write (Single Redirect rules) on
+vteng.io: the Key Vault's `cloudflare-token-cutover` (infra/cloudflare). Each
+name is a proxied CNAME to `<uuid>.cfargotunnel.com`, by the tunnel's UUID,
+which is what `cloudflared tunnel route dns` writes and which this writes by
+API instead, so it can be read back and tested.
 
-REHEARSE points every chug.gy name, the site's (`chug.gy` and `www`)
-included, at AKS's tunnel, so the rehearsal verifies the site AKS will serve.
-It leaves every vteng.io name where it is and writes no redirect.
+IT WRITES VTENG.IO ALONE. chug.gy is in the company account, and a tunnel
+proxies only its own account's records, so --aks-tunnel is the second
+account's `chuggy-production`, run by the Deployment `cloudflared`, and not
+the company account's tunnel of that name. It has one mode, `switch`; the
+runbook's "Rehearsal" says what was.
 
-SWITCH points every chug.gy name, the site's included, at AKS's tunnel; each
-vteng.io name hosts.SERVED at AKS's tunnel too, which serves it under its
-chug.gy name; and adds a Single Redirect rule for each vteng.io name
-hosts.REDIRECTED: 308 to its chug.gy name, path and query kept. The
+SWITCH points each vteng.io name hosts.SERVED at AKS's tunnel, which serves
+it under its chug.gy name, and adds a Single Redirect rule for each vteng.io
+name hosts.REDIRECTED: 308 to its chug.gy name, path and query kept. The
 redirected names' records are left on gtr's tunnel, so the rule has a proxied
-name to answer on and removing it is the whole of undoing it, but for a name
-hosts.SERVED_PATHS names. That one's record goes to AKS's tunnel, whose
-routes serve those paths under its chug.gy name, and its rule excepts them:
+name to answer on, but for a name hosts.SERVED_PATHS names. That one's record
+goes to AKS's tunnel, whose routes serve those paths under its chug.gy name,
+and its rule excepts them:
 
     (http.host eq "auth.vteng.io" and not http.request.uri.path in {"/oauth2/token"})
 
 `not` binds tighter than `and` in Cloudflare's Rules language, and applies to
-the comparison after it; a set's members are separated by spaces.
+the comparison after it; a set's members are separated by spaces. Once
+hosts.SERVED_PATHS no longer names it, running the switch again rewrites that
+rule without the exception and leaves the record where it is.
 
-ROLLBACK undoes the switch: the site's names and hosts.SERVED back to gtr's
-tunnel, the other chug.gy names deleted, and the redirect rules removed. A
-name in hosts.REDIRECTED goes back to gtr's tunnel where it is on AKS's,
-whether or not hosts.SERVED_PATHS still names it, so a rollback after a
-served path has gone from hosts.py still returns its name; one that is not on
-AKS's tunnel is left as it is, unread for refusal.
-
-A name the mode changes holding an A or AAAA record, or a CNAME to anything
+A name the switch changes holding an A or AAAA record, or a CNAME to anything
 but one of the two tunnels, is refused before anything is changed. Without --apply this
 prints each change and makes none; with it, it writes the redirect rules
 first, the change Cloudflare is likeliest to refuse, so that a refusal leaves
@@ -57,6 +53,8 @@ import hosts  # noqa: E402
 API = "https://api.cloudflare.com/client/v4"
 PHASE = "http_request_dynamic_redirect"
 REF = "chuggy-cutover-"
+# The one zone it reads and writes; infra/cloudflare's cutover_zones names it.
+ZONE = "vteng.io"
 # A write that failed may have left some names changed: every run reads each
 # name and the rules afresh and makes only what differs.
 RERUN = "; whether it applied is unknown, and what came before it stands: run again, which makes what is left"
@@ -92,28 +90,13 @@ class Cloudflare:
         return self.call("GET", f"/zones/{zone}/dns_records?name={urllib.parse.quote(name)}&per_page=100") or []
 
 
-def zone_of(name):
-    return "chug.gy" if name == "chug.gy" or name.endswith(".chug.gy") else "vteng.io"
-
-
 def target(uuid):
     return f"{uuid}.cfargotunnel.com"
 
 
-def desired(mode, aks, gtr):
-    """{name: tunnel target or None to delete}, and whether the redirects are wanted.
-
-    Rollback returns each redirected name to gtr's tunnel only where it is on
-    AKS's (main() skips the rest unread for refusal): the switch moves those
-    with served paths, and one whose served path has since been removed from
-    hosts.py keeps its record on AKS's tunnel."""
-    chug = [n for n in hosts.CHUG_GY if n not in hosts.SITE]
-    if mode == "rehearse":
-        return {n: aks for n in hosts.CHUG_GY}, None
-    if mode == "switch":
-        served = hosts.SERVED + sorted(hosts.SERVED_PATHS)
-        return {**{n: aks for n in hosts.CHUG_GY}, **{n: aks for n in served}}, True
-    return {**{n: None for n in chug}, **{n: gtr for n in hosts.SITE + hosts.SERVED + hosts.REDIRECTED}}, False
+def desired(aks):
+    """{name: tunnel target}: the names AKS's tunnel serves under their vteng.io name."""
+    return {n: aks for n in hosts.SERVED + sorted(hosts.SERVED_PATHS)}
 
 
 def redirect_expression(old):
@@ -152,7 +135,7 @@ def redirect_rule(old):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=["rehearse", "switch", "rollback"])
+    parser.add_argument("mode", choices=["switch"])
     parser.add_argument("--aks-tunnel", required=True)
     parser.add_argument("--gtr-tunnel", required=True)
     parser.add_argument("--apply", action="store_true")
@@ -165,37 +148,29 @@ def main():
     if aks == gtr:
         sys.exit("cloudflare.py: the two tunnels are one")
     cf = Cloudflare(args.api, token)
-    zones = {z: cf.zone(z) for z in ("chug.gy", "vteng.io")}
-    names, redirects = desired(args.mode, aks, gtr)
+    zone = cf.zone(ZONE)
+    names = desired(aks)
 
     changes, refused = [], []
     for name, want in sorted(names.items()):
-        zone = zones[zone_of(name)]
         found = cf.records(zone, name)
-        if (args.mode == "rollback" and name in hosts.REDIRECTED and name not in hosts.SERVED
-                and not any(r["type"] == "CNAME" and r["content"] == aks for r in found)):
-            names.pop(name)
-            continue
         others = [r for r in found if r["type"] in ("A", "AAAA")
                   or (r["type"] == "CNAME" and r["content"] not in (aks, gtr))]
         if others:
             refused.append(f"{name} holds {', '.join(r['type'] + ' ' + r['content'] for r in others)}")
             continue
         cname = next((r for r in found if r["type"] == "CNAME"), None)
-        if want is None:
-            if cname:
-                changes.append(("delete", name, zone, cname, None))
-        elif cname is None:
-            changes.append(("create", name, zone, None, want))
+        if cname is None:
+            changes.append(("create", name, None, want))
         elif cname["content"] != want or not cname.get("proxied"):
-            changes.append(("update", name, zone, cname, want))
+            changes.append(("update", name, cname, want))
 
-    entry = cf.call("GET", f"/zones/{zones['vteng.io']}/rulesets/phases/{PHASE}/entrypoint")
+    entry = cf.call("GET", f"/zones/{zone}/rulesets/phases/{PHASE}/entrypoint")
     rules = (entry or {}).get("rules") or []
     kept = [r for r in rules if not str(r.get("ref", "")).startswith(REF)]
-    ours = [redirect_rule(n) for n in hosts.REDIRECTED] if redirects else []
+    ours = [redirect_rule(n) for n in hosts.REDIRECTED]
     current = [r for r in rules if str(r.get("ref", "")).startswith(REF)]
-    rules_change = redirects is not None and [
+    rules_change = [
         {k: r.get(k) for k in ("ref", "expression", "action_parameters")} for r in current
     ] != [{k: r.get(k) for k in ("ref", "expression", "action_parameters")} for r in ours]
 
@@ -203,12 +178,12 @@ def main():
         for line in refused:
             print(f"refused: {line}", file=sys.stderr)
         sys.exit(1)
-    for verb, name, _, record, want in changes:
+    for verb, name, record, want in changes:
         was = f" (was {record['content']})" if record else ""
-        print(f"{verb} {name}" + (f" CNAME {want} proxied" if want else "") + was)
+        print(f"{verb} {name} CNAME {want} proxied" + was)
     if rules_change:
-        print(f"redirect rules in vteng.io's {PHASE}: {len(current)} -> {len(ours)}"
-              f" ({', '.join(redirect_summary(n) for n in hosts.REDIRECTED) if ours else 'removed'});"
+        print(f"redirect rules in {ZONE}'s {PHASE}: {len(current)} -> {len(ours)}"
+              f" ({', '.join(redirect_summary(n) for n in hosts.REDIRECTED)});"
               f" {len(kept)} other rules kept")
     if not changes and not rules_change:
         print(f"# {args.mode}: every name already as it should be")
@@ -218,23 +193,21 @@ def main():
         return
 
     if rules_change:
-        cf.call("PUT", f"/zones/{zones['vteng.io']}/rulesets/phases/{PHASE}/entrypoint", {"rules": kept + ours})
+        cf.call("PUT", f"/zones/{zone}/rulesets/phases/{PHASE}/entrypoint", {"rules": kept + ours})
         print("+ redirect rules written")
-    for verb, name, zone, record, want in changes:
+    for verb, name, record, want in changes:
         body = {"type": "CNAME", "name": name, "content": want, "proxied": True, "ttl": 1,
                 "comment": "chuggy cutover"}
         if verb == "create":
             cf.call("POST", f"/zones/{zone}/dns_records", body)
-        elif verb == "update":
-            cf.call("PUT", f"/zones/{zone}/dns_records/{record['id']}", body)
         else:
-            cf.call("DELETE", f"/zones/{zone}/dns_records/{record['id']}")
+            cf.call("PUT", f"/zones/{zone}/dns_records/{record['id']}", body)
         print(f"+ {verb} {name}")
 
     wrong = []
     for name, want in names.items():
-        cnames = [r["content"] for r in cf.records(zones[zone_of(name)], name) if r["type"] == "CNAME"]
-        if cnames != ([want] if want else []):
+        cnames = [r["content"] for r in cf.records(zone, name) if r["type"] == "CNAME"]
+        if cnames != [want]:
             wrong.append(f"{name}: {cnames}")
     if wrong:
         sys.exit(f"cloudflare.py: not as written: {'; '.join(wrong)}")

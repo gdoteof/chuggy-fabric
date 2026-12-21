@@ -14,7 +14,7 @@ imported (below), and the table says where each one's credential is.
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
 | `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
-| `chuggy-cutover` | Zone Read and DNS Write on chug.gy and vteng.io alone, and Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
+| `chuggy-cutover` | Zone Read, DNS Write, Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token here may change an R2 bucket's settings, so none can lift the
 backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
@@ -83,7 +83,8 @@ plan that changed it could lock it out.
 
 vteng.io and the first tunnel are not in the Chuggy account but in a second
 one, which the token administrator above cannot reach; chug.gy moved from it
-to the company account (below). That account has its own administrator, made
+to the company account (below), and the cutover token names vteng.io alone.
+That account has its own administrator, made
 once in the dashboard and held in the Key Vault as
 `cloudflare-token-admin-personal`, bounded as the first is: Account
 API Tokens Write on that account alone, from the operators' addresses and the
@@ -91,9 +92,9 @@ cluster's egress address, and it and its secret expire 2027-12-11. It is
 given to Terraform as `TF_VAR_personal_token_admin` (the `personal`
 provider), as the first is given in the environment, so that no state holds
 either. It sees the one account it administers, so that account is named in
-no file here, its ID nor its name. It cannot read zones, so the zones a token
-here may change are given by ID (`cutover_zones`). Only the names and the
-IDs' form are checked here; an ID of the wrong zone shows when
+no file here, its ID nor its name. It cannot read zones, so the zone a token
+here may change is given by ID (`cutover_zones`). Only the name and the
+ID's form are checked here; an ID of the wrong zone shows when
 `cloudflare.py` finds no zone.
 
 ## The company account
