@@ -204,6 +204,16 @@ Azure role assignment the account layer makes; anyone else needs one too.
   out had arrived and was sent again), through the same endpoint and
   a rule of its own, as its workload identity; and an Azure Monitor alert to
   the operators' action group when no record has arrived in 30 hours.
+- The nightly drift checks' records and alerts (`drift.tf`): the table
+  `Drift_CL`, kept a year, which each check sends a record a night to, the
+  check, the fabric commit it planned and how many resources and outputs
+  differ, through the same endpoint and a rule of its own. The senders are
+  the account layer's `azure-applier` and `cloudflare-planner`, and the
+  account layer grants each its right to send: neither is this layer's to
+  grant. Two Azure Monitor alerts go to the operators' action group, one on
+  a record with differences and one on a check that has sent nothing in 26
+  hours; the second waits for `drift_missing_alert`, set once both checks
+  have sent. README "Drift" says more.
 
 The Postgres administrator's password is generated here. It is kept in state
 and in the Key Vault secret `postgres-admin-password`, and nowhere else; no

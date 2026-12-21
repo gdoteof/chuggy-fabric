@@ -14,6 +14,11 @@
     "type": "string",
     "value": "chuggy-production"
   },
+  "drift_rule_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "dcr-22222222222222222222222222222222"
+  },
   "external_secrets_client_id": {
     "sensitive": false,
     "type": "string",
