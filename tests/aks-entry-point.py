@@ -85,10 +85,10 @@ below) and its database the Azure server's over TLS; the scheduler is given
 the worker pool's node selector besides, the pool plane gtr's audience as a
 former one, the worker plane the job identity issuer's two variables, and the
 migration does not dump. The API, the access plane, the scheduler, the pool
-plane and the worker plane are each given SpiceDB as the access authority and
-Keto as its shadow, values and all: `<prefix>ACCESS_AUTHORITY=spicedb`,
-`<prefix>ACCESS_SHADOW=keto`, its role's endpoint and the key file, beside
-gtr's Keto URLs, which the shadow reads; where gtr's pod mounts nothing, its volumes and mounts are gtr's with
+plane and the worker plane are each given SpiceDB as the sole access
+authority, values and all: `<prefix>ACCESS_AUTHORITY=spicedb`, its role's
+endpoint and the key file, and no `<prefix>ACCESS_SHADOW`, beside gtr's Keto
+URLs, which go unread; where gtr's pod mounts nothing, its volumes and mounts are gtr's with
 SpiceDB's key after them, so a list gtr adds, which the patch would replace,
 is refused.
 Every image field of the two layers naming chuggy's api or console image
@@ -880,11 +880,11 @@ FORMER_IMAGE_HOSTS = "CHUG_POOL_PLANE_FORMER_IMAGE_HOSTS"
 # The worker plane is the job identity issuer here and not on gtr, which holds
 # no key: tests/job-identity-issuer.py holds the two to chuggy's rules.
 IDENTITY_ISSUER = ("CHUG_WORKER_PLANE_IDENTITY_ISSUER", "CHUG_WORKER_PLANE_IDENTITY_KEY_FILES")
-# SpiceDB is the access authority, and Keto its shadow, in five processes
+# SpiceDB is the access authority, with no shadow, in five processes
 # here and in none on gtr: each Deployment -> (its prefix, the Service it
 # calls, the Secret its key is in).
 # tests/spicedb.py holds each to its role.
-SPICEDB_SHADOWS = {
+SPICEDB_CALLERS = {
     "chuggy-api": ("CHUG_API_", "spicedb", "spicedb-write"),
     "chuggy-access-plane": ("CHUG_ACCESS_PLANE_", "spicedb", "spicedb-write"),
     "chuggy-scheduler": ("CHUG_SCHEDULER_", "spicedb-read", "spicedb-read"),
@@ -894,13 +894,12 @@ SPICEDB_SHADOWS = {
 SPICEDB_KEY_MOUNT = {"name": "spicedb-key", "mountPath": "/var/run/chuggy/spicedb", "readOnly": True}
 
 
-def spicedb_shadow(deployment):
-    """The variables AKS adds for DEPLOYMENT's SpiceDB authority and Keto
-    shadow, by name, with values."""
-    prefix, service, _ = SPICEDB_SHADOWS[deployment]
+def spicedb_authority(deployment):
+    """The variables AKS adds to make SpiceDB DEPLOYMENT's sole access
+    authority, by name, with values: no ACCESS_SHADOW among them."""
+    prefix, service, _ = SPICEDB_CALLERS[deployment]
     return {
         f"{prefix}ACCESS_AUTHORITY": "spicedb",
-        f"{prefix}ACCESS_SHADOW": "keto",
         f"{prefix}SPICEDB_ENDPOINT": f"{service}.spicedb.svc.cluster.local:50051",
         f"{prefix}SPICEDB_KEY_FILE": f"{SPICEDB_KEY_MOUNT['mountPath']}/key",
     }
@@ -910,7 +909,7 @@ def spicedb_key_volume(deployment):
     return {
         "name": SPICEDB_KEY_MOUNT["name"],
         "secret": {
-            "secretName": SPICEDB_SHADOWS[deployment][2],
+            "secretName": SPICEDB_CALLERS[deployment][2],
             "defaultMode": 0o444,
             "items": [{"key": "key", "path": "key"}],
         },
@@ -981,12 +980,12 @@ for directory in release_layer.RELEASE_DIRECTORIES:
                         if len([e for e in given if e.get("name") == variable]) != 1:
                             refuse(f"{where} is not given {variable} once")
                     given = [e for e in given if e.get("name") not in IDENTITY_ISSUER]
-                if workload[0] == "Deployment" and workload[1] in SPICEDB_SHADOWS and field == "containers":
-                    shadow = spicedb_shadow(workload[1])
-                    for variable, value in shadow.items():
+                if workload[0] == "Deployment" and workload[1] in SPICEDB_CALLERS and field == "containers":
+                    authority = spicedb_authority(workload[1])
+                    for variable, value in authority.items():
                         if [e for e in given if e.get("name") == variable] != [{"name": variable, "value": value}]:
                             refuse(f"{where} is not given {variable} {value} once")
-                    given = [e for e in given if e.get("name") not in shadow]
+                    given = [e for e in given if e.get("name") not in authority]
                 if given != wanted:
                     differ = [w.get("name") for w, g in zip(wanted, given) if w != g] or "its order or length"
                     refuse(f"{where}'s environment is not gtr's on chug.gy: {differ}")
@@ -1006,7 +1005,7 @@ for layer in layers:
         target = patch.get("target") or {}
         for operation in yaml.safe_load(patch.get("patch") or "[]") or []:
             if operation.get("op") == "add" and operation.get("path") in CREATED_LISTS:
-                if target.get("kind") != "Deployment" or target.get("name") not in SPICEDB_SHADOWS:
+                if target.get("kind") != "Deployment" or target.get("name") not in SPICEDB_CALLERS:
                     refuse(f"layer chuggy makes {operation['path']} on {target}, which is not one of SpiceDB's callers")
                 else:
                     created.add(target["name"])
