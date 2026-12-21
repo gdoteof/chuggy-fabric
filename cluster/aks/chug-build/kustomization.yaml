@@ -1,0 +1,34 @@
+# What the `chug-build` layer applies: the orchestrator's own build, the `chug`
+# app's, from the private chuggy-ai/chuggy. It is not the older chuggy, whose
+# images the `build-system` layer builds from kasofsk/chuggy, and it is apart
+# from that layer: its own namespace, identity, grant on the shared registry
+# and Task, no trigger, no admission held to the build system's run files,
+# and nothing that reports to app.chug.gy (README.md, "The orchestrator at
+# chug.chug.gy").
+#
+# It uses the cluster's Tekton, which the `build-system` layer installs, and
+# reads three of that layer's scripts as they are: fetch.sh, acr-login.sh and
+# image.sh. A change to one is a change to this build too.
+#
+# runs/ IS NOT APPLIED. runs/build-chug-run.yaml is a person's to create.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - build.yaml
+
+configMapGenerator:
+  # What the build's steps run. No hash, because a Task is not a kind
+  # kustomize rewrites a ConfigMap's name in.
+  - name: chug-build-scripts
+    namespace: chug-build
+    files:
+      - ../../build-system/fetch.sh
+      - ../build-system/acr-login.sh
+      - ../build-system/image.sh
+      - build.sh
+      - tag.sh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

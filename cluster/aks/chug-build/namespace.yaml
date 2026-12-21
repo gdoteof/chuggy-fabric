@@ -1,0 +1,83 @@
+# Where the orchestrator's build runs, and who it runs as.
+#
+# `builder` pushes as CHUG_BUILDER_CLIENT_ID, which infra/azure/chug.tf
+# federates with this account alone, to the shared registry under `chug/`
+# and nowhere else. The namespace holds nothing else: no RoleBinding names a subject
+# here, and neither account mounts an API token, so a build, which runs the
+# code of the commit it was given, can push its image and do nothing more.
+#
+# WHERE A POD MAY GO is `chuggy-build`'s rule (../build-system/platform.yaml):
+# the cluster's DNS; TCP 443 at every public address, which is GitHub's SSH
+# on 443 and its HTTPS, Entra, and every registry the Dockerfile pulls from;
+# and TCP 443 at the private addresses outside the pod and service ranges,
+# where the shared registry's private endpoint is. Its subnet is an input of
+# infra/azure that no output reports, so the rule names the private range and
+# not the subnet. Never the instance metadata service or Azure's host
+# address, 169.254.169.254 and 168.63.129.16, through which a pod would act
+# as its node.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chug-build
+  labels:
+    # Rootless BuildKit maps ids with two capabilities and runs without a
+    # seccomp or AppArmor profile, which only `privileged` admits, as in
+    # `chuggy-build`.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: builder
+  namespace: chug-build
+  annotations:
+    azure.workload.identity/client-id: "${CHUG_BUILDER_CLIENT_ID}"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chug-build
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chug-build
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: build-egress
+  namespace: chug-build
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: tekton.dev/taskRun, operator: Exists }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }

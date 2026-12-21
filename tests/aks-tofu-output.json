@@ -9,6 +9,11 @@
     "type": "string",
     "value": "00000000-0000-0000-0000-000000000000"
   },
+  "chug_builder_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "66666666-6666-6666-6666-666666666666"
+  },
   "cluster_name": {
     "sensitive": false,
     "type": "string",

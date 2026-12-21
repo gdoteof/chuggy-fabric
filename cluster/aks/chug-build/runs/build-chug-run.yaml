@@ -1,0 +1,37 @@
+# A build of the orchestrator's image at one commit of chuggy-ai/chuggy, which
+# a person starts: the `chug-build` layer applies nothing here. Write the
+# commit's full hash for @chug-commit@ and create it, as someone who may
+# create TaskRuns in `chug-build`:
+#
+#   sed "s/@chug-commit@/$(git -C <chuggy-ai/chuggy checkout> rev-parse <commit>)/" \
+#     cluster/aks/chug-build/runs/build-chug-run.yaml | kubectl create -f -
+#
+# It runs `build-chug` as `builder`, on the arm64 builder pool, and pushes
+# REGISTRY_LOGIN_SERVER/chug/server:<commit>; `kubectl -n chug-build get
+# taskrun` follows it, and its `digest` result is the image's. A commit whose
+# tag is already there keeps it.
+apiVersion: tekton.dev/v1
+kind: TaskRun
+metadata:
+  generateName: build-chug-
+  namespace: chug-build
+spec:
+  taskRef:
+    name: build-chug
+    kind: Task
+  params:
+  - name: commit
+    value: "@chug-commit@"
+  timeout: 2h0m0s
+  serviceAccountName: builder
+  podTemplate:
+    automountServiceAccountToken: false
+    nodeSelector:
+      chuggy.dev/node-role: builder
+      kubernetes.io/os: linux
+      kubernetes.io/arch: arm64
+    tolerations:
+      - key: chuggy.dev/node-role
+        operator: Equal
+        value: builder
+        effect: NoSchedule
