@@ -11,17 +11,21 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
 - Nothing is per repository here: a repository a run works on is bound from the
   console, and every credential an act needs is minted from a GitHub App key by
   the pod performing it. The `github-repository-transition` check refuses a pod
-  carrying a per-repository token. The exceptions are the host-minted release
-  tokens, each `contents: write` for one hour: `chuggy-contract-publish-token`
-  (kasofsk/chuggy), mounted in the release step of the
-  `publish-worker-contract` Task, and `chuggy-runner-release-token-<package>`
-  (kasofsk/chuggy-linux and kasofsk/chuggy-darwin), mounted in the release
-  step of the `publish-runner-release` Task, and nowhere else. The portal
-  App's key in a build namespace, where a commit's `npm ci` runs, would be the
-  wider exposure. The check names no suffix of those Secrets and covers only
+  carrying a per-repository token. There are three exceptions. Two are the
+  host-minted release tokens, each `contents: write` for one hour:
+  `chuggy-contract-publish-token` (kasofsk/chuggy), mounted in the release
+  step of the `publish-worker-contract` Task, and
+  `chuggy-runner-release-token-<package>` (kasofsk/chuggy-linux and
+  kasofsk/chuggy-darwin), mounted in the release step of the
+  `publish-runner-release` Task, and nowhere else. The portal App's key in a
+  build namespace, where a commit's `npm ci` runs, would be the wider
+  exposure. The check names no suffix of those Secrets and covers only
   `chuggy` and `chuggy-work`, so it does not see them;
   `tests/contract-publish-token.py` and `tests/runner-release-token.py` hold
-  them to their repository, namespace and App.
+  them to their repository, namespace and App. The third is
+  `chuggy-hosting-source`, a read-only deploy key on chuggy-ai/chuggy-hosting,
+  mounted only in the `fetch` step of the `build-half-chuggy-hosting` Task;
+  `tests/aks-build-system.py` holds it there.
 - `cluster/` is Flux-managed Kubernetes state. `main` is live, so merging a
   manifest change is a deployment action.
 - `cluster/chuggy-migrate` and `cluster/chuggy` are the exception: Flux applies

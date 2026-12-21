@@ -46,7 +46,8 @@ and infra/azure/builders.tf:
 - `build-two-platform-image` builds `build-amd64` and `build-arm64` with
   `build-half`, each of its own platform, and names no daemon elsewhere;
 - every build Pipeline builds each image it builds as a half of each
-  platform, so no image is built that the Arm core pool cannot run;
+  platform, of `build-half` or its copy `build-half-chuggy-hosting`, so no
+  image is built that the Arm core pool cannot run;
 - every build run places its pods on the amd64 builder pool, and its
   Pipeline's arm64 halves, and nothing else, on the arm64 one, with no API
   token;
@@ -355,6 +356,9 @@ elif argv[:1] == ["inspect"]:
 
 AKS_PIPELINE = "build-two-platform-image"
 AKS_TASK = "build-half"
+# The Tasks a build Pipeline's halves are of: build-half, and its copy that
+# fetches chuggy-ai/chuggy-hosting with a key.
+AKS_HALVES = {AKS_TASK, "build-half-chuggy-hosting"}
 BUILDER = {"chuggy.dev/node-role": "builder", "kubernetes.io/os": "linux"}
 TOLERATION = {"key": "chuggy.dev/node-role", "operator": "Equal", "value": "builder", "effect": "NoSchedule"}
 
@@ -397,7 +401,7 @@ def aks(rendered, runs, builders, gtr_rendered):
 
     pipelines = {d["metadata"]["name"]: d for d in documents if d["kind"] == "Pipeline" and d["metadata"]["namespace"] == "chuggy-build"}
     for name, built in pipelines.items():
-        halves = [task for task in built["spec"]["tasks"] if task["taskRef"]["name"] == AKS_TASK]
+        halves = [task for task in built["spec"]["tasks"] if task["taskRef"]["name"] in AKS_HALVES]
         images = {}
         for task in halves:
             passed = {p["name"]: p["value"] for p in task["params"]}
@@ -421,7 +425,7 @@ def aks(rendered, runs, builders, gtr_rendered):
             continue
         arm64 = sorted(
             task["name"] for task in built["spec"]["tasks"]
-            if task["taskRef"]["name"] == AKS_TASK and {p["name"]: p["value"] for p in task["params"]}.get("platform") == "arm64"
+            if task["taskRef"]["name"] in AKS_HALVES and {p["name"]: p["value"] for p in task["params"]}.get("platform") == "arm64"
         )
         if not arm64:
             report("aks-placement", f"runs/{path.name} runs {built['metadata']['name']}, which builds no arm64 half")
