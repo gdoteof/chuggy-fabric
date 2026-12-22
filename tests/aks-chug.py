@@ -9,8 +9,9 @@ cluster/aks/secrets/chug.yaml and infra/azure/chug.tf.
     aks-chug.py <repository root> <helm>
 
 ITS LAYERS, IN ORDER. `chug-migrate` waits on `chug`, `chug-effects` on
-`chug-migrate` and `chug-api` on `chug-effects`; each waits for what it
-applies, for 30, 20 and 15 minutes, and tries again after one. Only the
+`chug-migrate` and `chug-api` on `chug-effects`; each of the three waits for
+what it applies, for 30, 20 and 15 minutes, and tries again after one. `chug`
+does not wait: its claim binds only when a pod of a later layer mounts it. Only the
 Job's layer is `force`d. `chug-effects` alone is patched, in its
 replicas, to 0 or 1.
 
@@ -19,8 +20,7 @@ container's and init container's, in every layer, is
 ${REGISTRY_LOGIN_SERVER}/chug/server:<40 hex digits>, and all the same.
 
 THEIR CONFIGURATION IS THEIR SECRET'S, READ-ONLY. Each pod's one Secret
-volume is `chug-server`, of which it mounts one key as server.json: `chug` the
-key `config`, `chug-api` the key `api.json`, `chug-effects` and `chug-migrate`
+volume is `chug-server`, of which it mounts one key as server.json: `chug-api` the key `api.json`, `chug-effects` and `chug-migrate`
 the key `effects.json`. Every container mounts it read-only at /etc/chug, and
 none reads a Secret by env. That Secret is the ClusterExternalSecret
 `chug-server`'s, of the vault's `chug-server-config`, into `chug` alone; its
@@ -33,16 +33,15 @@ THEIR IDENTITY, AND NO API TOKEN. Each pod runs as the ServiceAccount `chug`,
 annotated with CHUG_CLIENT_ID, and is labelled for workload identity, and
 neither a pod nor an account mounts an API token.
 
-HOW EACH IS REPLACED. `chug` and `chug-effects` are one replica each, by
-Recreate; `chug-api` rolls, one more and none unavailable, and sleeps before
-it stops. Each is given its own time to stop and probed at /healthz. The Job
-`chug-migrate` runs `migrate --config`, and so does `chug`'s one init
-container; the three Deployments run `serve --config`.
+HOW EACH IS REPLACED. `chug-effects` is one replica, by Recreate; `chug-api`
+rolls, one more and none unavailable, and sleeps before it stops. Each is
+given its own time to stop and probed at /healthz. The Job `chug-migrate`
+runs `migrate --config`, and the two Deployments `serve --config`. The layer
+`chug` runs nothing.
 
 ITS DATA ON A RETAINED ZRS DISK. The claim `chug-data` is ReadWriteOnce, of
-managed-csi-zrs-retain, mounted at /var/lib/chuggy by `chug` and
-`chug-effects`, and by neither of the others, whose directory is their pod's
-own. Flux prunes neither the claim nor the namespace.
+managed-csi-zrs-retain, mounted at /var/lib/chuggy by `chug-effects`, and by
+neither of the others, whose directory is their pod's own. Flux prunes neither the claim nor the namespace.
 
 NO METADATA. No NetworkPolicy admits 169.254.0.0/16 or 168.63.129.16.
 
@@ -50,8 +49,8 @@ NOTHING OF app.chug.gy. Nothing rendered names it.
 
 ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
 every path of it to the Service `chug`'s port `http`, and nothing else. The
-one Service selects `chug`, and no other layer's pods. That next.chug.gy asks
-the door first is tests/aks-door.py's.
+one Service selects `chug-api`'s pods, and no other layer's. That
+next.chug.gy asks the door first is tests/aks-door.py's.
 
 Each rule on the layers, the Secret and the hosts is run over broken copies
 too, each of which it must refuse.
@@ -92,11 +91,10 @@ POD_SECURITY = {
     "seccompProfile": {"type": "RuntimeDefault"},
 }
 # Deployment: how long its pod is given to stop.
-GRACE = {"chug": 45, "chug-effects": 300, "chug-api": 120}
+GRACE = {"chug-effects": 300, "chug-api": 120}
 # Layer: its kind, strategy, init containers and containers by name and
 # arguments, key of the Secret, and data volume.
 WORKLOADS = {
-    "chug": ("Deployment", RECREATE, [("migrate", MIGRATE)], [("chug", SERVE)], "config", CLAIM),
     "chug-migrate": ("Job", None, [], [("migrate", MIGRATE)], "effects.json", SCRATCH),
     "chug-effects": ("Deployment", RECREATE, [], [("chug-effects", SERVE)], "effects.json", CLAIM),
     "chug-api": ("Deployment", ROLLING, [], [("chug-api", SERVE)], "api.json", SCRATCH),
@@ -138,7 +136,7 @@ class View:
     """The four layers' documents, Flux's objects and the Secret's mapping."""
 
     def __init__(self):
-        self.rendered = {layer: render(layer) for layer in WORKLOADS}
+        self.rendered = {layer: render(layer) for layer in ("chug", *WORKLOADS)}
         self.flux = {d["metadata"]["name"]: d["spec"] for d in render("flux") if d["kind"] == "Kustomization"}
         self.external = next(
             (
@@ -163,7 +161,6 @@ class View:
 def check_documents(view):
     out = []
     for layer, documents in view.rendered.items():
-        kind = WORKLOADS[layer][0]
         for document in documents:
             if document["kind"] == "Namespace":
                 if document["metadata"]["name"] != NAMESPACE:
@@ -173,8 +170,9 @@ def check_documents(view):
         held = documents if layer != "chug" else [
             d for d in documents if d["kind"] in ("Deployment", "Job", "CronJob", "StatefulSet", "DaemonSet", "Pod")
         ]
-        if [(d["kind"], d["metadata"]["name"]) for d in held] != [(kind, layer)]:
-            out.append(f"{layer} renders {[name(d) for d in held]}, not the {kind} {layer} alone")
+        wanted = [] if layer == "chug" else [(WORKLOADS[layer][0], layer)]
+        if [(d["kind"], d["metadata"]["name"]) for d in held] != wanted:
+            out.append(f"{layer} renders {[name(d) for d in held]}, not {wanted}")
         if "app.chug.gy" in json.dumps(documents):
             out.append(f"{layer} names app.chug.gy")
     return out
@@ -182,8 +180,8 @@ def check_documents(view):
 
 def check_order(view):
     out = []
-    if (view.flux.get("chug") or {}).get("wait") is not True:
-        out.append("the layer chug does not wait for what it applies, and chug-migrate waits on it")
+    if (view.flux.get("chug") or {}).get("wait") is not False:
+        out.append("the layer chug waits for its claim, whose first pod is a layer's that waits on it")
     for layer, (before, timeout) in ORDER.items():
         spec = view.flux.get(layer) or {}
         if spec.get("dependsOn") != [{"name": before}]:
@@ -262,6 +260,9 @@ def check_workloads(view):
         if kind == "Deployment":
             if pod.get("terminationGracePeriodSeconds") != GRACE[layer]:
                 out.append(f"{layer} is given {pod.get('terminationGracePeriodSeconds')} seconds to stop, not {GRACE[layer]}")
+            ports = pod["containers"][0].get("ports")
+            if ports != [{"name": "http", "containerPort": 48080}]:
+                out.append(f"{layer} declares the ports {ports}, not http at 48080, which the NetworkPolicy admits")
             for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
                 asked = (pod["containers"][0].get(probe) or {}).get("httpGet")
                 if asked != {"path": "/healthz", "port": "http"}:
@@ -431,13 +432,15 @@ def check_hosts(view):
     if sorted(served, key=str) != sorted(wanted, key=str):
         out.append(f"the Ingresses serve {served}, not {' and '.join(HOSTS)} alone, each whole to the Service chug")
     selected = [(d["metadata"]["name"], d["spec"].get("selector")) for d in view.of("Service")]
-    if selected != [("chug", {"app": "chug"})]:
-        out.append(f"the Services select {selected}, not the Deployment chug alone")
+    if selected != [("chug", {"app": "chug-api"})]:
+        out.append(f"the Services select {selected}, not chug-api alone")
     for layer in WORKLOADS:
         labels = view.workload(layer)["spec"]["template"]["metadata"].get("labels") or {}
         for service, selector in selected:
-            if layer != "chug" and (selector or {}).items() <= labels.items():
+            if (selector or {}).items() <= labels.items() and layer != "chug-api":
                 out.append(f"the Service {service} sends {layer}'s pods traffic")
+            if layer == "chug-api" and not (selector or {}).items() <= labels.items():
+                out.append(f"the Service {service} sends {layer}'s pods none")
     return out
 
 
@@ -469,19 +472,21 @@ def set_key(layer, key):
     return lambda v: volume(v, layer, "config")["secret"]["items"][0].update(key=key)
 
 
-def relabel(layer):
+def relabel(layer, to):
     def change(view):
         spec = view.workload(layer)["spec"]
-        spec["selector"]["matchLabels"]["app"] = "chug"
-        spec["template"]["metadata"]["labels"]["app"] = "chug"
+        spec["selector"]["matchLabels"]["app"] = to
+        spec["template"]["metadata"]["labels"]["app"] = to
     return change
 
 
 CHECKS = [check_documents, check_order, check_workloads, check_data, check_secret, check_egress, check_hosts]
 BACKEND = {"service": {"name": "chug", "port": {"name": "http"}}}
 BROKEN = [
-    ("the API's pods labelled as chug's", check_hosts, relabel("chug-api")),
-    ("the effects' pods labelled as chug's", check_hosts, relabel("chug-effects")),
+    ("the API's pods labelled so the Service misses them", check_hosts, relabel("chug-api", "chug")),
+    ("the effects' pods labelled as the API's", check_hosts, relabel("chug-effects", "chug-api")),
+    ("the server back in the layer chug", check_documents,
+     lambda v: v.rendered["chug"].append(copy.deepcopy(v.workload("chug-api")))),
     ("the API with no readiness probe", check_workloads, lambda v: container(v, "chug-api").pop("readinessProbe")),
     ("the API given the default time to stop", check_workloads,
      lambda v: v.pod("chug-api").pop("terminationGracePeriodSeconds")),
@@ -490,7 +495,9 @@ BROKEN = [
     ("the claim read by the Job, beside its data", check_workloads,
      lambda v: v.pod("chug-migrate")["volumes"].append(
          {"name": "more", "persistentVolumeClaim": {"claimName": "chug-data", "readOnly": True}})),
-    ("the layer chug not waiting for its server", check_order, lambda v: v.flux["chug"].update(wait=False)),
+    ("the layer chug waiting for its claim", check_order, lambda v: v.flux["chug"].update(wait=True)),
+    ("the API on another port", check_workloads,
+     lambda v: container(v, "chug-api")["ports"][0].update(containerPort=8080)),
     ("a pod with no security context", check_workloads, lambda v: v.pod("chug-api").pop("securityContext")),
     ("a second Deployment beside the effects", check_documents,
      lambda v: v.rendered["chug-effects"].append(dict(copy.deepcopy(v.workload("chug-api"))))),
