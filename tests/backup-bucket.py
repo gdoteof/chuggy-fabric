@@ -6,10 +6,10 @@ and docker.
 
 The script is run from the tree under the given bash, with stand-ins for
 `curl`, `az`, `docker`, `sleep` and the container's `rclone`, written with
-this Python as their interpreter and first on PATH. They share one state: two accounts,
-Chuggy (whose administrator sees a third account as well, so it is found by
-`account_name`) and the company's, each with its tokens, permission groups,
-buckets and objects.
+this Python as their interpreter and first on PATH. They share one state:
+two accounts, Chuggy (whose administrator sees a third account as well, so it
+is found by `account_name`) and the company's, each with its tokens,
+permission groups, buckets and objects.
 
 THE FAKE API answers as Cloudflare's v4 API does, for the calls the script
 makes, and honours a token only from the trace's IPv4 address, which a curl
