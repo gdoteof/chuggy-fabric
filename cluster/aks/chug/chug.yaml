@@ -1,0 +1,244 @@
+# The orchestrator, chuggy-ai/chuggy's server, at `chug.chug.gy`: the `chug`
+# app, not the older chuggy.
+#
+# ITS IMAGE IS chug/server AT ONE COMMIT, written here: the image the
+# `chug-build` layer pushes (../chug-build/), named by its commit's tag. A new
+# commit is a change to this file for now; a later change moves the
+# orchestrator's deploys off fabric's merges.
+#
+# ITS CONFIGURATION IS NOT IN THIS REPOSITORY. The whole server.json is the
+# vault secret `chug-server-config`, which External Secrets writes into the
+# Secret `chug-server` (../secrets/chug.yaml), mounted read-only at /etc/chug:
+# it holds the web client's secret inline and the tenant's identifiers, and
+# this repository is public. Every other secret the server reads, its keys and
+# its database's password, it reads from the Key Vault itself as the managed
+# identity CHUG_CLIENT_ID names, federated with the service account `chug`
+# here and nothing else (infra/azure/chug.tf).
+#
+# ONE REPLICA, REPLACED BY RECREATE. Its data, the forge's clones and the
+# project files, is on one ReadWriteOnce disk at /var/lib/chuggy, which one
+# node attaches; Recreate lets the old pod go before the new one mounts it.
+# `migrate` runs first, as an init container, from the same image and
+# configuration, and the server starts only once it has.
+#
+# Traefik in, and out to DNS, to Postgres and the Key Vault at their private
+# endpoints, and to HTTPS at public addresses: GitHub, Google, Anthropic and
+# Entra, which the workload identity's token is exchanged at.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chug
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chug
+  namespace: chug
+  annotations:
+    azure.workload.identity/client-id: "${CHUG_CLIENT_ID}"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chug
+automountServiceAccountToken: false
+---
+# The server's data: the forge at /var/lib/chuggy/forge and the project files
+# at /var/lib/chuggy/files, as its configuration names them. Zone-redundant,
+# so the pod may move zones with it, and retained when the claim is deleted,
+# as chuggy's artifacts are (../chuggy-apps/artifacts.yaml).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: chug-data
+  namespace: chug
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-csi-zrs-retain
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chug
+  namespace: chug
+  labels: { app: chug }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: chug }
+  template:
+    metadata:
+      labels:
+        app: chug
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: chug
+      automountServiceAccountToken: false
+      # The core pool, as the other apps: the one pool without a taint. Its
+      # nodes are arm64, and the image is built for arm64 alone.
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        # The image's `node` user, which owns /var/lib/chuggy; fsGroup lets
+        # it write the disk mounted there.
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: migrate
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:5a595941757e4f0132bf9dcc5b6f98d8e88bb2d0
+          imagePullPolicy: IfNotPresent
+          args: [migrate, --config, /etc/chug/server.json]
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: data, mountPath: /var/lib/chuggy }
+            - { name: tmp, mountPath: /tmp }
+            - { name: home, mountPath: /home/node }
+      containers:
+        - name: chug
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:5a595941757e4f0132bf9dcc5b6f98d8e88bb2d0
+          imagePullPolicy: IfNotPresent
+          args: [serve, --config, /etc/chug/server.json]
+          ports:
+            # The configuration's `listen`, on 0.0.0.0.
+            - name: http
+              containerPort: 48080
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: data, mountPath: /var/lib/chuggy }
+            - { name: tmp, mountPath: /tmp }
+            - { name: home, mountPath: /home/node }
+      volumes:
+        - name: config
+          secret:
+            secretName: chug-server
+            defaultMode: 0444
+            items:
+              - { key: config, path: server.json }
+        - name: data
+          persistentVolumeClaim:
+            claimName: chug-data
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
+      terminationGracePeriodSeconds: 45
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chug
+  namespace: chug
+spec:
+  selector: { app: chug }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Traefik in, on the server's port. Out: the resolver; 5432 and 443 at the
+# private addresses outside the cluster's pod and service ranges
+# (infra/azure/aks.tf), where the Postgres server and the Key Vault's private
+# endpoint are; and 443 at every public address. The private range is named
+# and not the subnets, which are inputs of infra/azure no output reports.
+# Never the instance metadata service or Azure's host address, 169.254.169.254
+# and 168.63.129.16, through which a pod would act as its node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chug-admits-traefik
+  namespace: chug
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 48080 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chug
+  namespace: chug
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: chug.chug.gy
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: chug
+                port: { name: http }

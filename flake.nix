@@ -604,8 +604,13 @@
 
         # And the orchestrator's own build, apart from it: its deploy key in
         # the fetch alone, no token where its code runs, linux/arm64 only, its
-        # own registry and identity, and nothing reporting to app.chug.gy.
+        # own grant and identity, and nothing reporting to app.chug.gy.
         aks-chug-build = import ./tests/aks-chug-build.nix { inherit pkgs; };
+
+        # And the orchestrator itself: its image the build's, its
+        # configuration its Secret's file alone, no API token, one replica
+        # migrated first, its disk retained, and no metadata egress.
+        aks-chug = import ./tests/aks-chug.nix { inherit pkgs; };
 
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories

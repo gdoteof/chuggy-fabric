@@ -1538,6 +1538,7 @@ empty or sensitive: a credential goes in a Secret.
 | `DRIFT_RULE_ID` | `drift_rule_id` | the immutable ID of the data collection rule the drift checks' records go in by |
 | `AZURE_APPLIER_CLIENT_ID` | `azure_applier_client_id` | the client ID of the identity the run that applies `infra/azure` after a merge will sign in as, which the account layer makes |
 | `CHUG_BUILDER_CLIENT_ID` | `chug_builder_client_id` | the client ID of the identity the orchestrator's own build in `chug-build` pushes as |
+| `CHUG_CLIENT_ID` | `chug_client_id` | the client ID of the identity the orchestrator's server in `chug` reads its secrets from the Key Vault as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. Every output a layer
@@ -1668,6 +1669,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-hosting-source-identity` | `chuggy-build` | `chuggy-hosting-source` | `identity` |
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 | `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
+| `chug-server-config` | `chug` | `chug-server` | `config` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1700,11 +1702,12 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-The last two rows are the orchestrator's ([The orchestrator at
+The last three rows are the orchestrator's ([The orchestrator at
 chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
 the Job that gives it to the role and in no other namespace, since the server
-reads it from the vault itself; and `chug-source-identity`, its own build's
-deploy key, below.
+reads it from the vault itself; `chug-source-identity`, its own build's
+deploy key; and `chug-server-config`, its whole configuration, which the
+server mounts as a file, below.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
@@ -1819,7 +1822,7 @@ the fixture as the live cluster has them.
 
 | Reader | Reads Secrets in | What it costs |
 |---|---|---|
-| Traefik | `chug-gy`, `chuggy-registry`, `headlamp`, `monitoring`, `ory`, `sirdocalot`, `track-record`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
+| Traefik | `chug`, `chug-gy`, `chuggy-registry`, `headlamp`, `monitoring`, `ory`, `sirdocalot`, `track-record`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
 | kube-state-metrics | nowhere | No `kube_secret_*` series; nothing the chart installs reads them. |
 | Grafana's sidecars | `monitoring` | Dashboards and data sources load from `monitoring` alone, where all of them are. |
 | Loki's rules sidecar | `monitoring` | Rules load from `monitoring` alone; there are none. |
@@ -2737,7 +2740,8 @@ the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
 not the `chuggy` layer's control plane, and sharing nothing with it. To keep
 the two apart, everything of the orchestrator's is named `chug` and kept in
 files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
-`cluster/aks/postgres-setup/chug.{yaml,sql}` and `cluster/aks/chug-build/`.
+`cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/` and
+`cluster/aks/chug/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
 chug.gy site's `chug-gy-*` are not.
 
@@ -2763,8 +2767,9 @@ attribute of each, since a write through Resource Manager without a value is
 no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
 to declare `chug.chug.gy`'s record, and which nothing in the cluster reads,
-and its build's deploy key, `chug-source-identity`, which External Secrets
-reads into `chug-build` and the server does not.
+its build's deploy key, `chug-source-identity`, which External Secrets
+reads into `chug-build` and the server does not, and its configuration,
+`chug-server-config`, below.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations at each start.
@@ -2805,6 +2810,36 @@ A person starts each build: write the commit's full hash for `@chug-commit@`
 in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
 apply, and create it in `chug-build`, as its header shows.
 `tests/aks-chug-build.py` holds the layer to all of this.
+
+**Running it.** The server is the `chug` layer, `cluster/aks/chug/`, in the
+namespace `chug`: one replica of the Deployment `chug`, replaced by
+Recreate, since its data, the forge's clones and the project files, is on
+one ReadWriteOnce disk, the claim `chug-data` (8Gi, zone-redundant and
+retained), at `/var/lib/chuggy`. An init container runs `migrate` before
+the server's `serve`, both from the same image and configuration. It runs as
+the service account `chug`, annotated with `CHUG_CLIENT_ID`, with no API
+token. Its Ingress serves `chug.chug.gy` through Traefik and the company
+account's tunnel; its egress is DNS, Postgres and the Key Vault at their
+private addresses, and HTTPS at public ones, never the metadata addresses.
+
+Its configuration, the whole `server.json`, is the vault secret
+`chug-server-config`, as text, which External Secrets copies into the
+Secret `chug-server` in `chug` alone, mounted read-only at
+`/etc/chug/server.json`. It is in the vault and not in this repository
+because it holds the web client's secret inline and the tenant's
+identifiers, and this repository is public. The server's identity does not
+read it; External Secrets does, by its own role assignment. To change it,
+an operator writes the new file to the vault and restarts the server once
+External Secrets has refreshed the Secret, which it does hourly, or at once
+on `kubectl -n chug annotate externalsecret chug-server force-sync=$(date +%s) --overwrite`:
+
+    az keyvault secret set --vault-name chuggy-production-kv --name chug-server-config --file server.json --output none
+    kubectl -n chug rollout restart deployment/chug
+
+Its image is `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>`, a commit the
+`chug-build` layer has pushed, written in `cluster/aks/chug/chug.yaml`: a
+new server is a change there, merged, for now. A later change moves its
+deploys off fabric's merges. `tests/aks-chug.py` holds the layer to this.
 
 ### SpiceDB
 

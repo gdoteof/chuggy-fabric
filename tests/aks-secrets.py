@@ -30,7 +30,9 @@ role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
 other; `chuggy-hosting-source-identity`, the deploy key a build fetches
 chuggy-ai/chuggy-hosting with, in `chuggy-build`, and in no other; and
 `chug-source-identity`, the one the orchestrator's own build fetches
-chuggy-ai/chuggy with, in `chug-build`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
+chuggy-ai/chuggy with, in `chug-build`, and in no other; and
+`chug-server-config`, the orchestrator's configuration, in `chug`, and in no
+other. A key a template composes, as Ory's DSNs are, merges over the mapped
 keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
@@ -94,7 +96,8 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # backup reads it, cluster/aks/postgres-backup/; and the deploy keys on
 # chuggy-ai/chuggy-hosting and on chuggy-ai/chuggy, the orchestrator's, each
 # into the one namespace whose build fetches it, `chuggy-build` and the
-# orchestrator's own `chug-build`; and the orchestrator's
+# orchestrator's own `chug-build`; the orchestrator's configuration, into
+# the one namespace whose server mounts it; and the orchestrator's
 # database password, into the one namespace whose Job gives it to the role:
 # the server reads it from the vault itself.
 CONFINED = {
@@ -103,6 +106,7 @@ CONFINED = {
     "chuggy-hosting-source-identity": {"chuggy-build"},
     "chug-database-password": {"postgres-setup"},
     "chug-source-identity": {"chug-build"},
+    "chug-server-config": {"chug"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until
