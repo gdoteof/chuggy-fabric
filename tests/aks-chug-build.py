@@ -212,6 +212,22 @@ for network in (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("16
                 if network.subnet_of(ipaddress.ip_network(block["cidr"])) and not any(network.subnet_of(e) for e in excepted):
                     refuse(f"{name(policy)} admits {network} through {block['cidr']}")
 
+# Port 80 is for Debian's mirrors, on public addresses alone.
+PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16")]
+for policy in (d for d in documents if d["kind"] == "NetworkPolicy"):
+    for rule in policy["spec"].get("egress", []):
+        if not any(p.get("port") == 80 for p in rule.get("ports", [])):
+            continue
+        for peer in rule.get("to", []):
+            block = peer.get("ipBlock")
+            if not block:
+                refuse(f"{name(policy)} admits port 80 to a peer that is not an address block")
+                continue
+            excepted = [ipaddress.ip_network(e) for e in block.get("except", [])]
+            for network in PRIVATE:
+                if network.overlaps(ipaddress.ip_network(block["cidr"])) and not any(network.subnet_of(e) for e in excepted):
+                    refuse(f"{name(policy)} admits port 80 to the private range {network} through {block['cidr']}")
+
 # --- nothing of the shared build system or of app.chug.gy -------------------
 
 run_path = LAYER / "runs" / "build-chug-run.yaml"
