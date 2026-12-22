@@ -1,0 +1,87 @@
+# The orchestrator's API (chuggy-ai/chuggy, the `chug` app): requests alone,
+# its configuration's `effects` false. No Service selects it yet: ../chug/ still
+# serves both hosts.
+#
+# ROLLED WITH NONE UNAVAILABLE. The old pod serves until the new one is ready,
+# and for 5 seconds after it is told to stop, while Traefik learns that it is
+# going. It then has the rest of 120 seconds to end the requests it holds. It
+# keeps nothing: its data directory is the pod's own.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chug-api
+  namespace: chug
+  labels: { app: chug-api }
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: chug-api }
+  template:
+    metadata:
+      labels:
+        app: chug-api
+        azure.workload.identity/use: "true"
+    spec:
+      terminationGracePeriodSeconds: 120
+      serviceAccountName: chug
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: chug-api
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
+          imagePullPolicy: IfNotPresent
+          args: [serve, --config, /etc/chug/server.json]
+          ports:
+            - name: http
+              containerPort: 48080
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 300
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: data, mountPath: /var/lib/chuggy }
+            - { name: tmp, mountPath: /tmp }
+            - { name: home, mountPath: /home/node }
+      volumes:
+        - name: config
+          secret:
+            secretName: chug-server
+            defaultMode: 0444
+            items:
+              - { key: api.json, path: server.json }
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}

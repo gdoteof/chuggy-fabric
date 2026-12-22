@@ -22,6 +22,11 @@
 # `migrate` runs first, as an init container, from the same image and
 # configuration, and the server starts only once it has.
 #
+# BESIDE IT, taking no traffic, are the layers it is to be replaced by:
+# ../chug-migrate/, ../chug-effects/ and ../chug-api/, at the same image. They
+# run in this namespace, as this service account, and `chug-effects` keeps the
+# claim. The namespace and the claim are never pruned.
+#
 # Traefik in, and out to DNS, to Postgres and the Key Vault at their private
 # endpoints, and to HTTPS at public addresses: GitHub, Google, Anthropic and
 # Entra, which the workload identity's token is exchanged at.
@@ -30,6 +35,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: chug
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
@@ -60,6 +67,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: chug-data
   namespace: chug
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: managed-csi-zrs-retain
@@ -100,7 +109,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/chug/server:1b268d3f99cfbd56cb887ac19cdd8c9d7a83d937
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/chug/server.json]
           resources:
@@ -118,7 +127,7 @@ spec:
             - { name: home, mountPath: /home/node }
       containers:
         - name: chug
-          image: ${REGISTRY_LOGIN_SERVER}/chug/server:1b268d3f99cfbd56cb887ac19cdd8c9d7a83d937
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/chug/server.json]
           ports:

@@ -615,9 +615,11 @@
         aks-chug-build = import ./tests/aks-chug-build.nix { inherit pkgs; };
 
         # And the orchestrator itself: its image the build's, its
-        # configuration its Secret's file alone, no API token, one replica
-        # migrated first, its disk retained, no metadata egress, and its two
-        # hosts alone served.
+        # configuration its Secret's file alone, no API token, its disk
+        # retained, no metadata egress, and its two hosts alone served; and
+        # the layers beside it, migrated, then effects stopped before they
+        # start, then the API rolled, each with its own `effects`, by the
+        # Secret's template run in helm.
         aks-chug = import ./tests/aks-chug.nix { inherit pkgs; };
 
         # And the identity service: migrated as its database's owner, served

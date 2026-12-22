@@ -15,8 +15,11 @@ resources:
   - azure-apply.yaml
   - build-system.yaml
   - chug.yaml
+  - chug-api.yaml
   - chug-build.yaml
+  - chug-effects.yaml
   - chug-gy.yaml
+  - chug-migrate.yaml
   - chuggy-apps.yaml
   - chuggy-git.yaml
   - chuggy-hosting.yaml
