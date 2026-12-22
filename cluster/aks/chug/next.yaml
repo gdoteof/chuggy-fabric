@@ -3,8 +3,9 @@
 # puts every request first to the door, Ory Oathkeeper (../door/door.yaml).
 # The door's refusal or redirect to sign-in is what the client is answered.
 #
-# NOT SERVED HERE YET: a command-line sign-in and a runner's token are 401 at
-# the door, and use `chug.chug.gy` (README.md, "The door").
+# The chug CLI signs in at Hydra and is let through by its access token for
+# https://chug.chug.gy/door; a runner's token is still 401 at the door, and
+# uses `chug.chug.gy` (README.md, "The door").
 #
 # tests/aks-door.py holds this file, and tests/aks-chug.py what the layer's
 # Ingresses serve.

@@ -1,7 +1,8 @@
 # The door: Ory Oathkeeper, which Traefik asks, request by request,
-# whether a browser may reach a product. It asks Kratos who the browser is by
-# its session cookie, asks the identity service whether that person may enter
-# the tenant the URL names, and signs the answer into a token for the product
+# whether a browser or the chug CLI may reach a product. It verifies the
+# CLI's Hydra access token, for the door, by Hydra's keys, or asks Kratos who
+# the browser is by its session cookie; then it asks the identity service
+# whether that person may enter the tenant the URL names, and signs the answer into a token for the product
 # (./config.yaml, ./rules.json). Its one product is the orchestrator at
 # https://next.chug.gy.
 #
@@ -22,9 +23,9 @@
 # and ranked with them by `chuggy-serving`: without the door no one reaches
 # what is behind it. It holds no state.
 #
-# OUT, the resolver, Kratos's public port and the identity service, and
-# nothing else. tests/aks-door.py holds this file, and runs the configuration
-# and the rules in Oathkeeper itself.
+# OUT, the resolver, Hydra's and Kratos's public ports and the identity
+# service, and nothing else. tests/aks-door.py holds this file, and runs the
+# configuration and the rules in Oathkeeper itself.
 ---
 apiVersion: v1
 kind: Namespace
@@ -143,10 +144,10 @@ spec:
 ---
 # In, Traefik, which k3s's manifests and ../platform/traefik.yaml place in
 # `kube-system` labelled `app.kubernetes.io/name: traefik`, on 4456 alone.
-# Out, the resolver; Kratos's public port, which ory-network-policy.yaml
-# admits from anywhere; and the identity service, which admits this
-# namespace's pods alone (../identity/identity.yaml). Both by namespace and
-# pod, at the pods' own ports.
+# Out, the resolver; Hydra's and Kratos's public ports, which
+# ory-network-policy.yaml admits from anywhere; and the identity service,
+# which admits this namespace's pods alone (../identity/identity.yaml). Each
+# by namespace and pod, at the pods' own ports.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -183,6 +184,14 @@ spec:
             matchLabels: { app: kratos }
       ports:
         - { protocol: TCP, port: 4433 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ory
+          podSelector:
+            matchLabels: { app: hydra }
+      ports:
+        - { protocol: TCP, port: 4444 }
     - to:
         - namespaceSelector:
             matchLabels:
