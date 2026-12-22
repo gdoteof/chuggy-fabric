@@ -1,0 +1,11 @@
+# BuildKit's configuration in every build step here and in ../chug-build/.
+#
+# DOCKER HUB THROUGH GOOGLE'S PUBLIC MIRROR. Docker Hub counts pulls that carry
+# no credential by address, and every build leaves by the cluster's one, so
+# builds that failed and were retried refused every other build its base image.
+# A build step holds no credential to sign in to Docker Hub or to a cache of
+# our own with (build.yaml), and the mirror asks for none. An image it does not
+# answer for is pulled from Docker Hub. The Dockerfiles name each base image by
+# its digest, which BuildKit holds what it pulls to, whoever served it.
+[registry."docker.io"]
+  mirrors = ["mirror.gcr.io"]
