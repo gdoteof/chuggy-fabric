@@ -118,9 +118,10 @@ required onto one node, which is all one disk attaches to. Nothing
 claims ReadWriteMany. Hydra and Kratos are told every value gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
 path, a list with AKS's own after gtr's (AKS_ONLY below), and Kratos's
-session cookie is chug.gy's. Hydra lets a refresh token be used again for 30s,
-so two refreshes at once do not end a sign-in. No Ingress on AKS names a
-vteng.io host.
+session cookie is chug.gy's. Kratos answers the origins https://app.chug.gy
+and https://next.chug.gy and no other. Hydra lets a refresh token be used
+again for 30s, so two refreshes at once do not end a sign-in. No Ingress on
+AKS names a vteng.io host.
 
 THE CORE POOL KEEPS chuggy AND ORY AHEAD OF WHAT WATCHES THEM. The four on
 one disk are ranked alike by gtr's own `chuggy-durable`; every other
@@ -1231,8 +1232,11 @@ kratos_environment = {
 }
 if kratos_environment.get("SESSION_COOKIE_DOMAIN") != "chug.gy":
     refuse("Kratos's session cookie is not chug.gy's, so app.chug.gy does not read a sign-in at id.chug.gy")
-if (kratos_environment.get("SERVE_PUBLIC_CORS_ENABLED"), json.loads(kratos_environment.get("SERVE_PUBLIC_CORS_ALLOWED_ORIGINS") or "[]")) != ("true", ["https://app.chug.gy"]):
-    refuse("Kratos does not answer the console's origin, app.chug.gy, and only it")
+if (kratos_environment.get("SERVE_PUBLIC_CORS_ENABLED"), json.loads(kratos_environment.get("SERVE_PUBLIC_CORS_ALLOWED_ORIGINS") or "[]")) != (
+    "true",
+    ["https://app.chug.gy", "https://next.chug.gy"],
+):
+    refuse("Kratos does not answer exactly two origins, https://app.chug.gy and https://next.chug.gy")
 ui_environment = {
     e["name"]: e.get("value")
     for c in dig(one("Deployment", "ory", "ory-ui"), "spec", "template", "spec", "containers") or []
