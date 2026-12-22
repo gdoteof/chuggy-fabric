@@ -1,0 +1,35 @@
+# What cluster/aks/chug-effects/ declares: the orchestrator's effects process,
+# once the migrations of its image are done.
+#
+# REPLICAS ARE SET HERE, 0 OR 1. At 0 this process does not deliver, finalize
+# or follow the journals, and the API does not in its place. The orchestrator
+# still runs elsewhere, on this database's original: two of them would both act
+# on its tickets.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chug-effects
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: chug-migrate
+  interval: 5m
+  retryInterval: 1m
+  path: ./cluster/aks/chug-effects
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 20m
+  patches:
+    - target: { kind: Deployment, name: chug-effects }
+      patch: |
+        - op: replace
+          path: /spec/replicas
+          value: 0
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

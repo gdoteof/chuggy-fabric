@@ -1,0 +1,5 @@
+# What the `chug-migrate` layer applies on AKS: the orchestrator's migrations.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - chug-migrate.yaml

@@ -1,0 +1,84 @@
+# The orchestrator's effects (chuggy-ai/chuggy, the `chug` app): the one
+# process that delivers, finalizes and calls the forges. No Service selects it.
+#
+# STOPPED BEFORE IT IS STARTED. Two copies would each deliver, and its data,
+# the forge's clones, is on one ReadWriteOnce disk, so Recreate lets the old
+# pod go first. It is given 300 seconds to finish what it is doing.
+#
+# WHETHER IT RUNS is not said here but in ../flux/chug-effects.yaml.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chug-effects
+  namespace: chug
+  labels: { app: chug-effects }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: chug-effects }
+  template:
+    metadata:
+      labels:
+        app: chug-effects
+        azure.workload.identity/use: "true"
+    spec:
+      terminationGracePeriodSeconds: 300
+      serviceAccountName: chug
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: chug-effects
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
+          imagePullPolicy: IfNotPresent
+          args: [serve, --config, /etc/chug/server.json]
+          ports:
+            - name: http
+              containerPort: 48080
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: data, mountPath: /var/lib/chuggy }
+            - { name: tmp, mountPath: /tmp }
+            - { name: home, mountPath: /home/node }
+      volumes:
+        - name: config
+          secret:
+            secretName: chug-server
+            defaultMode: 0444
+            items:
+              - { key: effects.json, path: server.json }
+        - name: data
+          persistentVolumeClaim:
+            claimName: chug-data
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}

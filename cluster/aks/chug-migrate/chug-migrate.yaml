@@ -1,0 +1,67 @@
+# The orchestrator's migrations (chuggy-ai/chuggy, the `chug` app), run once
+# per image before its effects or its API serves: `chug-effects` waits on this
+# Job, and `chug-api` on `chug-effects`. The Deployment `chug`, which this Job
+# waits on, migrates for itself first.
+#
+# The API's old pod serves while it runs, and until the new one is ready, so a
+# migration must leave the release before it working.
+#
+# It keeps nothing on disk and mounts no claim: `chug-data` is one node's at a
+# time, and the running server holds it.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chug-migrate
+  namespace: chug
+  labels: { app: chug-migrate }
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: chug-migrate
+        azure.workload.identity/use: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: chug
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
+          imagePullPolicy: IfNotPresent
+          args: [migrate, --config, /etc/chug/server.json]
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: data, mountPath: /var/lib/chuggy }
+            - { name: tmp, mountPath: /tmp }
+            - { name: home, mountPath: /home/node }
+      volumes:
+        - name: config
+          secret:
+            secretName: chug-server
+            defaultMode: 0444
+            items:
+              - { key: effects.json, path: server.json }
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}

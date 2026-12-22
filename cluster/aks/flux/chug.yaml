@@ -1,6 +1,6 @@
 # What cluster/aks/chug/ declares: the orchestrator at `chug.chug.gy`, and at
 # `next.chug.gy` through the door, chuggy-ai/chuggy's server, the `chug` app.
-# Nothing depends on it.
+# `chug-migrate` waits on it.
 #
 # NO `dependsOn`. Its pod waits on its Secret, which the `secrets` layer
 # writes once this layer has made the namespace, on its image, which the

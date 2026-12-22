@@ -41,7 +41,8 @@ service's `identity-owner-password` and `identity-app-password` in `identity`
 and in `postgres-setup`, and in no other; and the door's `door-keys-jwks` in
 `door` and, through a template that writes its public members alone, in
 `ory`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
-keys with engine v2 and names only them. A template that replaces them
+keys with engine v2 and names only them, but for the orchestrator's two
+configurations, which DERIVED holds whole. A template that replaces them
 instead, as the door's public set's does, writes its own keys alone: what it
 maps is read under a name the vault holds for another Secret's key, and is
 written nowhere, and the README's row is the key the template writes.
@@ -136,6 +137,12 @@ CONFINED = {
 # there does not start: a Secret a layer is about to read is listed here until
 # it does, and refused here once something reads it.
 AHEAD = set()
+# A key a template makes of a mapped key's JSON and not of its text, by Secret
+# and key: these templates and no other. tests/aks-chug.py runs them.
+DERIVED = {
+    ("chug-server", "api.json"): '{{ set (index . "config" | mustFromJson) "effects" false | toJson }}',
+    ("chug-server", "effects.json"): '{{ omit (index . "config" | mustFromJson) "effects" | toJson }}',
+}
 WHOLE = "*"
 
 failures = []
@@ -406,7 +413,7 @@ def mapping(where, spec, namespaces):
             refuse(f"{where}'s template does not merge over its data with engine v2")
         mapped = {entry.get("secretKey") for entry in spec.get("data") or []}
         for key, text in (template.get("data") or {}).items():
-            for named in re.findall(r"\{\{[^}]*\}\}", text):
+            for named in [] if DERIVED.get((secret, key)) == text else re.findall(r"\{\{[^}]*\}\}", text):
                 index = re.fullmatch(r'\{\{ index \. "([^"]+)" \}\}', named)
                 if not index or index.group(1) not in mapped:
                     refuse(f"{where} composes {secret}/{key} from `{named}`, not a key it maps")
