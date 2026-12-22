@@ -1,7 +1,16 @@
 # The orchestrator at chug.chug.gy: chuggy-ai/chuggy's server, the `chug` app.
 # It is not the older chuggy, and shares nothing with it. Everything of its
-# here is in this file and named `chug`, and its identity is tagged
-# `app = "chug"` (README.md, "The orchestrator at chug.chug.gy").
+# here is in this file and named `chug`, and each of its resources that takes
+# tags is tagged `app = "chug"` (README.md, "The orchestrator at
+# chug.chug.gy").
+#
+# ITS PUSH IS ITS OWN GRANT. The orchestrator is built by its own layer,
+# cluster/aks/chug-build/, and pushed to the shared registry under `chug/`,
+# by the grant below and not by a row of registry-pushes.json: every change to
+# that list replaces the publisher's grant (registry.tf), which only an
+# approval from app.chug.gy lets through, and the orchestrator is not bound by
+# app.chug.gy. Nodes pull it as they pull every repository there
+# (`kubelet_acr_pull`).
 #
 # NO SECRET VALUE IS TERRAFORM'S. Each secret below is declared here, and its
 # value is only ever given through the API, by an operator with
@@ -28,11 +37,16 @@ locals {
     # given as TF_VAR_company_dns_token to declare chug.chug.gy's record
     # (infra/cloudflare/chug.tf). Nothing in the cluster reads it.
     "cloudflare-token-company-dns",
+    # The private half of a read-only deploy key on chuggy-ai/chuggy, with
+    # which the orchestrator's own build in `chug-build` fetches the server's
+    # source (cluster/aks/chug-build/), through External Secrets
+    # (cluster/aks/secrets/chug.yaml). The server never reads it.
+    "chug-source-identity",
   ])
 
   # What the server reads by workload identity, as its configuration names
   # them (its `secrets` of kind AzureKeyVault), and no other.
-  chug_reads = setsubtract(local.chug_secrets, ["cloudflare-token-company-dns"])
+  chug_reads = setsubtract(local.chug_secrets, ["cloudflare-token-company-dns", "chug-source-identity"])
 }
 
 # The identity the server signs in as, federated with the service account
@@ -83,13 +97,77 @@ resource "azurerm_role_assignment" "chug" {
   principal_type       = "ServicePrincipal"
 }
 
-# External Secrets reads the database password, and no other of these, for
-# the Job in `postgres-setup` that gives it to the role.
+# External Secrets reads two of these and no other, each by its own
+# assignment: the database password, for the Job in `postgres-setup` that
+# gives it to the role, and the build's deploy key, for the fetch in
+# `chug-build`.
 resource "azurerm_role_assignment" "external_secrets_chug" {
   scope                = azapi_resource.chug_secret["chug-database-password"].id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
   principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "external_secrets_chug_source" {
+  scope                = azapi_resource.chug_secret["chug-source-identity"].id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# The identity the orchestrator's build pushes as, federated with the service
+# account `builder` in the namespace `chug-build` and nothing else
+# (cluster/aks/chug-build/).
+resource "azurerm_user_assigned_identity" "chug_builder" {
+  name                = "${local.name}-chug-builder"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  tags                = merge(local.tags, { app = "chug" })
+}
+
+resource "azurerm_federated_identity_credential" "chug_builder" {
+  name                      = "chug-build-builder"
+  user_assigned_identity_id = azurerm_user_assigned_identity.chug_builder.id
+  audience                  = ["api://AzureADTokenExchange"]
+  issuer                    = azurerm_kubernetes_cluster.main.oidc_issuer_url
+  subject                   = "system:serviceaccount:chug-build:builder"
+}
+
+# Container Registry Repository Writer on the shared registry, on the
+# repositories under `chug/` and no other, in the shape registry.tf gives its
+# grants: every action the role grants, as Azure defines the role, is allowed
+# only on those repositories.
+resource "azurerm_role_assignment" "chug_registry_push" {
+  scope                = azurerm_container_registry.main.id
+  role_definition_name = "Container Registry Repository Writer"
+  principal_id         = azurerm_user_assigned_identity.chug_builder.principal_id
+  principal_type       = "ServicePrincipal"
+  description          = "write on chug/ (chug.tf)"
+
+  condition_version = "2.0"
+  condition = join("\n", [
+    "(",
+    " (",
+    join("\n  AND\n", [for action in sort(data.azurerm_role_definition.registry["write"].permissions[0].data_actions) : "  !(ActionMatches{'${action}'})"]),
+    " )",
+    " OR",
+    " (",
+    "  @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringStartsWithIgnoreCase 'chug/'",
+    " )",
+    ")",
+  ])
+
+  lifecycle {
+    precondition {
+      condition     = length(data.azurerm_role_definition.registry["write"].permissions[0].actions) == 0
+      error_message = "Container Registry Repository Writer grants control-plane actions, which a repository condition does not reach."
+    }
+  }
+}
+
+output "chug_builder_client_id" {
+  description = "The client ID the orchestrator's build in chug-build pushes as."
+  value       = azurerm_user_assigned_identity.chug_builder.client_id
 }
 
 output "chug_client_id" {

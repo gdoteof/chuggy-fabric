@@ -1,0 +1,204 @@
+# The orchestrator's image at one commit of chuggy-ai/chuggy, for
+# linux/arm64, pushed to the shared registry as
+# REGISTRY_LOGIN_SERVER/chug/server:<commit>, by the orchestrator's own grant
+# on `chug/` (infra/azure/chug.tf): no staging and no publish. One Task, one
+# pod, on the arm64 builder pool, where the run file places it.
+#
+# THE REPOSITORY AND THE IMAGE ARE THE TASK'S, not the run's: the key below
+# is sent to fetch chuggy-ai/chuggy and nothing else, and the identity pushes
+# that one image. A run names only the commit.
+#
+# THE DEPLOY KEY IS IN `fetch` ALONE. `fetch` mounts the Secret `chug-source`
+# (../secrets/chug.yaml), a read-only deploy key on chuggy-ai/chuggy and
+# GitHub's host keys for `[ssh.github.com]:443`, read-only, and points git's
+# ssh at both with StrictHostKeyChecking, so the key is sent to GitHub's host
+# and no other. No other step mounts it, the Task has no `stepTemplate` or
+# `sidecars`, and the key is in no ServiceAccount's `secrets`.
+#
+# A STEP THAT RUNS THE COMMIT'S CODE HOLDS NOTHING. `fetch` and `build` run
+# what the commit wrote: its git objects and its Dockerfile's RUN. Both are
+# named in `azure.workload.identity/skip-containers`, so the webhook gives
+# them neither the federated token nor its variables, and neither mounts
+# `registry`, the emptyDir acr-login.sh writes the registry credential into.
+# The steps that hold the credential, `login`, `push` and `tag`, run images
+# pinned here and scripts this repository carries, and read what `build`
+# left in /workspace as data. Steps run one after another, each in its own
+# container.
+#
+# THE BUILD STEP CARRIES WHAT ROOTLESS BUILDKIT NEEDS, as `build-half` does
+# (../build-system/build.yaml): two capabilities, no seccomp or AppArmor
+# profile, the daemon's flag, and its state and runtime directories as
+# volumes. Every step names its `command`, so Tekton never asks a registry
+# for an entrypoint.
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-chug
+  namespace: chug-build
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch;step-build
+spec:
+  params:
+    - name: commit
+      description: The full hash of the commit of chuggy-ai/chuggy to build. It is the image's tag.
+      type: string
+  results:
+    - name: digest
+      description: The digest the registry serves under the commit's tag.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: chug-build-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: buildkit-state
+      emptyDir: {}
+    - name: buildkit-runtime
+      emptyDir: {}
+    - name: source-key
+      secret:
+        secretName: chug-source
+        defaultMode: 0444
+        optional: true
+        items:
+          - { key: identity, path: identity }
+          - { key: known_hosts, path: known_hosts }
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: "ssh://git@ssh.github.com:443/chuggy-ai/chuggy.git" }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /workspace/source }
+        - name: GIT_SSH_COMMAND
+          value: ssh -i /var/run/source-key/identity -o IdentitiesOnly=yes -o UserKnownHostsFile=/var/run/source-key/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source-key, mountPath: /var/run/source-key, readOnly: true }
+    - name: build
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/build.sh]
+      env:
+        - { name: XDG_RUNTIME_DIR, value: /home/user/.local/tmp }
+        - { name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox }
+        # Where buildctl makes its client configuration directory. It holds
+        # no credential: this step pushes nothing.
+        - { name: DOCKER_CONFIG, value: /tmp/.docker }
+        - { name: SOURCE, value: /workspace/source }
+        - { name: WORK, value: /workspace/image }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: true
+        capabilities:
+          add: [SETGID, SETUID]
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: Unconfined }
+        appArmorProfile: { type: Unconfined }
+      computeResources:
+        requests: { cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi }
+        limits: { cpu: "4", memory: 14Gi, ephemeral-storage: 40Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: buildkit-state, mountPath: /home/user/.local/share/buildkit }
+        - { name: buildkit-runtime, mountPath: /home/user/.local/tmp }
+    - name: push
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, push]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chug/server" }
+        - { name: PLATFORM, value: arm64 }
+        - { name: WORK, value: /workspace/image }
+        - { name: RESULT_DIGEST, value: /workspace/pushed }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: tag
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/tag.sh]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chug/server" }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: PLATFORMS, value: arm64 }
+        - { name: PUSHED, value: /workspace/pushed }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }

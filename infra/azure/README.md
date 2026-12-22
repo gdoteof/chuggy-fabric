@@ -246,7 +246,7 @@ List prices in Central US, before credits:
 
 | Identity | Service account | Role |
 |---|---|---|
-| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and no other |
+| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and on `chug-database-password` and `chug-source-identity` (`chug.tf`), and no other |
 | `token-minter` | `github-app-token-minter/minter` | Key Vault Secrets User on each secret in `token_minter_reads`, the GitHub App keys it signs with, and no other |
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | Container Registry Repository Writer on `staging/` alone (`registry-pushes.json`) |
@@ -255,9 +255,11 @@ List prices in Central US, before credits:
 | `spend-check` | `milestone/spend-check` | `chuggy-production cost reader` on the subscription: cost and usage reads only, unlike Cost Management Reader, which also reaches support requests; `chuggy-production records writer` on the spend check's data collection rule, `Microsoft.Insights/Telemetry/Write` alone, which sends records by it and reads nothing |
 | `postgres-backup` | `postgres-backup/postgres-backup` | `chuggy-production records writer` on the backup's data collection rule, and no other: it sends the record of a run's copy, and reads nothing |
 
-`external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps.
-A mapping added there adds its name here, and its secret is in the vault
-before `infra/azure` is next applied.
+`external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps
+but the orchestrator's, which `chug.tf` declares and grants External Secrets
+apart, one assignment each: `chug-database-password` and
+`chug-source-identity`. A mapping added there adds its name here, and its
+secret is in the vault before `infra/azure` is next applied.
 
 ## Settings the cluster reads from here
 

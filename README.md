@@ -1537,6 +1537,7 @@ empty or sensitive: a credential goes in a Secret.
 | `POSTGRES_BACKUP_RULE_ID` | `postgres_backup_rule_id` | the immutable ID of the data collection rule the Postgres backup's records go in by |
 | `DRIFT_RULE_ID` | `drift_rule_id` | the immutable ID of the data collection rule the drift checks' records go in by |
 | `AZURE_APPLIER_CLIENT_ID` | `azure_applier_client_id` | the client ID of the identity the run that applies `infra/azure` after a merge will sign in as, which the account layer makes |
+| `CHUG_BUILDER_CLIENT_ID` | `chug_builder_client_id` | the client ID of the identity the orchestrator's own build in `chug-build` pushes as |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
 `aks-entry-point` check holds the two to each other. Every output a layer
@@ -1573,7 +1574,9 @@ The operator runs as the service account `external-secrets` in the namespace
 `external-secrets`, which Terraform federates with a managed identity whose
 client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
 User on each Key Vault secret in the table below, one role assignment each
-(`external_secrets_reads` in `infra/azure/identities.tf`), and on nothing else:
+(`external_secrets_reads` in `infra/azure/identities.tf`, and for the
+orchestrator's two rows `external_secrets_chug` and
+`external_secrets_chug_source` in `infra/azure/chug.tf`), and on nothing else:
 the vault's other secrets, such as `chuggy-github-app-admit-private-key`, are
 out of its reach. A row added here is read only once its secret is loaded and its name is
 added there; until then its ExternalSecret fails to sync. The
@@ -1664,6 +1667,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `spicedb-read-key` | `spicedb`, `chuggy`, `chug-gy` | `spicedb-read` | `key` |
 | `chuggy-hosting-source-identity` | `chuggy-build` | `chuggy-hosting-source` | `identity` |
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
+| `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1696,10 +1700,11 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-The last row is the orchestrator's ([The orchestrator at
+The last two rows are the orchestrator's ([The orchestrator at
 chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
 the Job that gives it to the role and in no other namespace, since the server
-reads it from the vault itself.
+reads it from the vault itself; and `chug-source-identity`, its own build's
+deploy key, below.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
@@ -1769,6 +1774,22 @@ half, so it is never printed, and its directory is removed after:
 A new key is loaded the same way, and an hour later, once its Secret holds
 it, the older key, by its title's date, is deleted from the repository's
 deploy keys.
+
+`chug-source-identity` is the same for chuggy-ai/chuggy, the orchestrator's
+repository: the private half of a read-only deploy key on it, with which the
+orchestrator's own build in `chug-build` fetches the server's source, and to
+which its ExternalSecret adds the same host keys as `known_hosts`. The
+server never reads it. It was loaded, and is rotated, as
+`chuggy-hosting-source-identity` is, with that repository and that name, the
+key's comment `chug-build` and its title `chug-build <date>`:
+
+    d=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C chug-build -f "$d/identity" &&
+      az keyvault secret set --vault-name chuggy-production-kv --name chug-source-identity --file "$d/identity" --output none &&
+      gh api --method POST repos/chuggy-ai/chuggy/keys -f title="chug-build $(date -u +%F)" -f key="$(cat "$d/identity.pub")" -F read_only=true --silent
+    rm -rf "$d"
+
+It is declared, with no value, in `infra/azure/chug.tf`, as the server's own
+secrets are.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -1929,6 +1950,7 @@ its most exposed pod.
 |---|---|---|
 | the minter, or `github-app-token-minter` | both App keys: whatever the portal App and the admit App may do where they are installed, `main` included where the rulesets admit the portal App; and the four Secrets, written | root on the host, which holds every App key, the worker's too, and the cluster |
 | a build pod, or `chuggy-build` | no App key and no token; `chuggy-hosting-source`, a read-only deploy key on chuggy-ai/chuggy-hosting, a read of one repository | the three release tokens: `contents: write` on kasofsk/chuggy, chuggy-linux and chuggy-darwin, an hour at a time, for as long as the hold lasts |
+| the orchestrator's build pod, or `chug-build` | no App key and no token; `chug-source`, a read-only deploy key on chuggy-ai/chuggy, a read of one repository; and a push to the shared registry under `chug/`, and nowhere else | not a namespace there |
 | a publish pod, or `chuggy-publish` | the three release tokens, as gtr's `chuggy-build` | not a namespace there: its steps run in `chuggy-build` |
 | an admission pod, or `chuggy-admit` | `chuggy-admit-token`: contents and pull requests on gdoteof/chuggy-fabric, which the ruleset keeps off `main` but through a merged pull request | the same |
 | `chuggy` | the portal and worker App keys | the same |
@@ -2247,7 +2269,9 @@ These rows are what Terraform grants each identity by repository, from
 `infra/azure/registry-pushes.json` (`infra/azure/registry.tf`): the builder
 writes `staging/`, and the publisher reads `staging/` and writes its row.
 `tests/aks-build-system.py` holds every image a run writes to its identity's
-row, and the rows apart.
+row, and the rows apart. The orchestrator's own build writes `chug/` by a
+grant of its own, apart from both and from this list ([The orchestrator at
+chug.chug.gy](#the-orchestrator-at-chugchuggy)).
 
 **How an image reaches a release repository.** A build, in `chuggy-build`,
 pushes the commit's image to its staging repository, tagged with the commit.
@@ -2712,9 +2736,9 @@ chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
 the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
 not the `chuggy` layer's control plane, and sharing nothing with it. To keep
 the two apart, everything of the orchestrator's is named `chug` and kept in
-files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`
-and `cluster/aks/postgres-setup/chug.{yaml,sql}`. Its identity is tagged
-`app = "chug"`. Its vault secrets are `chug-*`, which the
+files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
+`cluster/aks/postgres-setup/chug.{yaml,sql}` and `cluster/aks/chug-build/`.
+Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
 chug.gy site's `chug-gy-*` are not.
 
 It reads its secrets from the vault itself, by name, as its configuration
@@ -2738,7 +2762,9 @@ by `import`; Terraform never makes or changes one, and ignores every
 attribute of each, since a write through Resource Manager without a value is
 no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
-to declare `chug.chug.gy`'s record, and which nothing in the cluster reads.
+to declare `chug.chug.gy`'s record, and which nothing in the cluster reads,
+and its build's deploy key, `chug-source-identity`, which External Secrets
+reads into `chug-build` and the server does not.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations at each start.
@@ -2747,6 +2773,38 @@ which the server signs in as and which runs its migrations at each start.
 `chug-database-password`, the one of its secrets External Secrets also
 reads, into `postgres-setup` alone. `postgres_backup` reads it as it reads
 every database, so the daily backup dumps it.
+
+**Its registry and its build.** The orchestrator uses the cluster, Flux,
+Tekton, the Postgres server and the Key Vault, and is not bound by
+app.chug.gy: so it is built apart from [the build
+system](#the-build-system), whose runs report to app.chug.gy. It pushes to
+the shared registry, under `chug/` alone, by a grant of its own,
+`chug_registry_push` in `infra/azure/chug.tf`: Container Registry Repository
+Writer on the repositories under `chug/`, in the shape of
+`infra/azure/registry.tf`'s grants, to the managed identity
+`chuggy-production-chug-builder` (`CHUG_BUILDER_CLIENT_ID`), federated with
+`chug-build/builder` alone. It is kept outside
+`infra/azure/registry-pushes.json` because every change to that list
+replaces the publisher's grant, a Replace the apply makes only with an
+approval from app.chug.gy. Nodes pull `chug/server` as they pull every repository
+there.
+
+Its build is the `chug-build` layer, `cluster/aks/chug-build/`, in the
+namespace `chug-build`, whose egress is `chuggy-build`'s: one Task,
+`build-chug`, run as `builder`. It fetches chuggy-ai/chuggy over SSH on 443
+with the deploy key `chug-source`, mounted in its `fetch` step alone, builds
+the repository's root `Dockerfile` with `AZURE=yes`, which installs the
+server's Azure Key Vault support, for linux/arm64 alone on the arm64 builder
+pool, and pushes `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>` directly,
+with no staging and no publish. The steps that fetch and build hold no
+Azure token. It reuses the build system's `fetch.sh`, `acr-login.sh` and
+`image.sh` as they are, and has no trigger, no admission policy and no
+report.
+
+A person starts each build: write the commit's full hash for `@chug-commit@`
+in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
+apply, and create it in `chug-build`, as its header shows.
+`tests/aks-chug-build.py` holds the layer to all of this.
 
 ### SpiceDB
 
