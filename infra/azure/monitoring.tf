@@ -15,6 +15,8 @@ resource "azurerm_log_analytics_workspace" "main" {
   # reset (16:00 UTC for this one).
   daily_quota_gb = var.log_daily_quota_gb
 
+  data_collection_rule_id = azurerm_monitor_data_collection_rule.workspace.id
+
   lifecycle {
     prevent_destroy = true
   }
@@ -86,6 +88,50 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
 
   enabled_log {
     category = "ContainerRegistryRepositoryEvents"
+  }
+}
+
+# The workspace's default rule, which filters what the diagnostic settings
+# send. It drops two kinds of row from the Kubernetes audit log, over half of
+# it, and neither records a change: a dry-run, nearly all of them Flux's,
+# which is never persisted; and an update of a Lease, which is a leader
+# election's renewal. A Lease's create and delete are kept.
+#
+# Both are matched anchored, on the parameter and the path themselves. A
+# query parameter's value is the client's to choose, so matching the text
+# anywhere in the URI would let a real write carry it in another parameter
+# and go unaudited.
+#
+# A transformation takes only the operators Azure lists for one, and `not()`
+# is not among them, so each kind is a case that is false.
+#
+# The workspace names this rule, so its ID is written from its parts here: a
+# reference would be a cycle.
+resource "azurerm_monitor_data_collection_rule" "workspace" {
+  name                = "${local.name}-workspace"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  kind                = "WorkspaceTransforms"
+  description         = "Leaves dry-runs and lease renewals out of the Kubernetes audit log."
+  tags                = local.tags
+
+  destinations {
+    log_analytics {
+      name                  = "workspace"
+      workspace_resource_id = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/${azurerm_resource_group.main.name}/providers/Microsoft.OperationalInsights/workspaces/${local.name}"
+    }
+  }
+
+  data_flow {
+    streams       = ["Microsoft-Table-AKSAuditAdmin"]
+    destinations  = ["workspace"]
+    transform_kql = <<-KQL
+      source
+      | where case(
+          RequestUri matches regex @"^[^?]*\?(.*&)?dryRun=All(&|$)", false,
+          Verb == "update", iif(RequestUri matches regex @"^/apis/coordination\.k8s\.io/v1/namespaces/[^/]+/leases/[^/?]+(\?|$)", false, true),
+          true)
+    KQL
   }
 }
 

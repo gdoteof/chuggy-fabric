@@ -169,17 +169,19 @@ Azure role assignment the account layer makes; anyone else needs one too.
   migrations make. It runs without a standby until signup opens, when
   `postgres_standby_zone` gives it a zone-redundant one.
 - A Log Analytics workspace keeping a year of audit logs:
-  - the Kubernetes API's (`kube-audit-admin`, which leaves out reads);
+  - the Kubernetes API's (`kube-audit-admin`, which leaves out reads), less
+    dry-runs and lease renewals, which the workspace's default data collection
+    rule drops before they are taken in (`monitoring.tf`);
   - Postgres's, with pgaudit logging DDL and role changes;
   - every Key Vault secret access;
   - the Container Registry's sign-ins and repository events.
 
   Each is searchable for 30 days and kept for the rest of the year, to be
   restored or searched as a job when an audit asks. The Kubernetes audit log,
-  about 1.5 GB a day and most of the volume, is on the Basic plan. Intake,
-  audit logs included, stops past `log_daily_quota_gb`, 5 GB, until the
-  workspace's daily reset at 16:00 UTC, and an alert emails every superadmin
-  when it does (the account layer's action group `operators`).
+  most of the volume, is on the Basic plan. Intake, audit logs included, stops
+  past `log_daily_quota_gb`, 5 GB, until the workspace's daily reset at 16:00
+  UTC, and an alert emails every superadmin when it does (the account layer's
+  action group `operators`).
 - Postgres accepts SCRAM passwords only, not md5.
 - `prevent_destroy` on the cluster, the registry, the vault, the storage
   account, the Postgres server and the audit workspace: a plan that would

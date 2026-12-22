@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Hold the Kubernetes audit log's filter to the rows it may drop.
+
+    audit-transform.py <repository root>
+
+infra/azure/monitoring.tf's transformation decides which rows of
+AKSAuditAdmin are never stored. Its KQL is held to one shape, two patterns
+in a `case`, and the patterns are run here over sample rows: a dry-run and a
+lease's update are dropped, and a write that only carries their text in
+another parameter is kept. It does not run KQL.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+SHAPE = re.compile(
+    r'source \| where case\( '
+    r'RequestUri matches regex @"(?P<dry_run>[^"]+)", false, '
+    r'Verb == "update", iif\(RequestUri matches regex @"(?P<lease>[^"]+)", false, true\), '
+    r'true\)'
+)
+
+LEASE = "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/cilium"
+SECRET = "/api/v1/namespaces/chuggy/secrets/key"
+
+DROPPED = [
+    ("patch", "/apis/scheduling.k8s.io/v1/priorityclasses/chuggy-logs"
+              "?dryRun=All&fieldManager=kustomize-controller&force=true"),
+    ("patch", SECRET + "?fieldManager=x&dryRun=All"),
+    ("create", "/api/v1/namespaces/chuggy/secrets?dryRun=All"),
+    ("update", LEASE),
+    ("update", LEASE + "?timeout=5s"),
+]
+
+KEPT = [
+    ("", ""),
+    ("update", ""),
+    ("", LEASE),
+    ("patch", SECRET + "?fieldManager=kustomize-controller&force=true"),
+    ("patch", SECRET + "?fieldManager=dryRun=All"),
+    ("patch", SECRET + "?fieldManager=x?dryRun=All"),
+    ("patch", SECRET + "?fieldManager=x%26dryRun=All"),
+    ("patch", SECRET + "?dryRun=Allx"),
+    ("patch", SECRET + "?dryrun=all"),
+    ("patch", SECRET + "?xdryRun=All"),
+    ("update", SECRET + "/dryRun=All"),
+    ("update", SECRET + "?fieldManager=" + LEASE),
+    ("create", "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases"),
+    ("delete", LEASE),
+    ("patch", LEASE),
+    ("Update", LEASE),
+    ("update", LEASE + "/status"),
+    ("update", "/apis/example.com/v1/namespaces/kube-system/leases/cilium"),
+]
+
+
+def main(root):
+    text = (Path(root) / "infra/azure/monitoring.tf").read_text()
+    queries = re.findall(r"transform_kql\s*=\s*<<-KQL\n(.*?)\n\s*KQL\n", text, re.S)
+    if len(queries) != 1 or text.count("transform_kql") != 1:
+        return ["monitoring.tf does not hold exactly one transform_kql heredoc"]
+    shape = SHAPE.fullmatch(" ".join(queries[0].split()))
+    if not shape:
+        return ["the transformation is not the shape this check reads"]
+    dry_run, lease = re.compile(shape["dry_run"]), re.compile(shape["lease"])
+
+    def dropped(verb, uri):
+        return bool(dry_run.search(uri) or (verb == "update" and lease.search(uri)))
+
+    return [f"kept, and should be dropped: {row}" for row in DROPPED if not dropped(*row)] + [
+        f"dropped, and should be kept: {row}" for row in KEPT if dropped(*row)]
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: audit-transform.py <repository root>")
+    found = main(sys.argv[1])
+    for finding in found:
+        print(f"audit-transform: {finding}", file=sys.stderr)
+    sys.exit(1 if found else 0)
