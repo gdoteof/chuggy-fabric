@@ -24,7 +24,8 @@
 # The steps that hold the credential, `login`, `push`, `tag`, `tags` and
 # `release`, run images pinned here and scripts this repository carries, and
 # read what `build` left in /workspace as data. The last two read nothing
-# there: what they pass on is in `registry`, which no code step mounts. Steps run one after another, each in its own
+# there: what they pass on is in `registry`, which no code step mounts,
+# and the digest is the Task's result, which `tag` writes after them. Steps run one after another, each in its own
 # container.
 #
 # THE BUILD STEP CARRIES WHAT ROOTLESS BUILDKIT NEEDS, as `build-half` does

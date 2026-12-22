@@ -85,13 +85,16 @@ MANIFESTS = {"name": "manifests", "mountPath": "/manifests", "readOnly": True}
 REGISTRY = {"name": "registry", "mountPath": "/registry"}
 RELEASE = "${REGISTRY_LOGIN_SERVER}/chug/release"
 RELEASED = {
-    "tags": (["/bin/sh", "/scripts/image.sh", "tags"], [SCRIPTS, REGISTRY], {"IMAGE": RELEASE, "TAGS": "/registry/tags"}),
+    "tags": (["/bin/sh", "/scripts/image.sh", "tags"], [SCRIPTS, REGISTRY], {
+        "IMAGE": RELEASE, "TAGS": "/registry/tags", "HOME": "/registry", "DOCKER_CONFIG": "/registry/.docker",
+    }),
     "release": (
         ["/bin/sh", "/scripts/release.sh"],
         [SCRIPTS, MANIFESTS, REGISTRY],
         {
             "RELEASE": RELEASE, "TAGS": "/registry/tags", "WORK": "/registry/release", "MANIFESTS": "/manifests",
             "DIGEST_FILE": "$(results.digest.path)", "COMMIT": "$(params.commit)",
+            "TMPDIR": "/registry", "DOCKER_CONFIG": "/registry/.docker", "RESULT_VERSION": "$(results.release.path)",
         },
     ),
 }
