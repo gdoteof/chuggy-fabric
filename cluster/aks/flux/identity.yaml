@@ -1,10 +1,12 @@
 # What cluster/aks/identity/ declares: the identity service, which decides
-# which tenant a person may enter. Nothing routes to it, and the door alone
-# calls it.
+# which tenant a person may enter. The door asks it, and Traefik sends it
+# what the door lets through at identity.chug.gy.
 #
 # NO `dependsOn`. Its pods wait on their two Secrets, which the `secrets`
 # layer writes once this layer has made the namespace, and on the database
-# the `postgres-setup` layer's Job makes; each waits by being retried.
+# the `postgres-setup` layer's Job makes; each waits by being retried. Its
+# Middleware is a kind `platform`'s Traefik serves, and the layer applies once
+# that is there.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

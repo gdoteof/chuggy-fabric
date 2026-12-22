@@ -20,8 +20,8 @@
 # which is all `Lax` asks.
 #
 # THE DOOR IS AKS's ALONE (../door/). Hydra publishes its keys, the set
-# `chuggy.door`, beside its own two, and Kratos returns a sign-in to its
-# product, https://next.chug.gy. Neither is gtr's, and gtr's files do not
+# `chuggy.door`, beside its own two, and Kratos returns a sign-in to the one
+# product a browser enters by it, https://next.chug.gy. Neither is gtr's, and gtr's files do not
 # change.
 #
 # The identity schema's `$id`, https://id.vteng.io/schemas/default, is a

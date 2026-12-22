@@ -1,6 +1,8 @@
 # The identity service, chuggy-ai/identity's server, which decides which
-# tenant a person may enter. Its one caller is the door, Ory Oathkeeper
-# (../door/), which asks /check of each request it lets through.
+# tenant a person may enter. The door, Ory Oathkeeper (../door/), asks /check
+# of each request it lets through, and Traefik sends the service those the
+# door lets through at https://identity.chug.gy (./route.yaml). This image
+# serves none of that address's paths and answers them 404.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
@@ -22,9 +24,10 @@
 # endpoint until a new pod serves. Each process holds at most ten
 # connections, so a rollout, two pods and one more, holds at most thirty.
 #
-# THE DOOR'S PODS IN, AND NOTHING ELSE: no Ingress, no route, and a policy
-# that admits the door's pods to 8080 alone. An operator reaches it through
-# `kubectl exec` or `kubectl port-forward`, which NetworkPolicy does not see.
+# THE DOOR'S PODS AND TRAEFIK'S IN, AND NOTHING ELSE: a policy admits them to
+# 8080 alone. /check, /healthz and /readyz are on that port, and no route
+# reaches them (./route.yaml). An operator reaches it through `kubectl exec`
+# or `kubectl port-forward`, which NetworkPolicy does not see.
 # Out, the resolver and 5432 outside the cluster's pod and service ranges
 # (infra/azure/aks.tf), where the Azure server is, and nothing else.
 # tests/aks-identity.py holds this, and tests/aks-door.py the door's side.
@@ -172,7 +175,8 @@ spec:
       port: 8080
       targetPort: http
 ---
-# In, the door's pods (../door/door.yaml), to 8080 alone, and no other pod.
+# In, the door's pods (../door/door.yaml) and Traefik's
+# (../platform/traefik.yaml), to 8080 alone, and no other pod.
 # Out: the resolver, and 5432 outside the cluster's pod and service ranges,
 # as ../chuggy-hosting/api.yaml's first two rules are. No 443: it calls
 # nothing on the internet.
@@ -191,6 +195,15 @@ spec:
               kubernetes.io/metadata.name: door
           podSelector:
             matchLabels: { app: door }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - { protocol: TCP, port: 8080 }
   egress:

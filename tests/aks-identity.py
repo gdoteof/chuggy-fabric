@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Refuse an identity service that `serve` could reach the owner's database
-URL from, that a pod but the door's could reach, or that runs other than as
-it is meant to, read off what `kubectl kustomize` renders of every AKS layer,
-its Secrets' mapping among them, and never off the files.
+URL from, that a pod but the door's and Traefik's could reach, that a route
+serves more of than /v1/tenants, or that runs other than as it is meant to,
+read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
+mapping among them, and never off the files.
 
     aks-identity.py <repository root>
 
@@ -42,15 +43,23 @@ dropped, and requests CPU and memory and limits memory. Startup and liveness
 probe /healthz, readiness /readyz, on the configuration's port.
 
 A CLUSTERIP SERVICE `identity` ON 8080, selecting the pods, and the
-namespace's only Service; no Ingress or IngressRoute in it.
+namespace's only Service.
 
-THE DOOR'S PODS ALONE ARE ADMITTED. A policy in `identity` selects every pod
-there for both ingress and egress, and every ingress rule any layer renders
-in `identity` admits, from the namespace `door`, pods labelled `app: door`,
-to TCP 8080 alone; one does. That those are the door's pods, and that the
-door reaches this Service's pods at that port, is tests/aks-door.py's. Each
-egress rule names its ports and peers and is one of two:
-53 alone to kube-dns, or TCP 5432 alone to address blocks that except the
+ONE ROUTE, /v1/tenants AT identity.chug.gy. One Ingress in the namespace
+serves that host at that path, by prefix, to the Service `identity`'s port
+`http`, and nothing else: so /check, /healthz and /readyz, on the same port,
+are on no route. No other kind of route is in the namespace, and no Ingress
+in any layer serves the host elsewhere. That it asks the door first is
+tests/aks-door.py's. Run over broken copies too, each of which it must refuse.
+
+THE DOOR'S PODS AND TRAEFIK'S ALONE ARE ADMITTED. A policy in `identity`
+selects every pod there for both ingress and egress, and the ingress rules
+any layer renders in `identity` are two, each to TCP 8080 alone: from the
+namespace `door`, pods labelled `app: door`, and from `kube-system`, pods
+labelled `app.kubernetes.io/name: traefik`; run over broken copies too. That
+those are the door's pods, and that the door reaches this Service's pods at
+that port, is tests/aks-door.py's. Each egress rule names its ports and peers
+and is one of two: 53 alone to kube-dns, or TCP 5432 alone to address blocks that except the
 cluster's pod and service ranges (infra/azure/aks.tf). Both are there, and no
 rule lets out 443 or anything else.
 
@@ -59,6 +68,7 @@ reads its configuration as written, that the vault holds both passwords, and
 what the CNI does with the policy, which only the cluster shows.
 """
 
+import copy
 import importlib.util
 import ipaddress
 import json
@@ -94,6 +104,17 @@ THE_DOOR = {
     ],
     "ports": [{"protocol": "TCP", "port": PORT}],
 }
+TRAEFIK = {
+    "from": [
+        {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+        }
+    ],
+    "ports": [{"protocol": "TCP", "port": PORT}],
+}
+HOST = "identity.chug.gy"
+ROUTE = (HOST, "/v1/tenants", "Prefix", {"service": {"name": "identity", "port": {"name": "http"}}})
 
 failures = []
 
@@ -376,7 +397,7 @@ for container in containers:
         if probe(container, kind) != (path, PORT):
             refuse(f"container {container['name']}'s {kind} asks {probe(container, kind)}, not {path} on {PORT}")
 
-# --- the Service, and no route ----------------------------------------------
+# --- the Service, and its one route -----------------------------------------
 
 services = of("Service")
 if [s["metadata"]["name"] for s in services] != [DEPLOYMENT]:
@@ -394,10 +415,56 @@ for service in services:
     ):
         refuse(f"{name(service)} is not a ClusterIP Service on {PORT} to {DEPLOYMENT}'s pods")
 for route in in_namespace:
-    if route.get("kind") in ("Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute"):
+    if route.get("kind") in ("IngressRoute", "IngressRouteTCP", "HTTPRoute"):
         refuse(f"{name(route)} routes into {NAMESPACE}")
 
-# --- the door's pods in, DNS and Postgres out ---------------------------------
+
+def misrouted(ingresses):
+    """What the Ingresses in the namespace, and those anywhere naming HOST,
+    serve, where it is not ROUTE alone; None where it is."""
+    served = []
+    for ingress in ingresses:
+        ispec = ingress["spec"]
+        rules = ispec.get("rules") or []
+        if ingress["metadata"].get("namespace") != NAMESPACE and not any(r.get("host") == HOST for r in rules):
+            continue
+        if "defaultBackend" in ispec:
+            served.append((None, None, None, ispec["defaultBackend"]))
+        for rule in rules:
+            for path in (rule.get("http") or {}).get("paths") or [{}]:
+                served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
+    return None if served == [ROUTE] else served
+
+
+def own(ingresses):
+    return next(i for i in ingresses if i["metadata"].get("namespace") == NAMESPACE)
+
+
+def paths(ingresses):
+    return own(ingresses)["spec"]["rules"][0]["http"]["paths"]
+
+
+INGRESSES = [d for d in everything if d.get("kind") == "Ingress"]
+served = misrouted(INGRESSES)
+if served is not None:
+    refuse(f"the Ingresses of {NAMESPACE} and {HOST} serve {served}, not {ROUTE} alone")
+else:
+    for breakage, change in (
+        ("no Ingress", lambda i: i.remove(own(i))),
+        ("the whole host", lambda i: paths(i)[0].update(path="/")),
+        ("/check beside it", lambda i: paths(i).append(dict(paths(i)[0], path="/check"))),
+        ("a second host", lambda i: own(i)["spec"]["rules"].append(dict(own(i)["spec"]["rules"][0], host="other.chug.gy"))),
+        ("every other host, by a default backend", lambda i: own(i)["spec"].update(defaultBackend=ROUTE[3])),
+        ("another Service", lambda i: paths(i)[0]["backend"]["service"].update(name="other")),
+        ("the host in another namespace too", lambda i: i.append(
+            dict(copy.deepcopy(own(i)), metadata={"name": "other", "namespace": "chuggy"}))),
+    ):
+        copied = copy.deepcopy(INGRESSES)
+        change(copied)
+        if misrouted(copied) is None:
+            refuse(f"the route: the broken copy `{breakage}` is not refused")
+
+# --- the door's pods and Traefik's in, DNS and Postgres out -------------------
 
 aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
 CLUSTER = [
@@ -431,25 +498,50 @@ def kind_of(rule):
     return None
 
 
+def misadmitted(policies):
+    """What is wrong with whom the policies admit."""
+    out, rules = [], [(p, r) for p in policies for r in p["spec"].get("ingress") or []]
+    for policy, rule in rules:
+        if rule not in (THE_DOOR, TRAEFIK):
+            out.append(f"{name(policy)} admits {rule}, neither the door's pods nor Traefik's to {PORT} alone")
+    for who, wanted in (("the door's", THE_DOOR), ("Traefik's", TRAEFIK)):
+        if not any(rule == wanted for _, rule in rules):
+            out.append(f"no policy in {NAMESPACE} admits {who} pods to {PORT} alone")
+    return out
+
+
+def admitting(policies):
+    return next(p["spec"]["ingress"] for p in policies if p["spec"].get("ingress"))
+
+
+found = misadmitted(policies)
+failures += found
+if not found:
+    for breakage, change in (
+        ("Traefik not admitted", lambda p: admitting(p).remove(TRAEFIK)),
+        ("the door not admitted", lambda p: admitting(p).remove(THE_DOOR)),
+        ("Traefik on every port", lambda p: admitting(p)[admitting(p).index(TRAEFIK)].pop("ports")),
+        ("all of kube-system", lambda p: admitting(p)[admitting(p).index(TRAEFIK)]["from"][0].pop("podSelector")),
+        ("Traefik's label in any namespace", lambda p: admitting(p)[admitting(p).index(TRAEFIK)]["from"][0].update(namespaceSelector={})),
+        ("everyone", lambda p: admitting(p).append({})),
+    ):
+        copied = copy.deepcopy(policies)
+        change(copied)
+        if not misadmitted(copied):
+            refuse(f"who is admitted: the broken copy `{breakage}` is not refused")
+
 kinds = set()
-admitted = 0
 for policy in policies:
     pspec = policy["spec"]
-    for rule in pspec.get("ingress") or []:
-        if rule != THE_DOOR:
-            refuse(f"{name(policy)} admits {rule}, not the door's pods to {PORT} alone")
-        admitted += 1
     for rule in pspec.get("egress") or []:
         kind = kind_of(rule)
         if kind is None:
             refuse(f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns nor 5432 outside the cluster")
         kinds.add(kind)
-if not admitted:
-    refuse(f"no policy in {NAMESPACE} admits the door's pods")
 if not {"dns", "postgres"} <= kinds:
     refuse(f"{NAMESPACE}'s policies let out {sorted(k for k in kinds if k)}, not both DNS and Postgres")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods alone in, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods and Traefik's alone in, {ROUTE[1]} at {HOST} alone routed, held")

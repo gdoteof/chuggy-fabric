@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse a door, Ory Oathkeeper in front of https://next.chug.gy, that lets
-a request through without asking the identity service, takes a token
-that is not Hydra's access token for the door, signs with a key
+"""Refuse a door, Ory Oathkeeper in front of https://next.chug.gy and
+https://identity.chug.gy, that lets a request through without asking the
+identity service, takes a token that is not Hydra's access token for the door, signs with a key
 Hydra does not publish, lets a private key into `ory`, or is reached by
 anything but Traefik, read off what `kubectl kustomize` renders of every AKS
 layer, and then run: its rules in Oathkeeper, its public set's template in
@@ -25,16 +25,17 @@ liveness probe /health/alive and readiness /health/ready, on the
 configuration's API port. The namespace's one Service is ClusterIP on that
 port alone; no container declares, and no Service anywhere reaches, the
 proxy port; nothing in any layer routes to the door: no Ingress or route in
-`door`, and none anywhere naming it, nor any Middleware but the one below.
+`door`, and none anywhere naming it, nor any Middleware but the two below.
 
-THE ROUTE. The Middleware `door` in `chug` is a forwardAuth to the door's
+THE ROUTES. The Middlewares `door` in `chug`, for next.chug.gy, and `door` in
+`identity`, for identity.chug.gy, are each a forwardAuth to the door's
 /decisions, on its API port, that trusts no forwarded header of a client's
 and passes on the Authorization and Cookie the door answers with, and nothing
-more or less. An Ingress serves next.chug.gy, and every one in any layer that
+more or less. An Ingress serves each host, and every one in any layer that
 does, by name, by wildcard or by naming no host, serves it alone and names
-that Middleware alone; no other names it, chug.chug.gy's among them, and no
-other kind of route, nor a chart's values, names the host. What the Ingress
-reaches is tests/aks-chug.py's.
+that host's Middleware alone; no other names either, chug.chug.gy's among
+them, and no other kind of route, nor a chart's values, names the hosts. What
+the Ingresses reach is tests/aks-chug.py's and tests/aks-identity.py's.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
 resolve `--config`, and its rules the same ConfigMap's file its
@@ -54,7 +55,10 @@ THE RULES. `next-tenant` and `next-page` authenticate by `jwt` and then
 audience https://next.chug.gy. `next-files`, `next-file-upload`,
 `next-sign-in` and `next-client` are open: `noop`, `allow` and `noop`, by GET
 and HEAD alone but `next-file-upload`, by PUT alone. Each is on
-next.chug.gy alone and either scheme. RUN in Oathkeeper with stand-ins for
+next.chug.gy alone and either scheme. `identity-machines` is on
+identity.chug.gy alone, by GET and POST alone, authenticates by `jwt` alone,
+asks `remote_json` of the product https://identity.chug.gy, signs with
+`id_token` for that audience alone and refuses in JSON alone. RUN in Oathkeeper with stand-ins for
 Hydra's public keys, Kratos and the identity service at the configured
 addresses, through a proxy, with the configuration as rendered but for the
 two files' paths and the two ports: every request at next.chug.gy but an
@@ -68,7 +72,17 @@ back are 401 asking no one but Hydra for its keys; an open one is let through as
 every other host is 404; a client's own X-Chuggy-Claims and a path climbing
 out of /files/ change nothing; and the token is RS256, signed by the set's
 last key, which the published set carries, for https://next.chug.gy, from
-https://auth.chug.gy, for five minutes.
+https://auth.chug.gy, for five minutes. At identity.chug.gy, a tenant's
+/machines and below it take Hydra's access token for the door, ask the
+identity service of the tenant the path names and are given a token for
+https://identity.chug.gy alone, another than next.chug.gy's to the same
+person; a refusal there is 403; no token, a cookie alone, an ID token,
+another audience's and the door's own sent back are 401 in JSON, a browser's
+too, asking neither Kratos nor the identity service; and any other path or
+method is 404 asking no one, /check, /healthz, /readyz, a path with an
+encoded character and one a dot segment takes out of /machines among them.
+Oathkeeper resolves doubled slashes and dot segments before it matches, so
+one that comes to a tenant's machines is that path, asked of that tenant.
 
 THE KEY. The vault's `door-keys-jwks` is mapped whole into `door` alone, as
 `door-keys`, and into `ory` only as the input of `door-public-keys`'s
@@ -91,9 +105,9 @@ admits Traefik's pods in `kube-system` to the API port and nothing else, and
 lets out the resolver, Hydra's and Kratos's public ports and the identity
 service's,
 each as the pods the Service selects and the port it targets, and nothing
-else. The identity service admits the door's pods, by its policies, and no
-pod outside `door` nor one there without the door's labels; Kratos's public
-port admits them.
+else. The identity service admits the door's pods and Traefik's, by its
+policies, each by their labels, and no other pod; Kratos's public port admits
+the door's.
 
 EACH CHECK IS SHOWN FAILING. Every check below is run over the render, which
 it must pass, and over one broken copy of it, which it must refuse; each run
@@ -140,7 +154,8 @@ PRODUCT, HOST, ISSUER = "https://next.chug.gy", "next.chug.gy", "https://auth.ch
 DOOR_AUDIENCE = "https://chug.chug.gy/door"
 SIGNED = {"next-tenant", "next-page"}
 OPEN = {"next-files": ["GET", "HEAD"], "next-file-upload": ["PUT"], "next-sign-in": ["GET", "HEAD"], "next-client": ["GET", "HEAD"]}
-RULES = SIGNED | set(OPEN)
+IDENTITY_PRODUCT, IDENTITY_HOST, IDENTITY_RULE = "https://identity.chug.gy", "identity.chug.gy", "identity-machines"
+RULES = SIGNED | set(OPEN) | {IDENTITY_RULE}
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
 PUBLIC_MEMBERS = {"kty", "kid", "use", "alg", "n", "e"}
 PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
@@ -156,6 +171,7 @@ KUBE_DNS = {
 }
 POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
 MIDDLEWARE = ("Middleware", "chug", "door")
+IDENTITY_MIDDLEWARE = ("Middleware", "identity", "door")
 FORWARD_AUTH = {
     "address": "http://door.door.svc.cluster.local:4456/decisions",
     "trustForwardHeader": False,
@@ -163,6 +179,9 @@ FORWARD_AUTH = {
 }
 MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
 REFERENCE = "chug-door@kubernetescrd"
+IDENTITY_REFERENCE = "identity-door@kubernetescrd"
+# Each host behind the door: its Middleware, and how its Ingress names it.
+BEHIND = {HOST: (MIDDLEWARE, REFERENCE), IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE)}
 ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
 
 failures = []
@@ -537,7 +556,7 @@ def check_serving(view):
     for document in view.everything:
         if document.get("kind") not in ROUTES:
             continue
-        if (document["kind"], document["metadata"].get("namespace"), document["metadata"]["name"]) == MIDDLEWARE:
+        if (document["kind"], document["metadata"].get("namespace"), document["metadata"]["name"]) in (MIDDLEWARE, IDENTITY_MIDDLEWARE):
             continue
         text = json.dumps(document.get("spec"))
         if document["metadata"].get("namespace") == NAMESPACE or re.search(r"door\.door|\"door\"", text):
@@ -545,14 +564,18 @@ def check_serving(view):
     return out
 
 
-def covers(host):
-    """Whether an Ingress rule's host takes requests for HOST."""
-    return not host or host == HOST or (host.startswith("*.") and HOST.split(".", 1)[1] == host[2:])
+def covers(host, wanted):
+    """Whether an Ingress rule's host takes requests for `wanted`."""
+    return not host or host == wanted or (host.startswith("*.") and wanted.split(".", 1)[1] == host[2:])
 
 
 def check_route(view):
+    return [f for host, (middleware, reference) in BEHIND.items() for f in route_of(view, host, middleware, reference)]
+
+
+def route_of(view, wanted, middleware, reference):
     out = []
-    middleware = view.one(*MIDDLEWARE)
+    middleware = view.one(*middleware)
     if middleware.get("apiVersion") != "traefik.io/v1alpha1" or middleware.get("spec") != {"forwardAuth": FORWARD_AUTH}:
         out.append(f"{name(middleware)} is {middleware.get('apiVersion')} {middleware.get('spec')}, not a forwardAuth of {FORWARD_AUTH}")
     service, port, _ = service_at(view, FORWARD_AUTH["address"])
@@ -564,19 +587,19 @@ def check_route(view):
         spec = ingress.get("spec") or {}
         hosts = [r.get("host") for r in spec.get("rules") or []] + ([None] if "defaultBackend" in spec else [])
         asked = dig(ingress, "metadata", "annotations", MIDDLEWARES)
-        if any(covers(h) for h in hosts):
+        if any(covers(h, wanted) for h in hosts):
             serving += 1
-            if hosts != [HOST]:
-                out.append(f"{name(ingress)} serves {hosts}, and {HOST} is served alone")
-            if asked != REFERENCE:
-                out.append(f"{name(ingress)} serves {HOST} through {asked}, not {REFERENCE} alone")
-        elif REFERENCE in str(asked):
-            out.append(f"{name(ingress)} puts {hosts} to the door, whose rules are {HOST}'s alone")
+            if hosts != [wanted]:
+                out.append(f"{name(ingress)} serves {hosts}, and {wanted} is served alone")
+            if asked != reference:
+                out.append(f"{name(ingress)} serves {wanted} through {asked}, not {reference} alone")
+        elif reference in str(asked):
+            out.append(f"{name(ingress)} puts {hosts} to the door by {reference}, which is {wanted}'s alone")
     if not serving:
-        out.append(f"no Ingress serves {HOST}")
+        out.append(f"no Ingress serves {wanted}")
     for document in view.everything:
-        if document.get("kind") in (ROUTES | {"HelmRelease"}) - {"Ingress"} and HOST in json.dumps(document.get("spec")):
-            out.append(f"{name(document)} names {HOST}, which an Ingress alone serves")
+        if document.get("kind") in (ROUTES | {"HelmRelease"}) - {"Ingress"} and wanted in json.dumps(document.get("spec")):
+            out.append(f"{name(document)} names {wanted}, which an Ingress alone serves")
     return out
 
 
@@ -658,6 +681,9 @@ def check_rules(view):
         out.append(f"the rules are {ids}, not {sorted(RULES)}")
     for rule in rules:
         url = dig(rule, "match", "url") or ""
+        if rule.get("id") == IDENTITY_RULE:
+            out += identity_rule(rule, url)
+            continue
         if not url.startswith(f"http<s?>://{HOST}/"):
             out.append(f"rule {rule.get('id')} matches {url}, not {HOST} alone")
         if rule.get("id") in OPEN:
@@ -671,6 +697,26 @@ def check_rules(view):
         mutators = rule.get("mutators") or []
         if [m.get("handler") for m in mutators] != ["id_token"] or f'\\"aud\\":[\\"{PRODUCT}\\"]' not in json.dumps(mutators):
             out.append(f"rule {rule.get('id')} signs by {mutators}, not a token for {PRODUCT}")
+    return out
+
+
+def identity_rule(rule, url):
+    out = []
+    if not url.startswith(f"http<s?>://{IDENTITY_HOST}/v1/tenants/"):
+        out.append(f"{IDENTITY_RULE} matches {url}, not {IDENTITY_HOST}'s tenants alone")
+    if dig(rule, "match", "methods") != ["GET", "POST"]:
+        out.append(f"{IDENTITY_RULE} answers {dig(rule, 'match', 'methods')}, not GET and POST alone")
+    if rule.get("authenticators") != [{"handler": "jwt"}]:
+        out.append(f"{IDENTITY_RULE} authenticates by {rule.get('authenticators')}, not Hydra's token alone")
+    payload = str(dig(rule, "authorizer", "config", "payload"))
+    if dig(rule, "authorizer", "handler") != "remote_json" or f'"product":"{IDENTITY_PRODUCT}"' not in payload:
+        out.append(f"{IDENTITY_RULE} authorizes by {rule.get('authorizer')}, not by asking the identity service of {IDENTITY_PRODUCT}")
+    mutators = rule.get("mutators") or []
+    claims = str(dig(mutators[0], "config", "claims")) if mutators else ""
+    if [m.get("handler") for m in mutators] != ["id_token"] or not claims.startswith(f'{{"aud":["{IDENTITY_PRODUCT}"],'):
+        out.append(f"{IDENTITY_RULE} signs by {mutators}, not a token for {IDENTITY_PRODUCT} alone")
+    if rule.get("errors") != [{"handler": "json"}]:
+        out.append(f"{IDENTITY_RULE} refuses by {rule.get('errors')}, not in JSON alone")
     return out
 
 
@@ -818,13 +864,17 @@ def check_network(view):
     if "the identity service" in reached:
         port, pods = reached["the identity service"]
         for pod_namespace, pod_labels in pods:
-            for peer in (("chuggy", {"app": "chuggy-api"}), (NAMESPACE, {"app": "other"}), ("ory", labels), ("kube-system", traefik[1])):
+            if not admitted(view, pod_namespace, pod_labels, *traefik, port, "Ingress"):
+                out.append(f"the identity service does not admit Traefik on {port}")
+            for peer in (("chuggy", {"app": "chuggy-api"}), (NAMESPACE, {"app": "other"}), ("ory", labels), ("kube-system", {"app": "other"}), ("chuggy", traefik[1])):
                 if admitted(view, pod_namespace, pod_labels, *peer, port, "Ingress"):
-                    out.append(f"the identity service admits {peer} on {port}, not the door's pods alone")
+                    out.append(f"the identity service admits {peer} on {port}, not the door's pods and Traefik's alone")
             for policy in view.of("NetworkPolicy", pod_namespace):
                 for rule in policy["spec"].get("ingress") or []:
+                    if rule == {"from": [TRAEFIK], "ports": [{"protocol": "TCP", "port": port}]}:
+                        continue
                     if not rule.get("from") or not all(peer_matches(p, NAMESPACE, labels, pod_namespace) for p in rule["from"]):
-                        out.append(f"{name(policy)} admits {rule}, which is not the door's pods")
+                        out.append(f"{name(policy)} admits {rule}, which is neither the door's pods nor Traefik's to {port} alone")
                     if not all(peer_matches(p, NAMESPACE, labels, pod_namespace) and dig(p, "podSelector", "matchLabels") for p in rule.get("from") or []):
                         out.append(f"{name(policy)} admits {rule}, not by the door's labels")
     return out
@@ -880,6 +930,25 @@ def set_env(deployment, variable, value):
 
 def next_annotations(view):
     return view.one("Ingress", "chug", "chug-next")["metadata"]["annotations"]
+
+
+def identity_annotations(view):
+    return view.one("Ingress", "identity", "identity")["metadata"]["annotations"]
+
+
+def on_identity(change):
+    """`change` made to the rule `identity-machines` of a list of rules."""
+    return lambda rules: [change(r) for r in rules if r["id"] == IDENTITY_RULE]
+
+
+def retext(part, old, new):
+    """A change of `old` to `new` in the text of a rule's `part`."""
+    def change(rule):
+        text = json.dumps(rule[part])
+        if json.dumps(old)[1:-1] not in text:
+            raise AssertionError(f"{old} is not in {part}")
+        rule[part] = json.loads(text.replace(json.dumps(old)[1:-1], json.dumps(new)[1:-1]))
+    return change
 
 
 def forward_auth(view):
@@ -942,6 +1011,22 @@ CHECKS = [
      lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: REFERENCE})),
     ("the route", check_route, "an IngressRoute for next.chug.gy",
      lambda v: v.rendered["chug"].append({"kind": "IngressRoute", "metadata": {"name": "next", "namespace": "chug"}, "spec": {"routes": [{"match": f"Host(`{HOST}`)"}]}})),
+    ("the route", check_route, "no Middleware in identity",
+     lambda v: v.rendered["identity"].remove(v.one(*IDENTITY_MIDDLEWARE))),
+    ("the route", check_route, "identity.chug.gy's annotation missing",
+     lambda v: identity_annotations(v).pop(MIDDLEWARES)),
+    ("the route", check_route, "identity.chug.gy put to the door by chug's Middleware",
+     lambda v: identity_annotations(v).update({MIDDLEWARES: REFERENCE})),
+    ("the route", check_route, "identity's Middleware trusting a client's forwarded headers",
+     lambda v: v.one(*IDENTITY_MIDDLEWARE)["spec"]["forwardAuth"].update(trustForwardHeader=True)),
+    ("the route", check_route, "a second Ingress serving identity.chug.gy, without the Middleware",
+     add_ingress("identity", IDENTITY_HOST, "identity")),
+    ("the route", check_route, "identity.chug.gy served by no Ingress",
+     lambda v: v.rendered["identity"].remove(v.one("Ingress", "identity", "identity"))),
+    ("the route", check_route, "chug.chug.gy put to the door by identity's Middleware",
+     lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: IDENTITY_REFERENCE})),
+    ("the route", check_route, "an IngressRoute for identity.chug.gy",
+     lambda v: v.rendered["identity"].append({"kind": "IngressRoute", "metadata": {"name": "other", "namespace": "identity"}, "spec": {"routes": [{"match": f"Host(`{IDENTITY_HOST}`)"}]}})),
     ("the configuration", check_configuration, "a bearer authenticator",
      edit_config(lambda c: c["authenticators"].update(bearer_token={"enabled": True}))),
     ("the configuration", check_configuration, "jwt for the product's audience",
@@ -976,6 +1061,22 @@ CHECKS = [
      edit_rules(lambda r: [x["match"]["methods"].append("GET") for x in r if x["id"] == "next-file-upload"])),
     ("the rules", check_rules, "next-files answering POST",
      edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
+    ("the rules", check_rules, "no identity-machines",
+     edit_rules(lambda r: r.pop([x["id"] for x in r].index(IDENTITY_RULE)))),
+    ("the rules", check_rules, "identity-machines on any host",
+     edit_rules(on_identity(retext("match", IDENTITY_HOST, "<[^/]+>")))),
+    ("the rules", check_rules, "identity-machines answering DELETE",
+     edit_rules(on_identity(lambda x: x["match"]["methods"].append("DELETE")))),
+    ("the rules", check_rules, "identity-machines by a session too",
+     edit_rules(on_identity(lambda x: x["authenticators"].append({"handler": "cookie_session"})))),
+    ("the rules", check_rules, "identity-machines let through by `allow`",
+     edit_rules(on_identity(lambda x: x.update(authorizer={"handler": "allow"})))),
+    ("the rules", check_rules, "identity-machines asking of next.chug.gy",
+     edit_rules(on_identity(retext("authorizer", IDENTITY_PRODUCT, PRODUCT)))),
+    ("the rules", check_rules, "identity-machines signing for next.chug.gy too",
+     edit_rules(on_identity(retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')))),
+    ("the rules", check_rules, "identity-machines sending a browser to sign in",
+     edit_rules(on_identity(lambda x: x.update(errors=[{"handler": "redirect"}])))),
     ("the key", check_keys, "the template picking `d`",
      lambda v: public_template_text(v).update({PUBLIC_KEY: public_template_text(v)[PUBLIC_KEY].replace('"e")', '"e" "d")')})),
     ("the key", check_keys, "the private set mapped into ory",
@@ -986,6 +1087,12 @@ CHECKS = [
      lambda v: pod_of(v.one("Job", "ory", JOB))["containers"][0]["command"].__setitem__(4, "http://hydra-public.ory.svc.cluster.local:4444")),
     ("the network", check_network, "identity admitting `chuggy`",
      lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"].append({"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "chuggy"}}}], "ports": [{"protocol": "TCP", "port": 8080}]})),
+    ("the network", check_network, "identity not admitting Traefik",
+     lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"].pop(1)),
+    ("the network", check_network, "identity admitting all of kube-system",
+     lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"][1]["from"][0].pop("podSelector")),
+    ("the network", check_network, "identity admitting Traefik to every port",
+     lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"][1].pop("ports")),
     ("the network", check_network, "the door admitting the proxy port",
      lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["ingress"][0]["ports"].append({"protocol": "TCP", "port": 4455})),
     ("the network", check_network, "the door let out to 443 anywhere",
@@ -1478,8 +1585,111 @@ def check_door(config, rules, label):
     return out
 
 
+MACHINES = f"/v1/tenants/{ALLOWED_TENANT}/machines"
+# What no rule at identity.chug.gy matches, by GET with a token it would take.
+UNMATCHED = [
+    "/", "/check", "/healthz", "/readyz", "/v1/tenants", "/v1/tenants/", "/v1/tenants/x", "/v1/tenants/x/people", "/v1/tenants/x/machinesx",
+    "/v1/tenants/machines", "/v1/tenants/x/y/machines", "/x/v1/tenants/x/machines", "/v1/tenants/x/sign-in", "/files/app.js",
+    # Doubled slashes and dot segments that come to another path.
+    "//check", "//healthz", "/v1/tenants//machines", "/v1/tenants/x/machines/../people", "/v1/tenants/x/machines/..", "/v1/tenants/x/machines/../../../../check",
+    # Encoded: the slashes, the dots, and a letter of the path's own.
+    "/v1/tenants/x%2Fmachines", "/v1/tenants%2Fx/machines", "/v1/tenants/x/machines%2F1", "/v1/tenants/x/machines/%2F", "/v1/tenants/a%2Fb/machines",
+    "/v1/tenants/x/machines/%2e%2e/people", "/v1/tenants/x/machines/%2E%2E/%2E%2E/%2E%2E/%2E%2E/check", "/v1/tenants/%2e%2e/%2e%2e/check",
+    "/v1/tenants/x/machine%73", "/v1/tenants/%2e/machines", "/v1/tenants/x/machines/..%2f..%2fpeople", "/v1/tenants/x/machines/a%5Cb", "/%63heck",
+]
+# Those that come to a tenant's machines are that path once resolved.
+RESOLVED = [f"/{MACHINES}", f"/v1//tenants/{ALLOWED_TENANT}//machines", f"/v1/tenants/x/../{ALLOWED_TENANT}/machines", f"/v1/tenants/{ALLOWED_TENANT}/people/../machines"]
+
+
+def check_identity(config, rules, label):
+    """identity.chug.gy's one rule, run."""
+    out = []
+    try:
+        running = Door(config, rules, label)
+    except Refused as error:
+        return [str(error)]
+
+    def decide(method, path, headers=None, host=IDENTITY_HOST, proto="https"):
+        return calls_during(lambda: running.decide(method, path, host=host, proto=proto, headers=headers))
+
+    try:
+        bearer = {"Authorization": f"Bearer {access_token()}"}
+        door_token = None
+
+        # Let through: the identity service asked of the path's tenant, and
+        # the door's token for this product alone.
+        for method, path in (
+            ("GET", MACHINES), ("POST", MACHINES), ("GET", f"{MACHINES}?x=1"), ("GET", f"{MACHINES}/a-1"), ("POST", f"{MACHINES}/a-1/keys"),
+            *(("GET", p) for p in RESOLVED),
+        ):
+            for proto in ("http", "https"):
+                (status, headers), calls = decide(method, path, bearer, proto=proto)
+                expected = {"person": PERSON, "tenant": ALLOWED_TENANT, "product": IDENTITY_PRODUCT, "method": method, "origin": "", "cookie": False}
+                token, head, claims = claims_of(headers)
+                if status != 200 or asked_identity(calls) != [expected] or [c for c in calls if c["url"].split("?")[0] == KRATOS_URL]:
+                    out.append(f"{method} {path} with Hydra's token is {status} having asked {calls}, not 200 having asked the identity service {expected} alone")
+                elif not token or (head.get("alg"), head.get("kid"), claims.get("iss"), claims.get("aud"), claims.get("sub"), claims.get("tenant")) != (
+                    "RS256", LAST["kid"], ISSUER, [IDENTITY_PRODUCT], PERSON, ALLOWED_TENANT,
+                ) or not verifies(token, LAST):
+                    out.append(f"{method} {path} with Hydra's token becomes {head} {claims}, not the door's token for {IDENTITY_PRODUCT} alone, of {PERSON}")
+                else:
+                    door_token = token
+
+        # The same person's token at next.chug.gy, in the same process, is
+        # that product's and not this one's.
+        (_, headers), _ = decide("GET", MACHINES, bearer, host=HOST)
+        next_token, _, claims = claims_of(headers)
+        if (claims or {}).get("aud") != [PRODUCT]:
+            out.append(f"the same person's token at {HOST} is for {(claims or {}).get('aud')}, not {PRODUCT}")
+
+        # Refused by the identity service: 403.
+        for method in ("GET", "POST"):
+            (status, headers), calls = decide(method, f"/v1/tenants/{REFUSED_TENANT}/machines", dict(bearer, Accept="text/html"))
+            if status != 403 or [a.get("tenant") for a in asked_identity(calls)] != [REFUSED_TENANT] or "location" in headers:
+                out.append(f"{method} at a tenant the identity service refuses is {status}, having asked it {asked_identity(calls)}, not 403")
+
+        # 401 in JSON, a browser's too, asking no one but Hydra for its keys.
+        def carrying(token):
+            return {"Authorization": f"Bearer {token}"}
+
+        refused = {
+            "nothing": {},
+            "a session cookie alone": {"Cookie": SESSION, "Origin": IDENTITY_PRODUCT},
+            "Hydra's token in a cookie": {"Cookie": f"{SESSION}; access_token={access_token()}"},
+            "an ID token": carrying(access_token(aud=["chug"], scp=None, at_hash="x")),
+            "a token for another audience": carrying(access_token(aud=["https://app.chug.gy/api"])),
+            "a token for this product and not the door": carrying(access_token(aud=[IDENTITY_PRODUCT])),
+            "an expired token": carrying(access_token(exp=int(time.time()) - 600, iat=int(time.time()) - 1500, nbf=int(time.time()) - 1500)),
+            "another key's": carrying(access_token(STRANGER_KEY)),
+        }
+        if door_token:
+            refused["the door's own, sent back"] = carrying(door_token)
+        if next_token:
+            refused["the door's own for next.chug.gy"] = carrying(next_token)
+        for what, sent in refused.items():
+            for method in ("GET", "POST"):
+                for accept in ("text/html", "application/json"):
+                    (status, headers), calls = decide(method, MACHINES, dict(sent, Accept=accept))
+                    asked = [c for c in calls if c["url"] != HYDRA_KEYS_URL]
+                    if status != 401 or asked or "location" in headers or not headers.get("content-type", "").startswith("application/json"):
+                        out.append(f"{method} carrying {what}, accepting {accept}, is {status} {headers} having asked {asked}, not 401 in JSON asking no one but Hydra for its keys")
+
+        # No rule: 404 asking no one, with a token that would be taken.
+        unmatched = [("GET", p, IDENTITY_HOST) for p in UNMATCHED] + [("POST", p, IDENTITY_HOST) for p in UNMATCHED]
+        unmatched += [(m, p, IDENTITY_HOST) for m in ("DELETE", "PATCH", "PUT", "HEAD", "OPTIONS") for p in (MACHINES, f"{MACHINES}/a-1")]
+        unmatched += [("GET", MACHINES, h) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "chug.chug.gy")]
+        for method, path, host in unmatched:
+            (status, _), calls = decide(method, path, bearer, host=host)
+            if status != 404 or calls:
+                out.append(f"{method} {host}{path} is {status} having asked {calls}, not 404")
+    finally:
+        running.close()
+    return out
+
+
 found = check_door(CONFIG, RULES_LIST, "door")
 failures += [f"the rules, run: {f}" for f in found]
+failures += [f"identity.chug.gy, run: {f}" for f in check_identity(CONFIG, RULES_LIST, "identity")]
 
 
 def with_rules(change):
@@ -1515,6 +1725,42 @@ RUN_BREAKAGES = [
 for breakage, config, rules in RUN_BREAKAGES:
     if not check_door(config, rules, re.sub(r"[^a-z]+", "-", breakage.lower())):
         failures.append(f"the rules, run: the broken copy `{breakage}` is not refused")
+# Each with a finding it must be refused by, so that none is refused by an
+# Oathkeeper that did not start.
+IDENTITY_RUN_BREAKAGES = [
+    ("a session let through", "a session cookie alone", CONFIG,
+     with_rules(on_identity(lambda x: x["authenticators"].append({"handler": "cookie_session"})))),
+    ("everyone let through by `allow`", "the identity service refuses is 200", CONFIG,
+     with_rules(on_identity(lambda x: x.update(authorizer={"handler": "allow"}, mutators=[{"handler": "noop"}])))),
+    ("the product asked of next's", "with Hydra's token is 200", CONFIG,
+     with_rules(on_identity(retext("authorizer", IDENTITY_PRODUCT, PRODUCT)))),
+    ("the token signed for next.chug.gy too", "with Hydra's token becomes", CONFIG,
+     with_rules(on_identity(retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')))),
+    ("a browser sent to sign in", "is 302", CONFIG,
+     with_rules(on_identity(lambda x: x.update(errors=[{"handler": "redirect"}])))),
+    ("DELETE answered", f"DELETE {IDENTITY_HOST}{MACHINES} is 200", CONFIG,
+     with_rules(on_identity(lambda x: x["match"]["methods"].append("DELETE")))),
+    ("PATCH answered", f"PATCH {IDENTITY_HOST}{MACHINES} is 200", CONFIG,
+     with_rules(on_identity(lambda x: x["match"]["methods"].append("PATCH")))),
+    ("any path beginning /machines", "/v1/tenants/x/machinesx is", CONFIG,
+     with_rules(on_identity(retext("match", "<(/[A-Za-z0-9._~-]+)*>", "<.*>")))),
+    ("an encoded character below /machines", "/v1/tenants/x/machines/%2F is", CONFIG,
+     with_rules(on_identity(retext("match", "<(/[A-Za-z0-9._~-]+)*>", "<(/.+)?>")))),
+    ("an encoded character in the tenant", "/v1/tenants/a%2Fb/machines is", CONFIG,
+     with_rules(on_identity(retext("match", "<[a-z0-9-]+>", "<[^/]+>")))),
+    ("every path of a tenant", "/v1/tenants/x/people is", CONFIG,
+     with_rules(on_identity(retext("match", "/machines<", "/<[a-z]+><")))),
+    ("every path of the host", "/check is", CONFIG,
+     with_rules(on_identity(retext("match", "/v1/tenants/<[a-z0-9-]+>/machines<(/[A-Za-z0-9._~-]+)*>", "/<.*>")))),
+    ("any host", "xidentity.chug.gy", CONFIG,
+     with_rules(on_identity(retext("match", IDENTITY_HOST, "<[^/]+>")))),
+    ("Hydra's token of any audience", "the door's own, sent back",
+     with_config(lambda c: c["authenticators"]["jwt"]["config"].pop("target_audience")), RULES_LIST),
+]
+for breakage, wanted, config, rules in IDENTITY_RUN_BREAKAGES:
+    found = check_identity(config, rules, "identity-" + re.sub(r"[^a-z]+", "-", breakage.lower()))
+    if not any(wanted in f for f in found):
+        failures.append(f"identity.chug.gy, run: the broken copy `{breakage}` is not refused for {wanted!r}: {found[:3]}")
 stand_in_server.shutdown()
 
 if failures:
@@ -1522,5 +1768,5 @@ if failures:
     raise SystemExit(1)
 print(
     f"AKS door: {len(shown)} broken copies of {len({id(c) for _, c, _, _ in shown})} checks refused; "
-    f"the rules run in Oathkeeper, {len(RUN_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
+    f"the rules run in Oathkeeper, {len(RUN_BREAKAGES) + len(IDENTITY_RUN_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
 )

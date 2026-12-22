@@ -83,6 +83,10 @@ ingress:
   # the same server through the door (../chug/next.yaml), its DNS beside it.
   - hostname: next.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # the identity service through the door (../identity/route.yaml), which the
+  # company account's DNS routes to its tunnel (infra/cloudflare/identity.tf).
+  - hostname: identity.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
   # gtr's names, at the switch.
   - hostname: chuggy-pool.vteng.io
     service: http://traefik.kube-system.svc.cluster.local:80
