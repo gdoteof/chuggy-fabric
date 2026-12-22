@@ -4,7 +4,8 @@
 #
 # Every layer reads `fabric`, a directory under cluster/aks/, but `chuggy` and
 # `chuggy-migrate`, which read `chuggy-release`, and `chug-migrate`,
-# `chug-effects` and `chug-api`, which read `chug-release`. Each substitutes from the ConfigMap `azure-settings` (README.md, "The AKS cluster"). A layer
+# `chug-effects` and `chug-api`, which read `chug-release`. Each substitutes
+# from the ConfigMap `azure-settings` (README.md, "The AKS cluster"). A layer
 # that reuses a directory gtr applies is an overlay here of that directory
 # with the components under ../components.
 #
