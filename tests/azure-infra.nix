@@ -1,7 +1,7 @@
 # The Azure environment under infra/azure, and the Cloudflare tokens under
 # infra/cloudflare: that their Terraform is formatted, that each takes one
 # version of each provider and has a CLI ceiling (terraform-pins.py), that
-# each Cloudflare account has a reader that only reads, and that no token
+# each Cloudflare provider has a reader that only reads, and that no token
 # there may write tokens (cloudflare-readers.py), and that its cluster gives
 # pods and services the ranges k3s gives them. The NetworkPolicies under
 # cluster/ name both ranges, and the k3s module's clusterCidr defaults to the

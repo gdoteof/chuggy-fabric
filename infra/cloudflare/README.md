@@ -17,6 +17,7 @@ imported (below), and the table says where each one's credential is.
 | `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `terraform-chug-gy-dns` | DNS Write on chug.gy alone, in the company account; expires 2027-12-22 04:59 UTC | the operators' addresses alone | `cloudflare-token-company-dns`, the `company_dns` provider's: made in the dashboard, and governed here since |
 | `chuggy-reader`, one in each account here | the Read of each kind a plan here refreshes through an administrator, and nothing that writes: now Account API Tokens Read | the cluster's egress address alone | `cloudflare-token-readers`, one JSON object of all of them, read by the nightly plan |
+| `chuggy-reader-dns` | DNS Read on chug.gy alone, in the company account | the cluster's egress address alone | `cloudflare-token-readers`, the `company_dns` provider's reader |
 | `chuggy-cutover` | Zone Read, DNS Write, Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
 No token in the company account, which holds the backup bucket, may hold a
@@ -148,7 +149,8 @@ given by ID (`company_zones`), not `cutover_zones`'s, which is the second
 account's chug.gy, and the company account's tunnel, which every proxied
 chug.gy name points at, by its ID (`company_tunnel`). It is not an
 administrator and `admit-operators.sh` does not set its filter; applying
-here does (below).
+here does (below). The nightly plan reads the zone with its reader,
+`chuggy-reader-dns`, not with it.
 
 ## The backup bucket
 
@@ -170,20 +172,23 @@ a check reading them with Storage Read shows as well.
 ## The readers
 
 The nightly drift check plans this directory as the readers, not as the
-administrators, so it can make, change or roll no token. `readers.tf` makes
-one, `chuggy-reader`, in each account a token administrator here signs in
-to, and puts their values in one Key Vault secret, `cloudflare-token-readers`:
-a JSON object keyed by the environment name each provider reads its token
-from, `CLOUDFLARE_API_TOKEN`, `TF_VAR_personal_token_admin` and
-`TF_VAR_company_token_admin`. An account added here adds a provider, its
-reader and its key in one change, and `tests/cloudflare-readers.py` refuses
-one without the others; what reads the object changes with none of them.
+administrators or `terraform-chug-gy-dns`, so it can make, change or roll no
+token and write no record either. `readers.tf` makes one, `chuggy-reader`, in
+each account a token administrator here signs in to, and one,
+`chuggy-reader-dns`, for the `company_dns` provider, made through the company
+administrator, and puts their values in one Key Vault secret,
+`cloudflare-token-readers`: a JSON object keyed by the environment name each
+provider reads its token from, `CLOUDFLARE_API_TOKEN`,
+`TF_VAR_personal_token_admin`, `TF_VAR_company_token_admin` and
+`TF_VAR_company_dns_token`. A provider added here adds its reader and its key
+in one change, and `tests/cloudflare-readers.py` refuses one without the
+others; what reads the object changes with none of them.
 
-Each reader has one policy, on its own account, of Reads alone, and is
-admitted from the cluster's egress address alone; no token here may write
-tokens, which the same test holds. The state the plan reads holds the value
-of every token made here, so whatever reads it may use each one from
-wherever that token's filter admits.
+Each reader has one policy of Reads alone, an administrator's on its own
+account and a zone's on its one zone, and is admitted from the cluster's
+egress address alone; no token here may write tokens, which the same test
+holds. The state the plan reads holds the value of every token made here, so
+whatever reads it may use each one from wherever that token's filter admits.
 
 The lock holds each provider's linux_arm64 `h1:`, since the cluster's nodes
 are Arm: the exception infra/azure/README.md describes.
