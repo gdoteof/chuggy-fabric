@@ -33,7 +33,10 @@ with, in `chuggy-build`, and in no other; and
 `chug-source-identity`, the one the orchestrator's own build fetches
 chuggy-ai/chuggy with, in `chug-build`, and in no other; and
 `chug-server-config`, the orchestrator's configuration, in `chug`, and in no
-other. A key a template composes, as Ory's DSNs are, merges over the mapped
+other; and the Hosting API's `chuggy-hosting-api-cloudflare-api-token` and
+`chuggy-hosting-api-operator-token` in `chuggy-hosting`, and in no other, and
+its `chuggy-hosting-api-password` there and in `postgres-setup`, where the Job
+that gives it to the role reads it, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
 keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
@@ -100,7 +103,10 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # `chuggy-build` for the first two and the orchestrator's own `chug-build`; the orchestrator's configuration, into
 # the one namespace whose server mounts it; and the orchestrator's
 # database password, into the one namespace whose Job gives it to the role:
-# the server reads it from the vault itself.
+# the server reads it from the vault itself; and the Hosting API's
+# Cloudflare key and operator token, into its namespace alone, and its
+# database password, there and into the one namespace whose Job gives it to
+# the role.
 CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
@@ -109,6 +115,9 @@ CONFINED = {
     "chug-database-password": {"postgres-setup"},
     "chug-source-identity": {"chug-build"},
     "chug-server-config": {"chug"},
+    "chuggy-hosting-api-cloudflare-api-token": {"chuggy-hosting"},
+    "chuggy-hosting-api-operator-token": {"chuggy-hosting"},
+    "chuggy-hosting-api-password": {"chuggy-hosting", "postgres-setup"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until

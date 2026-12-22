@@ -1,0 +1,26 @@
+# What cluster/aks/chuggy-hosting/ declares: the Hosting API, which runs apps
+# on the hosting Cloudflare account. Nothing routes to it and nothing depends
+# on it; an operator reaches it through `kubectl port-forward`.
+#
+# NO `dependsOn`. Its pod waits on its Secret, which the `secrets` layer
+# writes once this layer has made the namespace, and on the database the
+# `postgres-setup` layer's Job makes; each waits by being retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chuggy-hosting
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/chuggy-hosting
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings
