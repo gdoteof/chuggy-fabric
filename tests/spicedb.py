@@ -58,18 +58,16 @@ reaches `spicedb` and a reader, the site in `chug-gy` among them,
 `spicedb-read`, on 50051 alone, and neither reaches the other on any port. A caller no policy isolates for egress reaches everything, and is refused. The
 provision pods reach nothing else but the resolver, Keto not at all.
 
-THE FIVE SPICEDB IS THE AUTHORITY OF, AND KETO THE SHADOW, AND NO OTHER
+THE FIVE SPICEDB IS THE AUTHORITY OF, WITH NO SHADOW, AND NO OTHER
 PROCESS: the API and the access plane, which write, and the scheduler, the
 pool plane and the worker plane, which read, each read under its own prefix.
 No workload outside `spicedb` but those five, the provision CronJobs, the
 release migration Job's schema container and the site sets a `CHUG_` variable
 ending in ACCESS_SHADOW, ACCESS_AUTHORITY or a SPICEDB_ one. Each of the five sets
-`<prefix>ACCESS_AUTHORITY=spicedb` and `<prefix>ACCESS_SHADOW=keto`, so going
-back is a revert, and no `<prefix>SPICEDB_TIMEOUT_MS` or
-`<prefix>KETO_TIMEOUT_MS`, so each bound is chuggy's default. Each holds
-`<prefix>KETO_READ_URL`, and the API and the access plane, whose SpiceDB side
-writes, `<prefix>KETO_WRITE_URL`, which the shadow is composed with:
-tests/keto.py holds where they point. Its `<prefix>SPICEDB_ENDPOINT` names its role's
+`<prefix>ACCESS_AUTHORITY=spicedb`, without which Keto would be the authority,
+and no `<prefix>ACCESS_SHADOW`, so none writes or asks Keto, and no
+`<prefix>SPICEDB_TIMEOUT_MS` or `<prefix>KETO_TIMEOUT_MS`, so each bound is
+chuggy's default. Its `<prefix>SPICEDB_ENDPOINT` names its role's
 Service on the port it publishes, which its folded egress reaches; and its
 `<prefix>SPICEDB_KEY_FILE` is a file of a read-only volume of its role's
 Secret, and no volume or variable of its pod holds the other role's.
@@ -178,10 +176,10 @@ CALLERS = {
     | {(CONTROL, name) for name in PROVISION},
     READ: {(CONTROL, "chuggy-scheduler"), (CONTROL, "chuggy-pool-plane"), (CONTROL, "chuggy-worker-plane"), SITE},
 }
-# The long-running processes SpiceDB is the authority of and Keto the shadow:
+# The long-running processes SpiceDB is the sole authority of:
 # Deployment -> (prefix, the server it calls). The Secret holding each
-# server's key. The writers, which also hold Keto's write URL.
-SHADOWS = {
+# server's key.
+AUTHORITY_OF = {
     "chuggy-api": ("CHUG_API_", WRITE),
     "chuggy-access-plane": ("CHUG_ACCESS_PLANE_", WRITE),
     "chuggy-scheduler": ("CHUG_SCHEDULER_", READ),
@@ -189,7 +187,6 @@ SHADOWS = {
     "chuggy-worker-plane": ("CHUG_WORKER_PLANE_", READ),
 }
 KEYS = {WRITE: "spicedb-write", READ: "spicedb-read"}
-KETO_WRITERS = {"chuggy-api", "chuggy-access-plane"}
 ACCESS_VARIABLE = re.compile(r"CHUG_\w*?(ACCESS_SHADOW|ACCESS_AUTHORITY|SPICEDB_\w+)")
 PROMETHEUS = ("monitoring", (("app.kubernetes.io/name", "prometheus"),))
 DNS = ("kube-system", (("k8s-app", "kube-dns"),))
@@ -918,7 +915,7 @@ else:
 
 for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS} - {NAMESPACE}, key=str):
     for name, (_, spec) in sorted(workloads(namespace).items()):
-        if namespace == CONTROL and (name in SHADOWS or name in PROVISION):
+        if namespace == CONTROL and (name in AUTHORITY_OF or name in PROVISION):
             continue
         for container in containers(spec):
             if container is schema_init:
@@ -928,9 +925,9 @@ for namespace in sorted({ns(d) for d in documents if d.get("kind") in WORKLOADS}
                 if site and entry["name"] in (SITE_ENDPOINT, SITE_KEY_FILE):
                     continue
                 if ACCESS_VARIABLE.fullmatch(entry["name"]):
-                    refuse(f"{name}/{container['name']} in `{namespace}` sets {entry['name']}, and only {sorted(SHADOWS)} and the schema's writers call SpiceDB")
+                    refuse(f"{name}/{container['name']} in `{namespace}` sets {entry['name']}, and only {sorted(AUTHORITY_OF)} and the schema's writers call SpiceDB")
 
-for name, (prefix, server) in sorted(SHADOWS.items()):
+for name, (prefix, server) in sorted(AUTHORITY_OF.items()):
     if name not in control or name not in of("Deployment", CONTROL):
         refuse(f"the render places no Deployment {name} in `{CONTROL}`, whose access authority is {server}")
         continue
@@ -948,15 +945,13 @@ for name, (prefix, server) in sorted(SHADOWS.items()):
     env = {e["name"]: e.get("value") for e in entries}
     if len(env) != len(entries) or any("valueFrom" in e for e in entries if ACCESS_VARIABLE.fullmatch(e["name"])):
         refuse(f"{name} names one of its {prefix} variables twice, or takes its access settings from an object")
-    for variable, value in (("ACCESS_AUTHORITY", "spicedb"), ("ACCESS_SHADOW", "keto")):
-        if env.get(f"{prefix}{variable}") != value:
-            refuse(f"{name} sets {prefix}{variable}={env.get(f'{prefix}{variable}')!r}, not {value!r}")
+    if env.get(f"{prefix}ACCESS_AUTHORITY") != "spicedb":
+        refuse(f"{name} sets {prefix}ACCESS_AUTHORITY={env.get(f'{prefix}ACCESS_AUTHORITY')!r}, not 'spicedb', and unset Keto is the authority")
+    if f"{prefix}ACCESS_SHADOW" in env:
+        refuse(f"{name} sets {prefix}ACCESS_SHADOW={env[f'{prefix}ACCESS_SHADOW']!r}, so it writes or asks a shadow beside SpiceDB")
     for unset in ("SPICEDB_TIMEOUT_MS", "KETO_TIMEOUT_MS"):
         if f"{prefix}{unset}" in env:
             refuse(f"{name} sets {prefix}{unset}, so its calls are not bounded by chuggy's default")
-    for keto in ("KETO_READ_URL", "KETO_WRITE_URL") if name in KETO_WRITERS else ("KETO_READ_URL",):
-        if not env.get(f"{prefix}{keto}"):
-            refuse(f"{name} sets no {prefix}{keto}, which its Keto shadow is composed with")
     endpoint = env.get(f"{prefix}SPICEDB_ENDPOINT") or ""
     published = ((services.get(server) or {}).get("spec", {}).get("ports") or [{}])[0].get("port")
     target = urlsplit(f"//{endpoint}")
@@ -1023,5 +1018,5 @@ if failures:
 print(
     f"spicedb: {len(pods)} workloads in {NAMESPACE}, {connections} connections, "
     f"{WRITE}:{GRPC} from {len(CALLERS[WRITE])} callers and {READ}:{GRPC} from {len(CALLERS[READ])}, "
-    f"{len(SHADOWS)} processes with SpiceDB the authority and Keto the shadow, and the site reading, held"
+    f"{len(AUTHORITY_OF)} processes with SpiceDB the authority and no shadow, and the site reading, held"
 )
