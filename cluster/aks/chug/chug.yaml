@@ -100,7 +100,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/chug/server:5a595941757e4f0132bf9dcc5b6f98d8e88bb2d0
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:1b268d3f99cfbd56cb887ac19cdd8c9d7a83d937
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/chug/server.json]
           resources:
@@ -118,7 +118,7 @@ spec:
             - { name: home, mountPath: /home/node }
       containers:
         - name: chug
-          image: ${REGISTRY_LOGIN_SERVER}/chug/server:5a595941757e4f0132bf9dcc5b6f98d8e88bb2d0
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:1b268d3f99cfbd56cb887ac19cdd8c9d7a83d937
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/chug/server.json]
           ports:
