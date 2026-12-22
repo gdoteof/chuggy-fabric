@@ -614,6 +614,10 @@
         # own grant and identity, and nothing reporting to app.chug.gy.
         aks-chug-build = import ./tests/aks-chug-build.nix { inherit pkgs; };
 
+        # And the release that build ends with, its script run over this
+        # tree: the three layers as they are here, at the image it built.
+        aks-chug-release = import ./tests/aks-chug-release.nix { inherit pkgs; };
+
         # And the orchestrator itself: its image the build's, its
         # configuration its Secret's file alone, no API token, its disk
         # retained, no metadata egress, and its two hosts alone served, by

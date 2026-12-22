@@ -4,7 +4,7 @@
 # federates with this account alone, to the shared registry under `chug/`
 # and nowhere else. The namespace holds nothing else: no RoleBinding names a subject
 # here, and neither account mounts an API token, so a build, which runs the
-# code of the commit it was given, can push its image and do nothing more.
+# code of the commit it was given, can push its image and its release and do nothing more.
 #
 # WHERE A POD MAY GO is `chuggy-build`'s rule (../build-system/platform.yaml):
 # the cluster's DNS; TCP 443 at every public address, which is GitHub's SSH

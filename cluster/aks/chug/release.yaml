@@ -1,0 +1,20 @@
+# The orchestrator's releases: the artifacts the `chug-build` layer's
+# `build-chug` pushes, one a build (../chug-build/release.sh). Of the tags that
+# are semantic versions it takes the highest, and each release's is the clock.
+#
+# It signs in as the kubelet's identity, which infra/azure/registry.tf lets
+# read every repository, as `chuggy-release` does
+# (../chuggy-apps/release-source.yaml). Until the first release it holds
+# nothing and reports so, and this layer does not wait for it.
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: chug-release
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: oci://${REGISTRY_LOGIN_SERVER}/chug/release
+  provider: azure
+  ref:
+    semver: "*"

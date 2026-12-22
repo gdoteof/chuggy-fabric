@@ -17,6 +17,11 @@ NO TOKEN WHERE THE COMMIT'S CODE RUNS. The Task signs in by workload identity,
 and its `skip-containers` names exactly `fetch` and `build`, which mount
 neither `registry` nor any Secret but the key above.
 
+THE LAST TWO STEPS READ NOTHING A CODE STEP WROTE. `tags` and `release` mount
+the scripts, the credential's volume and, `release` alone, the three layers'
+manifests, and pass on nothing through /workspace; `release` takes the digest
+from the Task's result, which `tag` wrote.
+
 ONE PLATFORM, linux/arm64. The build script builds that platform alone, on
 aarch64 alone, and gives the Dockerfile no build argument; the push and the tag are of arm64; the run places its pod on
 the arm64 builder pool and tolerates its taint.
@@ -25,8 +30,8 @@ DOCKER HUB THROUGH THE MIRROR. `build` gives BuildKit the shared
 buildkitd.toml, which the scripts it mounts hold.
 
 ITS OWN IDENTITY AND GRANT, AND NOTHING OF app.chug.gy. The login signs in to
-REGISTRY_LOGIN_SERVER, and the push and the tag write `chug/server` there and
-nothing else; `builder` is annotated with
+REGISTRY_LOGIN_SERVER, the push and the tag write `chug/server` there, and the
+release `chug/release`, whose tags the step before it lists; `builder` is annotated with
 CHUG_BUILDER_CLIENT_ID, which chug.tf federates with `chug-build/builder`
 alone and grants Container Registry Repository Writer on the repositories
 under `chug/` alone, by name and not through registry-pushes.json, whose
@@ -75,6 +80,24 @@ SSH = (
 )
 URL = "ssh://git@ssh.github.com:443/chuggy-ai/chuggy.git"
 CODE = {"fetch", "build"}
+SCRIPTS = {"name": "scripts", "mountPath": "/scripts", "readOnly": True}
+MANIFESTS = {"name": "manifests", "mountPath": "/manifests", "readOnly": True}
+REGISTRY = {"name": "registry", "mountPath": "/registry"}
+RELEASE = "${REGISTRY_LOGIN_SERVER}/chug/release"
+RELEASED = {
+    "tags": (["/bin/sh", "/scripts/image.sh", "tags"], [SCRIPTS, REGISTRY], {
+        "IMAGE": RELEASE, "TAGS": "/registry/tags", "HOME": "/registry", "DOCKER_CONFIG": "/registry/.docker",
+    }),
+    "release": (
+        ["/bin/sh", "/scripts/release.sh"],
+        [SCRIPTS, MANIFESTS, REGISTRY],
+        {
+            "RELEASE": RELEASE, "TAGS": "/registry/tags", "WORK": "/registry/release", "MANIFESTS": "/manifests",
+            "DIGEST_FILE": "$(results.digest.path)", "COMMIT": "$(params.commit)",
+            "TMPDIR": "/registry", "DOCKER_CONFIG": "/registry/.docker", "RESULT_VERSION": "$(results.release.path)",
+        },
+    ),
+}
 IMAGE = "${REGISTRY_LOGIN_SERVER}/chug/server"
 SHARED = ("app.chug.gy", "BUILD_PUSH_CLIENT_ID", "RELEASE_PUBLISH_CLIENT_ID")
 BUILDER = {"chuggy.dev/node-role": "builder", "kubernetes.io/os": "linux", "kubernetes.io/arch": "arm64"}
@@ -161,6 +184,18 @@ for step_name, platform in (("push", ("PLATFORM", "arm64")), ("tag", ("PLATFORMS
         refuse(f"{step_name} writes {env.get(step_name, {}).get('IMAGE')!r}, not {IMAGE}")
     if env.get(step_name, {}).get(platform[0]) != platform[1]:
         refuse(f"{step_name}'s {platform[0]} is {env.get(step_name, {}).get(platform[0])!r}, not arm64 alone")
+
+if [s["name"] for s in spec["steps"]] != ["login", "fetch", "build", "push", "tag", *RELEASED]:
+    refuse(f"{TASK}'s steps are {[s['name'] for s in spec['steps']]}: a release follows its image's tag")
+for step_name, (command, mounts, wanted) in RELEASED.items():
+    step = steps.get(step_name) or {}
+    if step.get("command") != command or step.get("volumeMounts") != mounts:
+        refuse(f"{step_name} runs {step.get('command')} with {step.get('volumeMounts')}, not {command} with {mounts}")
+    held = env.get(step_name, {})
+    if not wanted.items() <= held.items() or any("/workspace" in str(value) for value in held.values()):
+        refuse(f"{step_name}'s environment is {held}, not {wanted} and nothing of /workspace")
+    if (step.get("securityContext") or {}).get("runAsUser") != 1000:
+        refuse(f"{step_name} does not run as 1000, the one user that reads the registry's credential")
 
 scripts = next((d for d in documents if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "chug-build-scripts"), None)
 build = ((scripts or {}).get("data") or {}).get("build.sh", "")
