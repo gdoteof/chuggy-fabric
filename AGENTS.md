@@ -39,6 +39,10 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
   image digests, the source-commit annotation and the migrate Job's name over a
   copy; one written in git is replaced without a word, and `.chug/tasks/ci.sh`
   refuses it.
+- `cluster/aks/chug-migrate`, `cluster/aks/chug-effects` and
+  `cluster/aks/chug-api` are exceptions too: Flux applies them from the release
+  `chug-build` publishes, so a change there deploys with the next build a
+  person starts. The image commit each carries is written over by the release.
 - Credentials remain outside Git. Commit references, projections, and delivery
   mechanisms, but never private keys or token values.
 

@@ -10,9 +10,11 @@ its house rules bind an author as much as a reviewer.
 
 `main` is live: Flux applies `cluster/` from it, so what you write is deployed
 once it lands. `cluster/chuggy-migrate` and `cluster/chuggy` are the exception,
-and deploy with the next release. This job has no cluster access and needs none. Do not rebuild or
-switch a host, reconcile Flux, apply manifests, restart infrastructure, reset
-data or deploy.
+and deploy with the next release; so are `cluster/aks/chug-migrate`,
+`cluster/aks/chug-effects` and `cluster/aks/chug-api`, which deploy with the
+next `chug-build` release. This job has no cluster access and needs none. Do
+not rebuild or switch a host, reconcile Flux, apply manifests, restart
+infrastructure, reset data or deploy.
 
 Read the code you are about to change before you change it, change the least
 that satisfies the ticket, and add focused coverage under `tests/` where the
