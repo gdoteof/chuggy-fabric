@@ -1483,6 +1483,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/spicedb-serve/      SpiceDB, read-write and read-only, after
                                     its migration
     cluster/aks/chuggy-git/         chuggy's own git service
+    cluster/aks/chuggy-hosting/     the Hosting API, let nothing in
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1671,6 +1672,9 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 | `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
 | `chug-server-config` | `chug` | `chug-server` | `config` |
+| `chuggy-hosting-api-cloudflare-api-token` | `chuggy-hosting` | `chuggy-hosting-api` | `cloudflare-api-token` |
+| `chuggy-hosting-api-operator-token` | `chuggy-hosting` | `chuggy-hosting-api` | `operator-token` |
+| `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1798,6 +1802,17 @@ key's comment `chug-build` and its title `chug-build <date>`:
 
 It is declared, with no value, in `infra/azure/chug.tf`, as the server's own
 secrets are.
+
+The Hosting API's three rows are new, and not gtr's
+([The Hosting API](#the-hosting-api)). `chuggy-hosting-api-cloudflare-api-token`
+is `infra/cloudflare`'s, which makes the token and writes it into the vault
+(`hosting-api.tf`). The other two, the operator's token and
+`chuggy_hosting_owner`'s password, from which the ExternalSecret composes
+`database-url`, are generated into the vault, never printed and without a
+newline:
+
+    openssl rand -hex 32 | tr -d '\n' | az keyvault secret set --vault-name chuggy-production-kv --name chuggy-hosting-api-operator-token --file /dev/stdin --output none
+    openssl rand -hex 32 | tr -d '\n' | az keyvault secret set --vault-name chuggy-production-kv --name chuggy-hosting-api-password --file /dev/stdin --output none
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -3193,6 +3208,32 @@ shows it in Prometheus, which is
 [found by looking](#alerts-evaluate-and-go-nowhere). A run missed altogether
 sends no record of that day; the next run's counts still show a dip in it.
 `tests/spend-check.py` runs the check over responses in the API's shape.
+
+### The Hosting API
+
+chuggy-ai/chuggy-hosting's `services/api`, which deploys and runs apps on the
+hosting Cloudflare account, runs as the layer `chuggy-hosting`
+(`cluster/aks/chuggy-hosting/api.yaml`): one pod, at
+`chuggy-hosting/api:b763afa83499cbfad71020f4eaba756792e710ff` by that tag and
+its digest, built from `runs/build-chuggy-hosting-run.yaml`. Its records are
+the database `chuggy_hosting` on the Azure server, owned by the role
+`chuggy_hosting_owner`, which `chuggy-hosting-database` in `postgres-setup`
+makes as sirdocalot's is made; the API signs in as that role and migrates
+`public` before it listens. Its Cloudflare key, operator token and database
+password are the vault's ([Secrets from the Key
+Vault](#secrets-from-the-key-vault)), in `chuggy-hosting` alone.
+
+Nothing is let in: no Ingress, no route, and a NetworkPolicy that admits
+nothing. Out, it reaches the resolver, Postgres on 5432 outside the cluster's
+pod and service ranges, and 443 at public addresses, where Cloudflare's API
+is. `tests/aks-entry-point.py` holds this. An operator calls it through a
+port-forward, which NetworkPolicy does not see:
+
+    kubectl -n chuggy-hosting port-forward service/api 8080:80
+
+An app's path answers only to the operator token. The Cloudflare token admits the
+cluster's egress address alone, so a copy of it is of no use outside the
+cluster.
 
 ### Postgres backup
 

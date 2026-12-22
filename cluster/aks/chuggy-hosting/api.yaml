@@ -1,0 +1,160 @@
+# The Hosting API, chuggy-ai/chuggy-hosting's services/api, which deploys and
+# runs apps on the hosting Cloudflare account. It alone holds that account's
+# key (../secrets/chuggy-hosting.yaml).
+#
+# ITS IMAGE IS BUILT HERE (../build-system/runs/build-chuggy-hosting-run.yaml)
+# and named by its commit's tag and by digest. A new commit is a new tag and
+# digest written here.
+#
+# ITS DATABASE IS `chuggy_hosting` ON THE AZURE SERVER, made by
+# ../postgres-setup/chuggy-hosting.yaml, as `chuggy_hosting_owner`, which is
+# what the API signs in as: it migrates `public` under an advisory lock
+# before it listens, and each app's writes take that app's lock, so two pods
+# overlapping in a rolling update are safe. The URL is the Secret's, composed
+# from the vault's password (../secrets/chuggy-hosting.yaml).
+#
+# NOTHING IN: no Ingress, no route, and a policy that admits nothing. An
+# operator calls it through `kubectl port-forward`, which does not pass
+# through NetworkPolicy. Out, the resolver, 5432 outside the cluster's pod and
+# service ranges (infra/azure/aks.tf), where the Azure server is, and 443 at
+# public addresses, where Cloudflare's API is. tests/aks-entry-point.py holds
+# this.
+#
+# A drain of 330 seconds: receiving a request is bounded at 300, and SIGTERM
+# lets running requests finish. That bounds receiving one, not running one;
+# a request still running when the drain ends is cut off.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chuggy-hosting
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: chuggy-hosting
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: chuggy-hosting
+  labels: { app: api }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `node` user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-hosting/api:b763afa83499cbfad71020f4eaba756792e710ff@sha256:b2c5f87a552f4449feb647da954accac725d8f9890b72dd322a9684cb5d49bad
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - { name: HOSTING_CLOUDFLARE_ACCOUNT_ID, value: "23e9e9c884e710fafc8e16c63a083dc4" }
+            - { name: HOSTING_CLOUDFLARE_NAMESPACE, value: hosting-apps }
+            - { name: HOSTING_ROUTES_NAMESPACE_ID, value: "23ad80b88d754074b670c43c4ee89a86" }
+            - { name: HOSTING_DOMAIN, value: chuggy.dev }
+            - { name: HOSTING_OPERATOR_TOKEN_FILE, value: /var/run/chuggy/hosting/operator-token }
+            - name: HOSTING_CLOUDFLARE_API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: chuggy-hosting-api, key: cloudflare-api-token }
+            - name: HOSTING_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: chuggy-hosting-api, key: database-url }
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          # A deploy holds a bundle of up to 32 MiB in memory more than once.
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: operator-token
+              mountPath: /var/run/chuggy/hosting
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: operator-token
+          secret:
+            secretName: chuggy-hosting-api
+            defaultMode: 0444
+            items:
+              - { key: operator-token, path: operator-token }
+      terminationGracePeriodSeconds: 330
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: chuggy-hosting
+spec:
+  selector: { app: api }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-admits-nothing
+  namespace: chuggy-hosting
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+      ports:
+        - { protocol: TCP, port: 443 }

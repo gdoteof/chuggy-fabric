@@ -51,6 +51,19 @@ Recreate. Ory's generated configuration is gtr's, byte for byte, but for the
 welcome page, gtr's with the console's host made app.chug.gy, and every pod
 in `ory` runs as `default`, which mounts no token, and does not ask for one.
 
+THE HOSTING API IS LET NOTHING IN. It alone holds the hosting Cloudflare
+account's key, so `chuggy-hosting` runs exactly one pod workload, the
+Deployment `api`, whose one container, `api`, and no initContainer runs
+chuggy-hosting/api by a commit's tag and a digest. Its pod neither tolerates
+the worker pool's taint nor is placed by its role, and its namespace enforces
+`restricted`. Nothing routes to it: no Ingress is in the namespace, a policy
+selecting every pod there isolates them for ingress, and no policy there
+admits anything. Each egress rule there names its ports and its peers, and is
+one of three: 53 alone to kube-dns; TCP 443 alone to address blocks that
+except 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16; or TCP 5432 alone to
+address blocks. An operator reaches it through `kubectl port-forward`, which
+NetworkPolicy does not see.
+
 KRATOS'S COURIER IS ONE, AND ALONE HOLDS THE RELAY. Exactly one `ory`
 Deployment runs `courier watch`: one replica, replaced by Recreate, because
 two couriers send each message twice; the server's image at its digest, on
@@ -1424,6 +1437,72 @@ if not git_images or any(not GIT_IMAGE.fullmatch(image or "") for image in git_i
 for line in (AKS / "chuggy-git" / "Dockerfile").read_text().splitlines():
     if line.upper().startswith("FROM ") and not re.search(r"@sha256:[0-9a-f]{64}(\s|$)", line):
         refuse(f"chuggy-git's Dockerfile builds on {line[5:].strip()}, not a digest")
+
+# The Hosting API holds the hosting account's key, so it is let nothing in.
+HOSTING = "chuggy-hosting"
+POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
+hosting_workloads = sorted(
+    name(d) for d in everything if d.get("kind") in POD_KINDS and d["metadata"].get("namespace") == HOSTING
+)
+if hosting_workloads != [f"Deployment {HOSTING}/api"]:
+    refuse(f"{HOSTING} runs {hosting_workloads}, not the Deployment api alone")
+hosting = pod_spec(one("Deployment", HOSTING, "api"))
+hosting_containers = [c.get("name") for c in hosting.get("containers") or []]
+if hosting_containers != ["api"]:
+    refuse(f"{HOSTING}'s api runs the containers {hosting_containers}, not api alone")
+if hosting.get("initContainers"):
+    refuse(f"{HOSTING}'s api runs the initContainers {[c.get('name') for c in hosting['initContainers']]}")
+HOSTING_IMAGE = re.compile(r"\$\{REGISTRY_LOGIN_SERVER\}/chuggy-hosting/api:[0-9a-f]{40}@sha256:[0-9a-f]{64}")
+for container in (hosting.get("containers") or []) + (hosting.get("initContainers") or []):
+    if not HOSTING_IMAGE.fullmatch(str(container.get("image"))):
+        refuse(f"{HOSTING}'s {container.get('name')} runs {container.get('image')}, not chuggy-hosting/api by tag and digest")
+for toleration in hosting.get("tolerations") or []:
+    if toleration.get("key") in (WORKER_ROLE, None):
+        refuse(f"{HOSTING}'s pod tolerates {toleration}, which admits it to the worker pool")
+if WORKER_ROLE in json.dumps({k: hosting.get(k) for k in ("nodeSelector", "affinity", "nodeName")}):
+    refuse(f"{HOSTING}'s pod is placed by {WORKER_ROLE}, the worker pool's")
+hosting_enforces = dig(one("Namespace", None, HOSTING), "metadata", "labels", "pod-security.kubernetes.io/enforce")
+if hosting_enforces != "restricted":
+    refuse(f"{HOSTING} enforces {hosting_enforces!r}, not the restricted pod security standard")
+for ingress in (d for d in everything if d.get("kind") == "Ingress" and d["metadata"].get("namespace") == HOSTING):
+    refuse(f"{name(ingress)} routes into {HOSTING}")
+hosting_policies = [
+    d for d in everything if d.get("kind") == "NetworkPolicy" and d["metadata"].get("namespace") == HOSTING
+]
+if not any(
+    (d.get("spec") or {}).get("podSelector") == {} and "Ingress" in ((d.get("spec") or {}).get("policyTypes") or [])
+    for d in hosting_policies
+):
+    refuse(f"no NetworkPolicy in {HOSTING} isolates every pod there for ingress")
+PRIVATE = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+KUBE_DNS = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
+
+
+def egress_allowed(rule):
+    ports, peers = rule.get("ports") or [], rule.get("to") or []
+    if not ports or not peers:
+        return False
+    only = lambda port, protocols: all(
+        p.get("port") == port and "endPort" not in p and p.get("protocol", "TCP") in protocols for p in ports
+    )
+    if only(53, {"UDP", "TCP"}) and all(peer == KUBE_DNS for peer in peers):
+        return True
+    blocks = all(set(peer) == {"ipBlock"} for peer in peers)
+    if only(443, {"TCP"}) and blocks and all(PRIVATE <= set(peer["ipBlock"].get("except") or []) for peer in peers):
+        return True
+    return only(5432, {"TCP"}) and blocks
+
+
+for policy in hosting_policies:
+    spec = policy.get("spec") or {}
+    for rule in spec.get("ingress") or []:
+        refuse(f"{name(policy)} admits {rule}")
+    for rule in spec.get("egress") or []:
+        if not egress_allowed(rule):
+            refuse(f"{name(policy)} lets out {rule}, which is not 53 to kube-dns, 443 to public addresses or 5432")
 
 # --- the components over directories gtr applies ----------------------------
 

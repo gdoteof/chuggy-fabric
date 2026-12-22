@@ -19,6 +19,7 @@ resources:
   - chug-gy.yaml
   - chuggy-apps.yaml
   - chuggy-git.yaml
+  - chuggy-hosting.yaml
   - chuggy-migrate.yaml
   - chuggy.yaml
   - external-secrets.yaml
