@@ -1,10 +1,10 @@
 # The Hosting API's token (cluster/aks/chuggy-hosting), with which it deploys
 # and runs apps on this account: Workers Scripts Write, which covers the
-# dispatch namespace and its scripts' assets, D1, KV and Queues Write, and
-# Account Analytics Read, on the account alone, and nothing on a zone. It
-# holds no R2 permission, as no token here may (README.md), so an app that
-# declares a file store fails its deploy. It is admitted from the cluster's
-# egress address alone, so a copy is of no use outside the cluster.
+# dispatch namespace and its scripts' assets, D1, KV and Queues Write, R2
+# Storage Write, with which an app's file store is a bucket, and Account
+# Analytics Read, on the account alone, and nothing on a zone. It is admitted
+# from the cluster's egress address alone, so a copy is of no use outside the
+# cluster.
 #
 # Its value goes from here into the Key Vault, which the secrets layer maps
 # into chuggy-hosting-api; nobody reads it on the way. Rotating it is the
@@ -18,6 +18,7 @@ locals {
     "Workers KV Storage Write",
     "Queues Write",
     "Account Analytics Read",
+    "Workers R2 Storage Write",
   ]
 }
 resource "cloudflare_account_token" "hosting_api" {
