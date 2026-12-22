@@ -43,7 +43,8 @@ and each is held:
   README's row names, and nothing else: no write, no other key.
 - `infra/azure/registry.tf` uses that file as the front's only entry, maps
   `read` to Container Registry Repository Reader and `write` to Writer, and
-  makes every grant through one local and one role assignment, held whole as
+  makes every grant to the workload identities (the build system's and the
+  front's) through one local and one role assignment, held whole as
   `terraform fmt` writes them: their condition, their principal, and the
   precondition that stops a plan granting the front more than that file's
   reads. A grant built any other way (an expression, a second entry, a role
@@ -153,8 +154,8 @@ if set(granted) != REPOSITORIES:
 if "registry-front" in json.loads((root / "infra/azure/registry-pushes.json").read_text()):
     refuse("infra/azure/registry-pushes.json has an entry for the front, beside registry-front.json")
 
-# Every grant, the front's among them, is made by this local and this
-# resource, held whole: which identity gets which role on which repositories,
+# Every grant to the workload identities, the front's among them, is made by
+# this local and this resource, held whole: which identity gets which role on which repositories,
 # by whole name or by prefix, under which condition, and the preconditions
 # that stop a plan granting the front more than registry-front.json's reads.
 # A change to either is a change to this test.

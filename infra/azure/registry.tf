@@ -66,6 +66,9 @@ resource "azurerm_role_assignment" "kubelet_acr_pull" {
 # this file. Its descriptions name this file as their source because they
 # did before the grant moved, and a role assignment's description cannot
 # change in place.
+#
+# Beside these, chug.tf's `chug_registry_push` grants the orchestrator's own
+# builder `chug/`.
 locals {
   registry_pushes = jsondecode(file("${path.module}/registry-pushes.json"))
   registry_front  = jsondecode(file("${path.module}/registry-front.json"))
