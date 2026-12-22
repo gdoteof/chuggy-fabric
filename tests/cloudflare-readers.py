@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Refuse a Cloudflare reader that could write or reach a zone, an account
-without one, and any token under infra/cloudflare that may write tokens.
+"""Refuse a Cloudflare reader that could write, or reach more than its
+provider does, a provider without one, and any token under infra/cloudflare
+that may write tokens.
 
     cloudflare-readers.py <repository root>
 
 The nightly drift check plans infra/cloudflare with the readers in place of
-the token administrators. It reads the Terraform there, as `terraform fmt`
-writes it, and never runs it.
+the token administrators and the zones' tokens. It reads the Terraform
+there, as `terraform fmt` writes it, and never runs it.
 
 READING. Each .tf file is read by a lexer. A string runs from its quote to
 the one closing it; `${...}` or `%{...}` in it is code, which may hold strings
@@ -16,19 +17,21 @@ open. Blocks and their `name = value` entries are matched by their brackets
 outside strings and comments. A value is compared as text, comments dropped
 and each run of whitespace made one space.
 
-EVERY ACCOUNT HAS ITS READER. Each `provider "cloudflare"` that signs in as
-a token administrator names its environment: `CLOUDFLARE_API_TOKEN` when it
-has no `api_token`, `TF_VAR_<v>` for `api_token = var.<v>` where `<v>` ends
-`_token_admin`. A provider with any other `api_token = var.<v>` is not an
-administrator and is outside this rule; any other `api_token` is a finding,
-as is one environment name read by two providers.
+EVERY PROVIDER HAS ITS READER. Each `provider "cloudflare"` names its
+environment: `CLOUDFLARE_API_TOKEN` when it has no `api_token`, `TF_VAR_<v>`
+for `api_token = var.<v>`. It signs in as a token administrator with no
+`api_token` or a `<v>` ending `_token_admin`, and with a zone's token for a
+`<v>` ending `_token`; any other `<v>` or `api_token` is a finding, as is one
+environment name read by two providers.
 `azurerm_key_vault_secret.readers` is declared once, named
 `cloudflare-token-readers`, its value a `jsonencode` of exactly those names,
 each `= cloudflare_account_token.<x>.value`, no name and no `<x>` twice; each
-`<x>` is declared and made through the provider its name is read by.
+`<x>` is declared. An administrator's reader is made through the provider its
+name is read by; a zone's through an administrator's provider.
 
-EVERY READER ONLY READS. Each reader has `account_id = local.<p>account_id`
-and its `policies` are, as text, one entry:
+EVERY READER ONLY READS. Each reader has the `account_id` of the
+administrator it is made through, `local.<p>account_id`. An administrator's
+reader's `policies` are, as text, one entry:
 
     [{ effect = "allow"
        permission_groups = [for name in local.reader_permissions :
@@ -36,10 +39,18 @@ and its `policies` are, as text, one entry:
        resources = jsonencode({ "com.cloudflare.api.account.${local.<p>account_id}" = "*" }) }]
 
 where `<p>` is empty for the default provider and `<alias>_` for an alias. So
-no second policy, no deny and no zone. Its `condition` is the egress address
-alone: `request_ip = { in = ["${data.azurerm_public_ip.egress.ip_address}/32"] }`.
-`local.reader_permissions` is declared once, a list of plain strings each
-ending ` Read`.
+no second policy, no deny and no zone. A zone's reader's are one entry:
+
+    [{ effect = "allow"
+       permission_groups = [for name in local.zone_reader_permissions :
+         { id = local.<p>permission_groups["com.cloudflare.api.account.zone/${name}"] }]
+       resources = jsonencode({ "com.cloudflare.api.account.zone.${var.<p>zones["<zone>"]}" = "*" }) }]
+
+where `<zone>` is a zone's name, quoted: so one zone, never every zone of the
+account. Each reader's `condition` is the egress address alone:
+`request_ip = { in = ["${data.azurerm_public_ip.egress.ip_address}/32"] }`.
+`local.reader_permissions` and `local.zone_reader_permissions` are each
+declared once, a list of plain strings each ending ` Read`.
 
 NO TOKEN WHOSE VALUE STATE HOLDS WRITES TOKENS. No string in any .tf here,
 a template's included, names `API Tokens Write` or `API Tokens Edit`, and
@@ -47,11 +58,11 @@ none that holds a template names `API Tokens`, which this cannot resolve.
 
 WHAT IT CANNOT SEE: that a group of a name it reads exists, does what its
 name says, and lets the reader refresh everything a plan here refreshes
-through its account's administrator.
-That is the plan's to show.
+through its account's administrator, nor that a zone's reader reads the zone
+its provider writes. That is the plan's to show.
 
-THE CASES, (a) to (m), each on a copy of the layer, after the tree, each
-refused with the finding named or passing as given in CASES. A case whose
+THE CASES, (a) to (t), each on a copy of the layer, after the tree, each
+refused with the finding named in CASES. A case whose
 text is not found in the copy fails.
 
 Exit 0 clean, 1 on a finding.
@@ -68,6 +79,8 @@ SECRET_NAME = "cloudflare-token-readers"
 WRITES_TOKENS = re.compile(r"API Tokens (?:Write|Edit)\b")
 OPENERS = {"{": "}", "[": "]", "(": ")"}
 EGRESS = 'request_ip = { in = ["${data.azurerm_public_ip.egress.ip_address}/32"] }'
+PERMISSION_LISTS = ("reader_permissions", "zone_reader_permissions")
+ZONE_NAME = '"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+"'
 
 
 def policies(prefix):
@@ -78,6 +91,18 @@ def policies(prefix):
           "com.cloudflare.api.account.${{local.{prefix}account_id}}" = "*"
         }})
       }}]'''.split())
+
+
+def zone_policies(prefix):
+    """A zone reader's policies as a pattern, `<zone>` any quoted zone name."""
+    text = " ".join(f'''[{{
+        effect = "allow"
+        permission_groups = [for name in local.zone_reader_permissions : {{ id = local.{prefix}permission_groups["com.cloudflare.api.account.zone/${{name}}"] }}]
+        resources = jsonencode({{
+          "com.cloudflare.api.account.zone.${{var.{prefix}zones[<zone>]}}" = "*"
+        }})
+      }}]'''.split())
+    return re.compile(re.escape(text).replace(re.escape("<zone>"), ZONE_NAME))
 
 
 class Unreadable(Exception):
@@ -275,7 +300,7 @@ def check(root):
         except Unreadable as error:
             findings.append(str(error))
 
-    administrators = {}  # environment name -> (provider, prefix)
+    providers = {}  # environment name -> (provider, prefix, administrator or not)
     tokens = {}  # block -> (file, own)
     secrets = []
     permissions = []
@@ -292,20 +317,20 @@ def check(root):
                     alias = value.strip('"')
                 where = f"cloudflare.{alias}" if alias else "cloudflare"
                 if "api_token" not in own:
-                    environment = "CLOUDFLARE_API_TOKEN"
+                    environment, administrator = "CLOUDFLARE_API_TOKEN", True
                 else:
                     value = file.text(own["api_token"])
                     variable = re.fullmatch(r"var\.([a-z][a-z0-9_]*)", value)
-                    if not variable:
-                        findings.append(f"{file.name}: provider {where} signs in with `{value}`, not one variable")
-                        continue
-                    if not variable.group(1).endswith("_token_admin"):
+                    if not variable or not variable.group(1).endswith(("_token_admin", "_token")):
+                        findings.append(f"{file.name}: provider {where} signs in with {value}, "
+                                        "neither a token administrator's nor a zone's token")
                         continue
                     environment = f"TF_VAR_{variable.group(1)}"
-                if environment in administrators:
+                    administrator = variable.group(1).endswith("_token_admin")
+                if environment in providers:
                     findings.append(f"{file.name}: {environment} is read by two providers")
                     continue
-                administrators[environment] = (where, f"{alias}_" if alias else "")
+                providers[environment] = (where, f"{alias}_" if alias else "", administrator)
             elif kind == "resource" and labels[:1] == ["cloudflare_account_token"] and len(labels) == 2:
                 if labels[1] in tokens:
                     findings.append(f"{file.name}: cloudflare_account_token.{labels[1]} is declared twice")
@@ -314,32 +339,36 @@ def check(root):
                 secrets.append((file, file.attributes(open_, close, findings)))
             elif kind == "locals":
                 own = file.attributes(open_, close, findings)
-                if "reader_permissions" in own:
-                    permissions.append((file, own["reader_permissions"]))
+                for local in PERMISSION_LISTS:
+                    if local in own:
+                        permissions.append((local, file, own[local]))
 
+    administrators = {where: prefix for where, prefix, administrator in providers.values() if administrator}
     if not administrators:
         findings.append("no cloudflare provider signs in as a token administrator")
 
     # The permissions every reader holds: plain names, each a Read.
-    if len(permissions) != 1:
-        findings.append(f"local.reader_permissions is declared {len(permissions)} times, not once")
-    for file, (first, last) in permissions:
+    for local in PERMISSION_LISTS:
+        count = sum(1 for name, _, _ in permissions if name == local)
+        if count != 1:
+            findings.append(f"local.{local} is declared {count} times, not once")
+    for local, file, (first, last) in permissions:
         value = file.top[first:last]
         inner = [t for t in value[1:-1] if t.kind != "newline"]
         if not (value and value[0].is_("punct", "[") and value[-1].is_("punct", "]")):
-            findings.append(f"{file.name}: local.reader_permissions is not a list")
+            findings.append(f"{file.name}: local.{local} is not a list")
             continue
         names = inner[0::2]
         commas = inner[1::2]
         if not names or any(t.kind != "string" or t.template for t in names) or any(
                 not t.is_("punct", ",") for t in commas):
-            findings.append(f"{file.name}: local.reader_permissions is not a list of plain strings")
+            findings.append(f"{file.name}: local.{local} is not a list of plain strings")
             continue
         for t in names:
             if not t.text.endswith(" Read"):
-                findings.append(f"{file.name}: local.reader_permissions holds {t.text!r}, which is not a Read")
+                findings.append(f"{file.name}: local.{local} holds {t.text!r}, which is not a Read")
         if any(t.depth for t in file.tokens if value[0].start <= t.start < value[-1].end):
-            findings.append(f"{file.name}: local.reader_permissions holds a template")
+            findings.append(f"{file.name}: local.{local} holds a template")
 
     # The secret, and through it the readers.
     readers = {}
@@ -378,27 +407,35 @@ def check(root):
                 findings.append(f"{where} gives cloudflare_account_token.{block} twice")
             readers[key] = (block, where)
 
-    for key in sorted(set(administrators) - set(readers)):
-        findings.append(f"provider {administrators[key][0]} reads {key}, and the secret {SECRET_NAME} has no reader for it")
-    for key in sorted(set(readers) - set(administrators)):
-        findings.append(f"{readers[key][1]} names {key}, which no token administrator's provider reads")
+    for key in sorted(set(providers) - set(readers)):
+        findings.append(f"provider {providers[key][0]} reads {key}, and the secret {SECRET_NAME} has no reader for it")
+    for key in sorted(set(readers) - set(providers)):
+        findings.append(f"{readers[key][1]} names {key}, which no cloudflare provider reads")
 
-    for key in sorted(set(readers) & set(administrators)):
+    for key in sorted(set(readers) & set(providers)):
         block, _ = readers[key]
-        provider, prefix = administrators[key]
+        provider, prefix, administrator = providers[key]
         if block not in tokens:
             findings.append(f"cloudflare_account_token.{block}, {key}'s reader, is not declared")
             continue
         file, own = tokens[block]
         where = f"{file.name}: cloudflare_account_token.{block}"
-        if provider_of(file, own) != provider:
-            findings.append(f"{where} is made through {provider_of(file, own)}, not {provider}, which reads {key}")
-        if file.text(own.get("account_id", (0, 0))) != f"local.{prefix}account_id":
-            findings.append(f"{where}'s account_id is not local.{prefix}account_id")
-        if file.text(own.get("policies", (0, 0))) != policies(prefix):
-            findings.append(f"{where}'s policies are not one allow of local.reader_permissions on its own account")
+        made = provider_of(file, own)
         if file.text(own.get("condition", (0, 0))) != "{ " + EGRESS + " }":
             findings.append(f"{where}'s condition is not the cluster's egress address alone")
+        if administrator and made != provider:
+            findings.append(f"{where} is made through {made}, not {provider}, which reads {key}")
+            continue
+        if not administrator and made not in administrators:
+            findings.append(f"{where}, {provider}'s reader, is made through {made}, not a token administrator's provider")
+            continue
+        prefix = administrators[made]
+        if file.text(own.get("account_id", (0, 0))) != f"local.{prefix}account_id":
+            findings.append(f"{where}'s account_id is not local.{prefix}account_id")
+        if administrator and file.text(own.get("policies", (0, 0))) != policies(prefix):
+            findings.append(f"{where}'s policies are not one allow of local.reader_permissions on its own account")
+        if not administrator and not zone_policies(prefix).fullmatch(file.text(own.get("policies", (0, 0)))):
+            findings.append(f"{where}'s policies are not one allow of local.zone_reader_permissions on one zone")
 
     # No token here may write tokens.
     for file in files:
@@ -417,6 +454,7 @@ READER_HEAD = '''resource "cloudflare_account_token" "reader_{0}" {{
   provider   = cloudflare.{0}
   account_id = local.{0}_account_id
 '''
+READER_HEAD_DNS = 'resource "cloudflare_account_token" "reader_company_dns" {'
 EGRESS_IN = '''      in = ["${data.azurerm_public_ip.egress.ip_address}/32"]
 '''
 POLICY_COMPANY = '''    resources = jsonencode({
@@ -487,10 +525,35 @@ CASES = [
      swap("  account_id = local.company_account_id\n", "  account_id = local.account_id\n",
           READER_HEAD.format("company")),
      "reader_company's account_id is not local.company_account_id"),
-    ("(m) a non-administrator provider with no reader", "providers.tf",
+    ("(m) a zone's provider with no reader", "providers.tf",
      swap('provider "azurerm" {',
-          'provider "cloudflare" {\n  alias     = "zone_dns"\n  api_token = var.company_dns_token\n}\n\nprovider "azurerm" {'),
-     None),
+          'provider "cloudflare" {\n  alias     = "zone_dns"\n  api_token = var.zone_dns_token\n}\n\nprovider "azurerm" {'),
+     f"provider cloudflare.zone_dns reads TF_VAR_zone_dns_token, and the secret {SECRET_NAME} has no reader for it"),
+    ("(n) the secret drops TF_VAR_company_dns_token", "readers.tf",
+     swap("    TF_VAR_company_dns_token    = cloudflare_account_token.reader_company_dns.value\n", ""),
+     f"provider cloudflare.company_dns reads TF_VAR_company_dns_token, and the secret {SECRET_NAME} has no reader"),
+    ("(o) zone_reader_permissions gains DNS Write", "readers.tf",
+     swap('zone_reader_permissions = ["DNS Read"]', 'zone_reader_permissions = ["DNS Read", "DNS Write"]'),
+     "local.zone_reader_permissions holds 'DNS Write', which is not a Read"),
+    ("(p) reader_company_dns's resource is every zone of the account", "readers.tf",
+     swap('"com.cloudflare.api.account.zone.${var.company_zones["chug.gy"]}" = "*"',
+          '"com.cloudflare.api.account.${local.company_account_id}" = { "com.cloudflare.api.account.zone.*" = "*" }',
+          READER_HEAD_DNS),
+     "reader_company_dns's policies are not one allow of local.zone_reader_permissions on one zone"),
+    ("(q) reader_company_dns admitted from the operators' addresses", "readers.tf",
+     swap(EGRESS_IN, "      in = local.operator_ip_ranges\n", READER_HEAD_DNS),
+     "reader_company_dns's condition is not the cluster's egress address alone"),
+    ("(r) reader_company_dns made through cloudflare.company_dns", "readers.tf",
+     swap("  provider   = cloudflare.company\n", "  provider   = cloudflare.company_dns\n", READER_HEAD_DNS),
+     "reader_company_dns, cloudflare.company_dns's reader, is made through cloudflare.company_dns, "
+     "not a token administrator's provider"),
+    ("(s) reader_company_dns's account is the default's", "readers.tf",
+     swap("  account_id = local.company_account_id\n", "  account_id = local.account_id\n", READER_HEAD_DNS),
+     "reader_company_dns's account_id is not local.company_account_id"),
+    ("(t) company_dns signs in with var.company_dns_key", "providers.tf",
+     swap("  api_token = var.company_dns_token\n", "  api_token = var.company_dns_key\n"),
+     "provider cloudflare.company_dns signs in with var.company_dns_key, "
+     "neither a token administrator's nor a zone's token"),
 ]
 
 
@@ -525,7 +588,7 @@ def main():
         print(failure, file=sys.stderr)
     if failures:
         sys.exit(1)
-    print(f"cloudflare readers: {', '.join(readers)}, each a reader made through its own provider")
+    print(f"cloudflare readers: {', '.join(readers)}, each made through its account's token administrator")
 
 
 if __name__ == "__main__":
