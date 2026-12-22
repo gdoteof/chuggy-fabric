@@ -32,8 +32,9 @@ THE CASES:
   loopback: one record of drift.tf's columns, by the rule, with the token Entra
   gave for the ingestion scope in exchange for the pod's; the differences
   counted; a 429, a 503 and a dropped connection sent again, five times in all,
-  and a 400 once; nothing read or sent in `apply` mode; nothing sent of an input
-  it refuses; and no part of the plan printed or sent. CHECKS holds every check
+  and a 400 once; nothing read or sent in `apply` mode; the commit taken from
+  COMMIT or from the file COMMIT_FILE names, and neither, both or an absent file
+  refused; nothing sent of an input it refuses; and no part of the plan printed or sent. CHECKS holds every check
   drift.tf's alert on a silent one waits for, and may hold more, so that a new
   check is sent before it is waited for;
 - Terraform's environment: the ARM_ names from the pod's and the Task's, the
@@ -679,8 +680,9 @@ DRIFTED = {
 QUIET = {"resource_changes": UNCHANGED, "output_changes": {"same": output("no-op")}}
 
 
-def recorded(name, changes="some", plan=DRIFTED, answers=(), **env):
-    """Run record.py over what plan.sh would have left. (exit, printed)."""
+def recorded(name, changes="some", plan=DRIFTED, answers=(), commit_file=None, **env):
+    """Run record.py over what plan.sh would have left, and `commit_file` in
+    the file `commit` of the directory it runs in. (exit, printed)."""
     base = WORK / f"record-{name}"
     shutil.rmtree(base, ignore_errors=True)
     base.mkdir(parents=True)
@@ -689,6 +691,8 @@ def recorded(name, changes="some", plan=DRIFTED, answers=(), **env):
         (base / "changes").write_text(changes)
     if plan is not None:
         (base / "plan.json").write_text(plan if isinstance(plan, str) else json.dumps(plan))
+    if commit_file is not None:
+        (base / "commit").write_text(commit_file)
     environ = {
         "MODE": "plan", "CHECK": "infra/azure", "COMMIT": DRIFT_COMMIT, "WORK_DIR": str(base),
         "LOGS_INGESTION_ENDPOINT": AZURE, "DRIFT_RULE_ID": RULE, "AZURE_AUTHORITY_HOST": f"{AZURE}/",
@@ -739,6 +743,7 @@ sends("drifted", 4)
 sends("none", 0, changes="none\n", plan=QUIET)
 sends("no-ops-and-reads", 1, plan=QUIET)
 sends("cloudflare", 4, root="infra/cloudflare")
+sends("commit-file", 4, root="infra/cloudflare", COMMIT=None, COMMIT_FILE="commit", commit_file=f"{DRIFT_COMMIT}\n")
 sends("no-output-changes", 3, plan={"resource_changes": DRIFTED["resource_changes"]})
 sends("no-resource-changes", 1, plan={"output_changes": DRIFTED["output_changes"]})
 sends("429", 4, times=2, answers=[429])
@@ -765,6 +770,10 @@ for name, case in {
     "long-commit": {"COMMIT": "d" * 41},
     "uppercase-commit": {"COMMIT": "D" * 40},
     "commit-newline": {"COMMIT": "d" * 40 + "\n"},
+    "both-commits": {"COMMIT_FILE": "commit", "commit_file": DRIFT_COMMIT},
+    "no-commit-file": {"COMMIT": None, "COMMIT_FILE": "commit"},
+    "empty-commit-file": {"COMMIT": None, "COMMIT_FILE": "commit", "commit_file": ""},
+    "short-commit-file": {"COMMIT": None, "COMMIT_FILE": "commit", "commit_file": "d" * 39},
     "no-changes": {"changes": None},
     "empty-changes": {"changes": ""},
     "other-changes": {"changes": PLAN_SECRET},

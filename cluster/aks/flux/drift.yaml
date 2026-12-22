@@ -1,0 +1,26 @@
+# What cluster/aks/drift/ declares: the nightly plan of infra/cloudflare,
+# recorded as the drift check of that name, the namespace it stands in and the
+# account it signs in to Azure as.
+#
+# A LAYER OF ITS OWN, AND NOTHING DEPENDS ON IT. It waits on no layer either:
+# it reads its Cloudflare tokens from the Key Vault itself, so it needs no
+# Secret the `secrets` layer writes.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: drift
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/drift
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

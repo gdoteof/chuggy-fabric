@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Send what a plan-mode plan found to the drift table.
 
-    MODE=plan|apply CHECK=<root> COMMIT=<hash> WORK_DIR=<directory> \\
+    MODE=plan|apply CHECK=<root> COMMIT=<hash>|COMMIT_FILE=<file> WORK_DIR=<directory> \\
         LOGS_INGESTION_ENDPOINT=<address> DRIFT_RULE_ID=<id> python3 -I -B record.py
 
-The step `record` of the Task `apply-azure` runs this between `plan` and
-`approvals` (run.yaml). It sends one record to the table Drift_CL through the
+Two plans are recorded by this: infra/azure's, by the step `record` of the Task
+`apply-azure`, between `plan` and `approvals` (run.yaml), and
+infra/cloudflare's, by the container `record` of the CronJob `cloudflare-plan`
+(../drift/plan.yaml). It sends one record to the table Drift_CL through the
 Logs Ingestion API, by the rule DRIFT_RULE_ID, where Azure Monitor alerts the
 operators of a record with differences (infra/azure/drift.tf; README.md,
 "Drift"). In `apply` mode it reads and sends nothing: what an apply's plan
@@ -13,6 +15,9 @@ found is what a merge asked for, not drift.
 
 CHECK is the root plan.sh planned, one of CHECKS: the alert on a silent check
 waits for each by that name, so a record under another is heard by nobody.
+
+THE COMMIT is given as COMMIT, or as the hash in COMMIT_FILE where a step before
+this chose it (../drift/head.sh). Exactly one of the two is given.
 
 DIFFERENCES is how many resources and outputs the plan would change: 0 where
 plan.sh wrote `none`, and otherwise every entry of `resource_changes` but a
@@ -33,7 +38,8 @@ or whose connection drops are each sent again, ATTEMPTS times in all. A send
 whose answer was lost may have arrived, so a record can arrive twice.
 
 Stdlib only: the image is python's own. It signs in by workload identity, as
-`azure-applier`, which the account layer lets send by the one rule.
+`azure-applier` in the one and `cloudflare-planner` in the other, each of which
+the account layer lets send by the one rule.
 
 Exit 0 when it sent or MODE is apply; 1 for anything else.
 """
@@ -71,6 +77,20 @@ def setting(name):
     if not value:
         raise Refused(f"{name} is unset or empty")
     return value
+
+
+def planned_commit():
+    """The hash of the commit that was planned, from the one of COMMIT and
+    COMMIT_FILE that is given."""
+    commit, path = os.environ.get("COMMIT"), os.environ.get("COMMIT_FILE")
+    if bool(commit) == bool(path):
+        raise Refused(f"{'both' if commit else 'neither'} of COMMIT and COMMIT_FILE given, not one")
+    if path:
+        with open(path) as file:
+            commit = file.read().removesuffix("\n")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise Refused(f"{'COMMIT_FILE' if path else 'COMMIT'} does not give a full commit hash")
+    return commit
 
 
 def changed(entry, unchanged):
@@ -162,11 +182,10 @@ def token(scope):
 
 def record():
     """Read the plan, and send what it found; the record sent."""
-    check, commit = setting("CHECK"), setting("COMMIT")
+    check = setting("CHECK")
     if check not in CHECKS:
         raise Refused(f"CHECK is '{check}', not one of {sorted(CHECKS)}")
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise Refused(f"COMMIT is '{commit}', not a full commit hash")
+    commit = planned_commit()
     url = (
         f"{setting('LOGS_INGESTION_ENDPOINT').rstrip('/')}"
         f"/dataCollectionRules/{setting('DRIFT_RULE_ID')}/streams/{STREAM}"
