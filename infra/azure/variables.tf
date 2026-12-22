@@ -88,6 +88,12 @@ variable "spend_check_dip_alert" {
   default     = false
 }
 
+variable "drift_missing_alert" {
+  description = "Whether the alert on a silent drift check is on. Off until both nightly checks, infra/azure's and infra/cloudflare's, have sent a record: before then every night is a silent one."
+  type        = bool
+  default     = false
+}
+
 variable "log_retention_days" {
   description = "How many days the Log Analytics workspace keeps what it collects."
   type        = number

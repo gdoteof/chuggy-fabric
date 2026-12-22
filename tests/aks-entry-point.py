@@ -23,9 +23,10 @@ renders, and no `$$` may appear: a Grafana dashboard's `${datasource}` or a
 script's `${1}` reused from cluster/apps would be emptied without an error.
 
 THE SETTINGS ARE ONE LIST. settings.py's SETTINGS and the table in README.md
-under "The AKS cluster" name the same variables from the same outputs, and the
-script renders a ConfigMap of exactly those from the sample, and refuses an
-output missing, sensitive or empty, and input that is not `tofu output -json`.
+under "The AKS cluster" name the same variables from the same outputs, each
+output an `output` block of infra/azure, and the script renders a ConfigMap of
+exactly those from the sample, and refuses an output missing, sensitive or
+empty, and input that is not `tofu output -json`.
 
 NOTHING RENDERED NAMES WHAT AKS DOES NOT HAVE: an image field naming
 `registry.chuggy.internal`, which only k3s's registries.yaml resolves, or a
@@ -319,6 +320,15 @@ else:
     table = dict(re.findall(r"^\| `([A-Z][A-Z0-9_]*)` \| `([a-z0-9_]+)` \|", section.group(1), re.M))
 if table != SETTINGS:
     refuse(f"README.md's settings table is {table}, settings.py's SETTINGS is {SETTINGS}")
+
+declared = {
+    name
+    for path in sorted((ROOT / "infra" / "azure").glob("*.tf"))
+    for name in re.findall(r'^output "([^"]+)" \{', path.read_text(), re.M)
+}
+undeclared = sorted(set(SETTINGS.values()) - declared)
+if undeclared:
+    refuse(f"settings.py's SETTINGS reads outputs infra/azure does not declare: {', '.join(undeclared)}")
 
 
 def run_settings(stdin):
