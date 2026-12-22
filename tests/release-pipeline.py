@@ -1651,6 +1651,7 @@ AKS_SECRETS = {
     ("chuggy-publish", "publish-worker-contract"): (CONTRACT_SECRET, "release"),
     ("chuggy-publish", "publish-runner-release"): (RUNNER_SECRET, "release"),
     ("chuggy-build", "build-half-chuggy-hosting"): ("chuggy-hosting-source", "fetch"),
+    ("chuggy-build", "build-half-identity"): ("identity-source", "fetch"),
 }
 # What every image there is built and published as.
 AKS_PLATFORMS = "amd64 arm64"

@@ -1667,6 +1667,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `spicedb-write-key` | `spicedb`, `chuggy` | `spicedb-write` | `key` |
 | `spicedb-read-key` | `spicedb`, `chuggy`, `chug-gy` | `spicedb-read` | `key` |
 | `chuggy-hosting-source-identity` | `chuggy-build` | `chuggy-hosting-source` | `identity` |
+| `identity-source-identity` | `chuggy-build` | `identity-source` | `identity` |
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 | `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
 | `chug-server-config` | `chug` | `chug-server` | `config` |
@@ -1760,14 +1761,18 @@ printed and never left in a file:
 
 As with every row, the vault's secret exists before `infra/azure` is applied.
 
-`chuggy-hosting-source-identity` is new, and not gtr's: the private half of a
-read-only deploy key on chuggy-ai/chuggy-hosting, with which a build in
-`chuggy-build` fetches that repository ([The build
-system](#the-build-system)); its ExternalSecret adds GitHub's host keys as
-`known_hosts`. Its value is a whole OpenSSH private key, which keeps its final
-newline, so it is never loaded through `vault()`: ssh refuses a key without
-it. It is generated in the command that loads it and registers its public
-half, so it is never printed, and its directory is removed after:
+`chuggy-hosting-source-identity` and `identity-source-identity` are new, and
+not gtr's: each the private half of a read-only deploy key on one private
+repository, chuggy-ai/chuggy-hosting and chuggy-ai/identity, with which a
+build in `chuggy-build` fetches that repository ([The build
+system](#the-build-system)); each one's ExternalSecret adds GitHub's host keys
+as `known_hosts`. Its value is a whole OpenSSH private key, which keeps its
+final newline, so it is never loaded through `vault()`: ssh refuses a key
+without it. It is generated in the command that loads it and registers its
+public half, so it is never printed, and its directory is removed after. The
+key's comment and title are `chuggy-build` for chuggy-hosting's, as below,
+and `identity-build` for identity's, whose command names
+`identity-source-identity` and `repos/chuggy-ai/identity/keys` instead:
 
     d=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C chuggy-build -f "$d/identity" &&
       az keyvault secret set --vault-name chuggy-production-kv --name chuggy-hosting-source-identity --file "$d/identity" --output none &&
@@ -1952,7 +1957,7 @@ its most exposed pod.
 | Compromised | On AKS | On gtr |
 |---|---|---|
 | the minter, or `github-app-token-minter` | both App keys: whatever the portal App and the admit App may do where they are installed, `main` included where the rulesets admit the portal App; and the four Secrets, written | root on the host, which holds every App key, the worker's too, and the cluster |
-| a build pod, or `chuggy-build` | no App key and no token; `chuggy-hosting-source`, a read-only deploy key on chuggy-ai/chuggy-hosting, a read of one repository | the three release tokens: `contents: write` on kasofsk/chuggy, chuggy-linux and chuggy-darwin, an hour at a time, for as long as the hold lasts |
+| a build pod, or `chuggy-build` | no App key and no token; `chuggy-hosting-source` and `identity-source`, read-only deploy keys on chuggy-ai/chuggy-hosting and chuggy-ai/identity, a read of each of two repositories | the three release tokens: `contents: write` on kasofsk/chuggy, chuggy-linux and chuggy-darwin, an hour at a time, for as long as the hold lasts |
 | the orchestrator's build pod, or `chug-build` | no App key and no token; `chug-source`, a read-only deploy key on chuggy-ai/chuggy, a read of one repository; and a push to the shared registry under `chug/`, and nowhere else | not a namespace there |
 | a publish pod, or `chuggy-publish` | the three release tokens, as gtr's `chuggy-build` | not a namespace there: its steps run in `chuggy-build` |
 | an admission pod, or `chuggy-admit` | `chuggy-admit-token`: contents and pull requests on gdoteof/chuggy-fabric, which the ruleset keeps off `main` but through a merged pull request | the same |
@@ -2341,8 +2346,10 @@ each, with them together and with none.
 
 **Secrets.** The `chuggy-report-build` mapping adds `chuggy-publish`, whose
 report Task reads it as `chuggy-build`'s does; no other mapping adds a
-namespace. The `chuggy-hosting-source` mapping writes into `chuggy-build`
-alone, and its one reader is the `fetch` step of `build-half-chuggy-hosting`.
+namespace. The `chuggy-hosting-source` and `identity-source` mappings write
+into `chuggy-build` alone, and each one's one reader is the `fetch` step of
+its own copy of `build-half`, `build-half-chuggy-hosting` and
+`build-half-identity`.
 The minter writes the three release tokens into `chuggy-publish`
 and `chuggy-admit-token` into `chuggy-admit`, and only the steps gtr mounts
 them in mount them here.
@@ -2362,23 +2369,28 @@ hand, as on gtr: write its commit for `@track-record-commit@` in
 publish follows it. sirdocalot, which gtr does not build, is built the same
 way from `runs/build-sirdocalot-run.yaml`, the git service from
 `runs/build-chuggy-git-run.yaml`, at the fabric commit
-`cluster/aks/chuggy-git/git.yaml` names, and the Hosting API from
-`runs/build-chuggy-hosting-run.yaml`.
+`cluster/aks/chuggy-git/git.yaml` names, the Hosting API from
+`runs/build-chuggy-hosting-run.yaml`, and the identity service from
+`runs/build-identity-run.yaml`.
 
-**One private repository, fetched with a key.** chuggy-ai/chuggy-hosting is
-private, and every other build fetches with no credential (`fetch.sh`). So
-the Hosting API is built by `build-chuggy-hosting-image`, a copy of
-`build-two-platform-image` whose halves are `build-half-chuggy-hosting`, a
-copy of `build-half` (`build-chuggy-hosting.yaml`): the key then reaches
-that repository's builds and no other's. The fetch is SSH on port 443,
-which the build pods' egress already allows, with a read-only deploy key on
-that one repository, against GitHub's host keys pinned in its Secret and
-never scanned at run time. Only the copy's `fetch` mounts the key; its
+**Two private repositories, each fetched with its own key.**
+chuggy-ai/chuggy-hosting and chuggy-ai/identity are private, and every other
+build fetches with no credential (`fetch.sh`). So each is built by a copy of
+`build-two-platform-image` whose halves are a copy of `build-half`, one pair
+a repository: the Hosting API by `build-chuggy-hosting-image` and
+`build-half-chuggy-hosting` (`build-chuggy-hosting.yaml`), the identity
+service by `build-identity-image` and `build-half-identity`
+(`build-identity.yaml`). Each key then reaches its repository's builds and no
+other's, the other key-holding copy's included; one Task taking the Secret's
+name as a parameter would let a run name either. The fetch is SSH on port
+443, which the build pods' egress already allows, with a read-only deploy key
+on that one repository, against GitHub's host keys pinned in its Secret and
+never scanned at run time. Only a copy's `fetch` mounts its key; its
 `build`, which runs the commit's Dockerfile, holds nothing.
-`tests/aks-build-system.py` holds the copies to their originals, and the key
-to that one step. No Flux source or trigger reads the repository, since
-either would need the key in `flux-system`: a person starts each build, and
-`publish-trigger` publishes it.
+`tests/aks-build-system.py` holds the copies to their originals, and each
+key to its one step. No Flux source or trigger reads either repository,
+since either would need a key in `flux-system`: a person starts each build,
+and `publish-trigger` publishes it.
 
 ### The read-only registry front
 

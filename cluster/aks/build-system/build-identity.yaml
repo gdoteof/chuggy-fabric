@@ -1,0 +1,246 @@
+# The identity service's image, built from the private chuggy-ai/identity,
+# which a fetch without a credential cannot read (fetch.sh).
+#
+# A COPY OF `build-half` AND `build-two-platform-image` (build.yaml), as
+# build-chuggy-hosting.yaml's are, and for the same reason: the one key this
+# needs reaches this repository's halves and no other's, and that file's
+# halves never see it. It is the Secret `identity-source` (../secrets/
+# identity.yaml): a read-only deploy key on identity and GitHub's host keys
+# for `[ssh.github.com]:443`.
+#
+# WHAT build-chuggy-hosting.yaml SAYS OF ITS KEY HOLDS OF THIS ONE: `fetch`
+# alone mounts it, read-only, and git's ssh is pointed at it and at the
+# pinned host keys, with StrictHostKeyChecking; `build`, which runs the
+# commit's Dockerfile, mounts nothing of it; and no ServiceAccount lists it.
+#
+# EVERYTHING ELSE IS build.yaml's, and tests/aks-build-system.py holds each
+# copy equal to its original but for the name, the key's volume, its mount and
+# GIT_SSH_COMMAND, and the halves' Task: a change to build.yaml's is a change
+# here too.
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-half-identity
+  namespace: chuggy-build
+  labels:
+    azure.workload.identity/use: "true"
+  annotations:
+    azure.workload.identity/skip-containers: step-fetch;step-build
+spec:
+  params:
+    - name: url
+      description: The repository the image is built from.
+      type: string
+    - name: commit
+      description: The full hash of the commit to build.
+      type: string
+    - name: image
+      description: The staging repository the half is pushed to, with no tag.
+      type: string
+    - name: dockerfile
+      description: The Dockerfile, as a path from the repository's root.
+      type: string
+    - name: context
+      description: The build context, as a path from the repository's root.
+      type: string
+      default: "."
+    - name: target
+      description: The Dockerfile stage to build. Empty builds the last.
+      type: string
+      default: ""
+    - name: platform
+      description: amd64 or arm64, which must be the node's own.
+      type: string
+  results:
+    - name: digest
+      description: The digest the half is pushed under, in the staging repository.
+      type: string
+  volumes:
+    - name: scripts
+      configMap:
+        name: build-scripts
+    - name: registry
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: buildkit-state
+      emptyDir: {}
+    - name: buildkit-runtime
+      emptyDir: {}
+    - name: source-key
+      secret:
+        secretName: identity-source
+        defaultMode: 0444
+        optional: true
+        items:
+          - { key: identity, path: identity }
+          - { key: known_hosts, path: known_hosts }
+  steps:
+    - name: login
+      image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/acr-login.sh]
+      env:
+        - { name: REGISTRY, value: "${REGISTRY_LOGIN_SERVER}" }
+        - { name: CONFIG, value: /registry/.docker }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 32Mi }
+        limits: { memory: 128Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: fetch
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/fetch.sh]
+      env:
+        - { name: URL, value: $(params.url) }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIRECTORY, value: /workspace/source }
+        - name: GIT_SSH_COMMAND
+          value: ssh -i /var/run/source-key/identity -o IdentitiesOnly=yes -o UserKnownHostsFile=/var/run/source-key/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: source-key, mountPath: /var/run/source-key, readOnly: true }
+    - name: build
+      image: moby/buildkit:v0.26.2-rootless@sha256:0ffa2fcf6b8757c47d569b3ef0f03f9d5eb3b9ff5ce68d858f994f89b749da0c
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/build-half.sh]
+      env:
+        - { name: XDG_RUNTIME_DIR, value: /home/user/.local/tmp }
+        - { name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox }
+        # Where buildctl makes its client configuration directory. It holds
+        # no credential: this step pushes nothing.
+        - { name: DOCKER_CONFIG, value: /tmp/.docker }
+        - { name: PLATFORM, value: $(params.platform) }
+        - { name: SOURCE, value: /workspace/source }
+        - { name: CONTEXT, value: $(params.context) }
+        - { name: DOCKERFILE, value: $(params.dockerfile) }
+        - { name: TARGET, value: $(params.target) }
+        - { name: WORK, value: /workspace/half }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: true
+        capabilities:
+          add: [SETGID, SETUID]
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: Unconfined }
+        appArmorProfile: { type: Unconfined }
+      computeResources:
+        requests: { cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi }
+        limits: { cpu: "4", memory: 14Gi, ephemeral-storage: 40Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+        - { name: buildkit-state, mountPath: /home/user/.local/share/buildkit }
+        - { name: buildkit-runtime, mountPath: /home/user/.local/tmp }
+    - name: push
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, push]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: $(params.image) }
+        - { name: PLATFORM, value: $(params.platform) }
+        - { name: WORK, value: /workspace/half }
+        - { name: RESULT_DIGEST, value: $(results.digest.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+---
+# build-two-platform-image, its halves of build-half-identity.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-identity-image
+  namespace: chuggy-build
+spec:
+  params:
+    - { name: url, type: string }
+    - { name: commit, type: string }
+    - { name: image, type: string }
+    - { name: dockerfile, type: string }
+    - { name: context, type: string, default: "." }
+    - { name: target, type: string, default: "" }
+  tasks:
+    - name: served
+      retries: 2
+      taskRef: { name: image-served }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 arm64 }
+    - name: build-amd64
+      retries: 2
+      when:
+        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half-identity }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: $(params.image) }
+        - { name: dockerfile, value: $(params.dockerfile) }
+        - { name: context, value: $(params.context) }
+        - { name: target, value: $(params.target) }
+        - { name: platform, value: amd64 }
+    - name: build-arm64
+      retries: 2
+      when:
+        - { input: $(tasks.served.results.served), operator: in, values: ["no"] }
+      taskRef: { name: build-half-identity }
+      params:
+        - { name: url, value: $(params.url) }
+        - { name: commit, value: $(params.commit) }
+        - { name: image, value: $(params.image) }
+        - { name: dockerfile, value: $(params.dockerfile) }
+        - { name: context, value: $(params.context) }
+        - { name: target, value: $(params.target) }
+        - { name: platform, value: arm64 }
+    - name: index
+      retries: 2
+      taskRef: { name: image-index }
+      params:
+        - { name: image, value: $(params.image) }
+        - { name: commit, value: $(params.commit) }
+        - { name: platforms, value: amd64 arm64 }
+        - { name: amd64-digest, value: $(tasks.build-amd64.results.digest) }
+        - { name: arm64-digest, value: $(tasks.build-arm64.results.digest) }
