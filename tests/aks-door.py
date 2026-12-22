@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Refuse a door, Ory Oathkeeper in front of https://next.chug.gy and
-https://identity.chug.gy, that lets a request through without asking the
+"""Refuse a door, Ory Oathkeeper in front of https://chug.chug.gy,
+https://next.chug.gy and https://identity.chug.gy, that lets a request through without asking the
 identity service, takes a token that is not Hydra's access token for the door, signs with a key
 Hydra does not publish, lets a private key into `ory`, or is reached by
 anything but Traefik, read off what `kubectl kustomize` renders of every AKS
@@ -27,14 +27,14 @@ port alone; no container declares, and no Service anywhere reaches, the
 proxy port; nothing in any layer routes to the door: no Ingress or route in
 `door`, and none anywhere naming it, nor any Middleware but the two below.
 
-THE ROUTES. The Middlewares `door` in `chug`, for next.chug.gy, and `door` in
+THE ROUTES. The Middlewares `door` in `chug`, for chug.chug.gy and
+next.chug.gy, and `door` in
 `identity`, for identity.chug.gy, are each a forwardAuth to the door's
 /decisions, on its API port, that trusts no forwarded header of a client's
 and passes on the Authorization and Cookie the door answers with, and nothing
 more or less. An Ingress serves each host, and every one in any layer that
 does, by name, by wildcard or by naming no host, serves it alone and names
-that host's Middleware alone; no other names either, chug.chug.gy's among
-them, and no other kind of route, nor a chart's values, names the hosts. What
+that host's Middleware alone; no other names either, and no other kind of route, nor a chart's values, names the hosts. What
 the Ingresses reach is tests/aks-chug.py's and tests/aks-identity.py's.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
@@ -48,20 +48,23 @@ that resolves to Kratos's public Service in `ory`; `remote_json` asks one
 that resolves to the identity Service; each to the port its pods serve. The
 token's issuer is https://auth.chug.gy and it lives five minutes, signed
 with a key file that resolves to the Secret `door-keys`'s `jwks`. A sign-in
-the door starts returns to https://next.chug.gy, which Kratos allows.
+the door starts returns to https://next.chug.gy, and Kratos allows it and
+https://chug.chug.gy.
 
-THE RULES. `next-tenant` and `next-page` authenticate by `jwt` and then
-`cookie_session`, ask `remote_json` and sign with `id_token` for the
-audience https://next.chug.gy. `next-files`, `next-file-upload`,
-`next-sign-in` and `next-client` are open: `noop`, `allow` and `noop`, by GET
-and HEAD alone but `next-file-upload`, by PUT alone. Each is on
-next.chug.gy alone and either scheme. `identity-machines` is on
+THE RULES. For each of the orchestrator's hosts, by the prefix `next-` for
+next.chug.gy and `chug-` for chug.chug.gy: `-tenant` and `-page`
+authenticate by `jwt` and then `cookie_session`, ask `remote_json` of that
+host's product, sign with `id_token` for its audience alone and send a
+browser to sign in returning to it; `-files`, `-file-upload`, `-sign-in` and
+`-client` are open: `noop`, `allow` and `noop`, by GET and HEAD alone but
+`-file-upload`, by PUT alone. Each is on its host alone and either scheme. `identity-machines` is on
 identity.chug.gy alone, by GET and POST alone, authenticates by `jwt` alone,
 asks `remote_json` of the product https://identity.chug.gy, signs with
 `id_token` for that audience alone and refuses in JSON alone. RUN in Oathkeeper with stand-ins for
 Hydra's public keys, Kratos and the identity service at the configured
 addresses, through a proxy, with the configuration as rendered but for the
-two files' paths and the two ports: every request at next.chug.gy but an
+two files' paths and the two ports, at each of the orchestrator's hosts:
+every request but an
 open one asks Kratos by GET with the session cookie, or takes Hydra's access
 token for the door, and then asks the identity service, with the person,
 the tenant the URL names, the product, the method, the origin and whether a
@@ -71,7 +74,7 @@ audience's, another issuer's, another key's and the door's own token sent
 back are 401 asking no one but Hydra for its keys; an open one is let through asking no one;
 every other host is 404; a client's own X-Chuggy-Claims and a path climbing
 out of /files/ change nothing; and the token is RS256, signed by the set's
-last key, which the published set carries, for https://next.chug.gy, from
+last key, which the published set carries, for that host's product, from
 https://auth.chug.gy, for five minutes. At identity.chug.gy, a tenant's
 /machines and below it take Hydra's access token for the door, ask the
 identity service of the tenant the path names and are given a token for
@@ -151,11 +154,18 @@ KEYS_SECRET, KEYS_KEY, VAULT = "door-keys", "jwks", "door-keys-jwks"
 PUBLIC_SECRET, PUBLIC_KEY = "door-public-keys", "jwks.json"
 IMAGE = re.compile(r"oryd/oathkeeper:v26\.2\.0@sha256:[0-9a-f]{64}")
 PRODUCT, HOST, ISSUER = "https://next.chug.gy", "next.chug.gy", "https://auth.chug.gy"
+CHUG_PRODUCT, CHUG_HOST = "https://chug.chug.gy", "chug.chug.gy"
 DOOR_AUDIENCE = "https://chug.chug.gy/door"
-SIGNED = {"next-tenant", "next-page"}
-OPEN = {"next-files": ["GET", "HEAD"], "next-file-upload": ["PUT"], "next-sign-in": ["GET", "HEAD"], "next-client": ["GET", "HEAD"]}
+# The orchestrator's hosts, each with its own rules, by the prefix of their
+# ids, and its own audience.
+ORCHESTRATOR = {"next": (HOST, PRODUCT), "chug": (CHUG_HOST, CHUG_PRODUCT)}
+SIGNED_KINDS = ["tenant", "page"]
+OPEN_KINDS = {"files": ["GET", "HEAD"], "file-upload": ["PUT"], "sign-in": ["GET", "HEAD"], "client": ["GET", "HEAD"]}
+SIGNED = {f"{p}-{k}" for p in ORCHESTRATOR for k in SIGNED_KINDS}
+OPEN = {f"{p}-{k}": m for p in ORCHESTRATOR for k, m in OPEN_KINDS.items()}
 IDENTITY_PRODUCT, IDENTITY_HOST, IDENTITY_RULE = "https://identity.chug.gy", "identity.chug.gy", "identity-machines"
 RULES = SIGNED | set(OPEN) | {IDENTITY_RULE}
+SIGN_IN = "https://id.chug.gy/self-service/login/browser"
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
 PUBLIC_MEMBERS = {"kty", "kid", "use", "alg", "n", "e"}
 PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
@@ -181,7 +191,7 @@ MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
 REFERENCE = "chug-door@kubernetescrd"
 IDENTITY_REFERENCE = "identity-door@kubernetescrd"
 # Each host behind the door: its Middleware, and how its Ingress names it.
-BEHIND = {HOST: (MIDDLEWARE, REFERENCE), IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE)}
+BEHIND = {HOST: (MIDDLEWARE, REFERENCE), CHUG_HOST: (MIDDLEWARE, REFERENCE), IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE)}
 ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
 
 failures = []
@@ -593,7 +603,7 @@ def route_of(view, wanted, middleware, reference):
                 out.append(f"{name(ingress)} serves {hosts}, and {wanted} is served alone")
             if asked != reference:
                 out.append(f"{name(ingress)} serves {wanted} through {asked}, not {reference} alone")
-        elif reference in str(asked):
+        elif reference in str(asked) and not set(hosts) <= {h for h, (_, r) in BEHIND.items() if r == reference}:
             out.append(f"{name(ingress)} puts {hosts} to the door by {reference}, which is {wanted}'s alone")
     if not serving:
         out.append(f"no Ingress serves {wanted}")
@@ -668,14 +678,15 @@ def check_configuration(view):
     allowed = json.loads(kratos.get("SELFSERVICE_ALLOWED_RETURN_URLS") or "[]")
     if (to.scheme, to.netloc, to.path) != ("https", "id.chug.gy", "/self-service/login/browser") or back != PRODUCT + "/":
         out.append(f"a sign-in the door starts is {to.geturl()}, not id.chug.gy's back to {PRODUCT}/")
-    if PRODUCT not in allowed:
-        out.append(f"Kratos allows the return addresses {allowed}, not {PRODUCT}")
+    for _, product in ORCHESTRATOR.values():
+        if product not in allowed:
+            out.append(f"Kratos allows the return addresses {allowed}, not {product}")
     return out
 
 
 def check_rules(view):
     out = []
-    _, _, rules, _ = configuration(view)
+    config, _, rules, _ = configuration(view)
     ids = [r.get("id") for r in rules]
     if sorted(ids) != sorted(RULES):
         out.append(f"the rules are {ids}, not {sorted(RULES)}")
@@ -684,8 +695,9 @@ def check_rules(view):
         if rule.get("id") == IDENTITY_RULE:
             out += identity_rule(rule, url)
             continue
-        if not url.startswith(f"http<s?>://{HOST}/"):
-            out.append(f"rule {rule.get('id')} matches {url}, not {HOST} alone")
+        host, product = ORCHESTRATOR.get(str(rule.get("id")).split("-", 1)[0], (HOST, PRODUCT))
+        if not url.startswith(f"http<s?>://{host}/"):
+            out.append(f"rule {rule.get('id')} matches {url}, not {host} alone")
         if rule.get("id") in OPEN:
             if not set(dig(rule, "match", "methods") or []) <= set(OPEN[rule["id"]]):
                 out.append(f"{rule['id']} answers {dig(rule, 'match', 'methods')}, not {OPEN[rule['id']]} alone")
@@ -694,10 +706,30 @@ def check_rules(view):
             out.append(f"rule {rule.get('id')} authenticates by {rule.get('authenticators')}, not Hydra's token and then a session")
         if dig(rule, "authorizer", "handler") != "remote_json":
             out.append(f"rule {rule.get('id')} authorizes by {rule.get('authorizer')}, not by asking the identity service")
+        payload = str(dig(rule, "authorizer", "config", "payload"))
+        if f'"product":"{product}"' not in payload:
+            out.append(f"rule {rule.get('id')} asks the identity service of {payload}, not of {product}")
         mutators = rule.get("mutators") or []
-        if [m.get("handler") for m in mutators] != ["id_token"] or f'\\"aud\\":[\\"{PRODUCT}\\"]' not in json.dumps(mutators):
-            out.append(f"rule {rule.get('id')} signs by {mutators}, not a token for {PRODUCT}")
+        claims = str(dig(mutators[0], "config", "claims")) if mutators else ""
+        if [m.get("handler") for m in mutators] != ["id_token"] or not claims.startswith(f'{{"aud":["{product}"],'):
+            out.append(f"rule {rule.get('id')} signs by {mutators}, not a token for {product} alone")
+        back = sign_in_return(config, rule)
+        if back != product + "/":
+            out.append(f"rule {rule.get('id')} sends a browser to sign in returning to {back}, not {product}/")
     return out
+
+
+def sign_in_return(config, rule):
+    """Where a sign-in a rule's redirect starts returns to: the rule's own
+    address, or the configuration's."""
+    errors = rule.get("errors") or []
+    if [e.get("handler") for e in errors] != ["redirect"]:
+        return None
+    to = dig(errors[0], "config", "to") or dig(config, "errors", "handlers", "redirect", "config", "to") or ""
+    split = urllib.parse.urlsplit(str(to))
+    if f"{split.scheme}://{split.netloc}{split.path}" != SIGN_IN:
+        return None
+    return urllib.parse.parse_qs(split.query).get("return_to", [""])[0]
 
 
 def identity_rule(rule, url):
@@ -1007,8 +1039,12 @@ CHECKS = [
      add_ingress("chuggy", "*.chug.gy", "chuggy-api")),
     ("the route", check_route, "next.chug.gy served by no Ingress",
      lambda v: v.rendered["chug"].remove(v.one("Ingress", "chug", "chug-next"))),
-    ("the route", check_route, "chug.chug.gy put to the door",
-     lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: REFERENCE})),
+    ("the route", check_route, "chug.chug.gy's annotation missing",
+     lambda v: v.one("Ingress", "chug", "chug")["metadata"]["annotations"].pop(MIDDLEWARES)),
+    ("the route", check_route, "a second Ingress serving chug.chug.gy, without the Middleware",
+     add_ingress("chug", CHUG_HOST, "chug")),
+    ("the route", check_route, "chug.chug.gy served by no Ingress",
+     lambda v: v.rendered["chug"].remove(v.one("Ingress", "chug", "chug"))),
     ("the route", check_route, "an IngressRoute for next.chug.gy",
      lambda v: v.rendered["chug"].append({"kind": "IngressRoute", "metadata": {"name": "next", "namespace": "chug"}, "spec": {"routes": [{"match": f"Host(`{HOST}`)"}]}})),
     ("the route", check_route, "no Middleware in identity",
@@ -1044,7 +1080,9 @@ CHECKS = [
     ("the configuration", check_configuration, "the identity service asked at another host",
      edit_config(lambda c: c["authorizers"]["remote_json"]["config"].update(remote="http://identity.chuggy.svc.cluster.local:8080/check"))),
     ("the configuration", check_configuration, "Kratos not allowing next.chug.gy",
-     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", '["https://id.chug.gy", "https://app.chug.gy"]')),
+     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", '["https://id.chug.gy", "https://app.chug.gy", "https://chug.chug.gy"]')),
+    ("the configuration", check_configuration, "Kratos not allowing chug.chug.gy",
+     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", '["https://id.chug.gy", "https://app.chug.gy", "https://next.chug.gy"]')),
     ("the rules", check_rules, "next-page let through by `allow`",
      edit_rules(lambda r: [x.update(authorizer={"handler": "allow"}) for x in r if x["id"] == "next-page"])),
     ("the rules", check_rules, "a fourth rule for next.chug.gy",
@@ -1061,6 +1099,18 @@ CHECKS = [
      edit_rules(lambda r: [x["match"]["methods"].append("GET") for x in r if x["id"] == "next-file-upload"])),
     ("the rules", check_rules, "next-files answering POST",
      edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
+    ("the rules", check_rules, "no chug-page",
+     edit_rules(lambda r: r.pop([x["id"] for x in r].index("chug-page")))),
+    ("the rules", check_rules, "chug-page signing for next.chug.gy",
+     edit_rules(lambda r: [retext("mutators", CHUG_PRODUCT, PRODUCT)(x) for x in r if x["id"] == "chug-page"])),
+    ("the rules", check_rules, "chug-tenant asking of next.chug.gy",
+     edit_rules(lambda r: [retext("authorizer", CHUG_PRODUCT, PRODUCT)(x) for x in r if x["id"] == "chug-tenant"])),
+    ("the rules", check_rules, "chug-tenant sending a browser back to next.chug.gy",
+     edit_rules(lambda r: [x.update(errors=[{"handler": "redirect"}]) for x in r if x["id"] == "chug-tenant"])),
+    ("the rules", check_rules, "chug-files on next.chug.gy",
+     edit_rules(lambda r: [retext("match", CHUG_HOST, HOST)(x) for x in r if x["id"] == "chug-files"])),
+    ("the rules", check_rules, "next-page signing for chug.chug.gy",
+     edit_rules(lambda r: [retext("mutators", PRODUCT, CHUG_PRODUCT)(x) for x in r if x["id"] == "next-page"])),
     ("the rules", check_rules, "no identity-machines",
      edit_rules(lambda r: r.pop([x["id"] for x in r].index(IDENTITY_RULE)))),
     ("the rules", check_rules, "identity-machines on any host",
@@ -1339,7 +1389,7 @@ class StandIns(BaseHTTPRequestHandler):
         if self.path == IDENTITY_URL and self.command == "POST":
             asked = json.loads(body)
             call["asked"] = asked
-            if asked.get("tenant") in ("", ALLOWED_TENANT) and asked.get("origin") in ("", PRODUCT):
+            if asked.get("tenant") in ("", ALLOWED_TENANT) and asked.get("origin") in ("", asked.get("product")):
                 claims = {"sub": asked.get("person"), "tenant": asked.get("tenant")}
                 return self.reply(200, {}, {"X-Chuggy-Claims": json.dumps(claims)})
             return self.reply(403, {})
@@ -1444,21 +1494,26 @@ def asked_identity(calls):
     return [c.get("asked") for c in calls if c["url"] == IDENTITY_URL]
 
 
-def check_door(config, rules, label):
+def check_door(config, rules, label, prefix="next"):
+    """The orchestrator's rules at the host of `prefix`, run."""
+    host, product = ORCHESTRATOR[prefix]
     out = []
     try:
         running = Door(config, rules, label)
     except Refused as error:
         return [str(error)]
+
+    def decide(method, path, **sent):
+        return running.decide(method, path, **dict({"host": host}, **sent))
     try:
-        cookie = {"Cookie": f"{SESSION}; other=1", "Origin": PRODUCT}
+        cookie = {"Cookie": f"{SESSION}; other=1", "Origin": product}
 
         # A tenant's URL, allowed: Kratos by GET with the session alone, the
         # identity service with all it decides by, and a token it can verify.
         for proto in ("http", "https"):
-            (status, headers), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}/runs?x=1", proto=proto, headers=cookie))
+            (status, headers), calls = calls_during(lambda: decide("GET", f"/v1/tenants/{ALLOWED_TENANT}/runs?x=1", proto=proto, headers=cookie))
             kratos = [c for c in calls if c["url"].split("?")[0] == KRATOS_URL]
-            expected = {"person": PERSON, "tenant": ALLOWED_TENANT, "product": PRODUCT, "method": "GET", "origin": PRODUCT, "cookie": True}
+            expected = {"person": PERSON, "tenant": ALLOWED_TENANT, "product": product, "method": "GET", "origin": product, "cookie": True}
             if status != 200 or [(c["method"], SESSION in re.split(r";\s*", c["cookie"] or "")) for c in kratos] != [("GET", True)] or asked_identity(calls) != [expected]:
                 out.append(f"a tenant's URL by {proto} is {status} having asked {calls}, not 200 having asked Kratos and then the identity service {expected}")
             token, head, claims = claims_of(headers)
@@ -1468,41 +1523,41 @@ def check_door(config, rules, label):
             elif head.get("kid") not in published:
                 out.append(f"the door signs with {head.get('kid')}, which the published set does not carry")
             elif (claims.get("iss"), claims.get("aud"), claims.get("sub"), claims.get("tenant"), claims.get("exp", 0) - claims.get("iat", 0)) != (
-                ISSUER, [PRODUCT], PERSON, ALLOWED_TENANT, 300,
+                ISSUER, [product], PERSON, ALLOWED_TENANT, 300,
             ):
-                out.append(f"the door's token claims {claims}, not {ISSUER}'s for {PRODUCT}, {PERSON} in {ALLOWED_TENANT}, for five minutes")
+                out.append(f"the door's token claims {claims}, not {ISSUER}'s for {product}, {PERSON} in {ALLOWED_TENANT}, for five minutes")
 
         # A page, not a tenant's: the identity service asked all the same.
-        (status, headers), calls = calls_during(lambda: running.decide("GET", "/runs/new", headers=cookie))
+        (status, headers), calls = calls_during(lambda: decide("GET", "/runs/new", headers=cookie))
         if status != 200 or [(a.get("tenant"), a.get("person")) for a in asked_identity(calls)] != [("", PERSON)] or not claims_of(headers)[0]:
             out.append(f"a page is {status} having asked the identity service {asked_identity(calls)}, not 200 having asked it of no tenant")
 
         # Refused by the identity service: 403. Its method, as the caller's.
-        (status, _), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=cookie))
+        (status, _), calls = calls_during(lambda: decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=cookie))
         if status != 403 or [a.get("tenant") for a in asked_identity(calls)] != [REFUSED_TENANT]:
             out.append(f"a tenant the identity service refuses is {status}, having asked it {asked_identity(calls)}")
-        (status, _), calls = calls_during(lambda: running.decide("DELETE", f"/v1/tenants/{ALLOWED_TENANT}/x", headers=cookie))
+        (status, _), calls = calls_during(lambda: decide("DELETE", f"/v1/tenants/{ALLOWED_TENANT}/x", headers=cookie))
         if status != 200 or [c["method"] for c in calls if c["url"].split("?")[0] == KRATOS_URL] != ["GET"] or [a.get("method") for a in asked_identity(calls)] != ["DELETE"]:
             out.append(f"a DELETE is {status} having asked {calls}, not Kratos by GET and the identity service of a DELETE")
-        (status, _), calls = calls_during(lambda: running.decide("POST", "/", headers={"Cookie": SESSION, "Origin": "https://elsewhere.example"}))
+        (status, _), calls = calls_during(lambda: decide("POST", "/", headers={"Cookie": SESSION, "Origin": "https://elsewhere.example"}))
         if status != 403 or [a.get("origin") for a in asked_identity(calls)] != ["https://elsewhere.example"]:
             out.append(f"another site's POST is {status}, having asked {asked_identity(calls)}")
 
         # A client's own claims are not the token's.
         forged = dict(cookie, **{"X-Chuggy-Claims": json.dumps({"tenant": REFUSED_TENANT, "sub": "someone"})})
-        (status, headers), _ = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers=forged))
+        (status, headers), _ = calls_during(lambda: decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers=forged))
         claims = claims_of(headers)[2] or {}
         if status != 200 or (claims.get("tenant"), claims.get("sub")) != (ALLOWED_TENANT, PERSON):
             out.append(f"a forged X-Chuggy-Claims makes the token {claims}")
 
         # Without a session: a browser to sign in, anything else 401, a
         # bearer token too; and a dead session 401.
-        (status, headers), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers={"Accept": "text/html"}))
-        to = dig(config, "errors", "handlers", "redirect", "config", "to")
+        (status, headers), calls = calls_during(lambda: decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers={"Accept": "text/html"}))
+        to = f"{SIGN_IN}?return_to={urllib.parse.quote(product + '/', safe='')}"
         if status != 302 or headers.get("location") != to or asked_identity(calls):
             out.append(f"a browser without a session is {status} to {headers.get('location')}, not sent to {to}")
         for extra in ({}, {"Authorization": "Bearer a-token"}, {"Cookie": f"{SESSION_COOKIE}=dead"}):
-            (status, _), calls = calls_during(lambda: running.decide("GET", "/", headers=extra))
+            (status, _), calls = calls_during(lambda: decide("GET", "/", headers=extra))
             if status != 401 or asked_identity(calls):
                 out.append(f"a request carrying {extra or 'nothing'} is {status}, not 401 without asking the identity service")
 
@@ -1512,16 +1567,16 @@ def check_door(config, rules, label):
         bearer = {"Authorization": f"Bearer {access_token()}"}
         door_token = None
         for path, tenant in ((f"/v1/tenants/{ALLOWED_TENANT}/runs", ALLOWED_TENANT), ("/runs/new", "")):
-            (status, headers), calls = calls_during(lambda: running.decide("POST", path, headers=bearer))
-            expected = {"person": PERSON, "tenant": tenant, "product": PRODUCT, "method": "POST", "origin": "", "cookie": False}
+            (status, headers), calls = calls_during(lambda: decide("POST", path, headers=bearer))
+            expected = {"person": PERSON, "tenant": tenant, "product": product, "method": "POST", "origin": "", "cookie": False}
             token, head, claims = claims_of(headers)
             if status != 200 or asked_identity(calls) != [expected] or [c for c in calls if c["url"].split("?")[0] == KRATOS_URL]:
                 out.append(f"Hydra's access token at {path} is {status} having asked {calls}, not 200 having asked the identity service {expected} alone")
-            elif not token or (head.get("kid"), claims.get("iss"), claims.get("aud"), claims.get("sub")) != (LAST["kid"], ISSUER, [PRODUCT], PERSON):
-                out.append(f"Hydra's access token at {path} becomes {head} {claims}, not the door's token for {PRODUCT} of {PERSON}")
+            elif not token or (head.get("kid"), claims.get("iss"), claims.get("aud"), claims.get("sub")) != (LAST["kid"], ISSUER, [product], PERSON):
+                out.append(f"Hydra's access token at {path} becomes {head} {claims}, not the door's token for {product} of {PERSON}")
             else:
                 door_token = token
-        (status, _), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=bearer))
+        (status, _), calls = calls_during(lambda: decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=bearer))
         if status != 403 or [a.get("person") for a in asked_identity(calls)] != [PERSON]:
             out.append(f"Hydra's access token at a tenant the identity service refuses is {status}, having asked it {asked_identity(calls)}")
 
@@ -1539,12 +1594,12 @@ def check_door(config, rules, label):
             if token is None:
                 continue
             for path in (f"/v1/tenants/{ALLOWED_TENANT}", "/"):
-                (status, _), calls = calls_during(lambda: running.decide("GET", path, headers={"Authorization": f"Bearer {token}"}))
+                (status, _), calls = calls_during(lambda: decide("GET", path, headers={"Authorization": f"Bearer {token}"}))
                 asked = [c for c in calls if c["url"] != HYDRA_KEYS_URL]
                 if status != 401 or asked:
                     out.append(f"{what} at {path} is {status} having asked {asked}, not 401 asking no one but Hydra for its keys")
 
-        # Every URL at next.chug.gy, without a session, by every method: what
+        # Every URL at the host, without a session, by every method: what
         # is not open asks for a session, and an open one is let through by
         # its methods alone, asking no one.
         def opened(method, path):
@@ -1565,21 +1620,21 @@ def check_door(config, rules, label):
         ]
         for path in paths:
             for method in METHODS + ["OPTIONS"]:
-                (status, headers), calls = calls_during(lambda: running.decide(method, path))
+                (status, headers), calls = calls_during(lambda: decide(method, path))
                 is_open = opened(method, path)
                 wanted = 200 if is_open else 404 if method not in METHODS or nobodys(method, path) else 401
                 if status != wanted or (is_open and (calls or "authorization" in headers)):
                     out.append(f"{method} {path} without a session is {status} having asked {calls}, not {wanted}")
-        (status, _), calls = calls_during(lambda: running.decide("GET", f"/files/../v1/tenants/{REFUSED_TENANT}/x", headers=cookie))
+        (status, _), calls = calls_during(lambda: decide("GET", f"/files/../v1/tenants/{REFUSED_TENANT}/x", headers=cookie))
         if status != 403:
             out.append(f"a path climbing out of /files/ is {status}, not asked of the identity service and refused")
 
         # Every other host is no rule's.
-        for host in ("app.chug.gy", "next.chug.gy.example.com", "xnext.chug.gy", "chug.gy"):
+        for other in ("app.chug.gy", f"{host}.example.com", f"x{host}", "chug.gy"):
             for path in ("/", "/files/app.js", f"/v1/tenants/{ALLOWED_TENANT}"):
-                (status, _), calls = calls_during(lambda: running.decide("GET", path, host=host, headers=cookie))
+                (status, _), calls = calls_during(lambda: decide("GET", path, host=other, headers=cookie))
                 if status != 404 or calls:
-                    out.append(f"{host}{path} is {status} having asked {calls}, not 404")
+                    out.append(f"{other}{path} is {status} having asked {calls}, not 404")
     finally:
         running.close()
     return out
@@ -1677,7 +1732,7 @@ def check_identity(config, rules, label):
         # No rule: 404 asking no one, with a token that would be taken.
         unmatched = [("GET", p, IDENTITY_HOST) for p in UNMATCHED] + [("POST", p, IDENTITY_HOST) for p in UNMATCHED]
         unmatched += [(m, p, IDENTITY_HOST) for m in ("DELETE", "PATCH", "PUT", "HEAD", "OPTIONS") for p in (MACHINES, f"{MACHINES}/a-1")]
-        unmatched += [("GET", MACHINES, h) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "chug.chug.gy")]
+        unmatched += [("GET", MACHINES, h) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "app.chug.gy")]
         for method, path, host in unmatched:
             (status, _), calls = decide(method, path, bearer, host=host)
             if status != 404 or calls:
@@ -1687,8 +1742,9 @@ def check_identity(config, rules, label):
     return out
 
 
-found = check_door(CONFIG, RULES_LIST, "door")
-failures += [f"the rules, run: {f}" for f in found]
+for prefix, (host, _) in ORCHESTRATOR.items():
+    found = check_door(CONFIG, RULES_LIST, f"door-{prefix}", prefix)
+    failures += [f"the rules at {host}, run: {f}" for f in found]
 failures += [f"identity.chug.gy, run: {f}" for f in check_identity(CONFIG, RULES_LIST, "identity")]
 
 
@@ -1722,9 +1778,22 @@ RUN_BREAKAGES = [
     ("the session asked by the caller's method",
      with_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method")), RULES_LIST),
 ]
+# Each at chug.chug.gy, with a finding it must be refused by.
+CHUG_RUN_BREAKAGES = [
+    ("chug-page signing for next.chug.gy", "/runs/new becomes", CONFIG,
+     with_rules(lambda r: [retext("mutators", CHUG_PRODUCT, PRODUCT)(x) for x in r if x["id"] == "chug-page"])),
+    ("chug-tenant sending a browser back to next.chug.gy", "a browser without a session", CONFIG,
+     with_rules(lambda r: [x.update(errors=[{"handler": "redirect"}]) for x in r if x["id"] == "chug-tenant"])),
+    ("chug-files matching any host", "/files/app.js is", CONFIG,
+     with_rules(lambda r: [retext("match", CHUG_HOST, "<[^/]+>")(x) for x in r if x["id"] == "chug-files"])),
+]
 for breakage, config, rules in RUN_BREAKAGES:
     if not check_door(config, rules, re.sub(r"[^a-z]+", "-", breakage.lower())):
         failures.append(f"the rules, run: the broken copy `{breakage}` is not refused")
+for breakage, wanted, config, rules in CHUG_RUN_BREAKAGES:
+    found = check_door(config, rules, "chug-" + re.sub(r"[^a-z]+", "-", breakage.lower()), "chug")
+    if not any(wanted in f for f in found):
+        failures.append(f"the rules at {CHUG_HOST}, run: the broken copy `{breakage}` is not refused for {wanted!r}: {found[:3]}")
 # Each with a finding it must be refused by, so that none is refused by an
 # Oathkeeper that did not start.
 IDENTITY_RUN_BREAKAGES = [
@@ -1768,5 +1837,5 @@ if failures:
     raise SystemExit(1)
 print(
     f"AKS door: {len(shown)} broken copies of {len({id(c) for _, c, _, _ in shown})} checks refused; "
-    f"the rules run in Oathkeeper, {len(RUN_BREAKAGES) + len(IDENTITY_RUN_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
+    f"the rules run in Oathkeeper, {len(RUN_BREAKAGES) + len(CHUG_RUN_BREAKAGES) + len(IDENTITY_RUN_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
 )

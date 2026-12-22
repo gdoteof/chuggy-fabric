@@ -4,13 +4,14 @@
 # the browser is by its session cookie; then it asks the identity service
 # whether that person may enter the tenant the URL names, and signs the answer into a token for the product
 # (./config.yaml, ./rules.json). Its products are the orchestrator at
-# https://next.chug.gy and the identity service at https://identity.chug.gy,
+# https://chug.chug.gy and at https://next.chug.gy, each signed for its own
+# audience, and the identity service at https://identity.chug.gy,
 # which takes the CLI's token alone and no cookie.
 #
 # ASKED, AND NOT ROUTED TO. Two Middlewares name it, each Traefik's
-# forwardAuth to /decisions and each carried by the one Ingress of its
-# product, in that product's namespace: ../chug/next.yaml and
-# ../identity/route.yaml. No Ingress has it as a backend. Only the API port,
+# forwardAuth to /decisions and carried by its product's Ingresses, in that
+# product's namespace: ../chug/next.yaml's, carried by ../chug/chug.yaml's
+# Ingress too, and ../identity/route.yaml's. No Ingress has it as a backend. Only the API port,
 # 4456, where /decisions is, is served: the Service names it alone, and the policy admits Traefik to
 # it alone. The proxy port, 4455, is opened by `serve` and reached by nothing.
 #

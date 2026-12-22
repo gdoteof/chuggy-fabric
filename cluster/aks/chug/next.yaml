@@ -1,11 +1,12 @@
 # The orchestrator at `next.chug.gy`, through the door: the same Service as
-# the Ingress `chug` serves at `chug.chug.gy` (./chug.yaml), where Traefik
-# puts every request first to the door, Ory Oathkeeper (../door/door.yaml).
-# The door's refusal or redirect to sign-in is what the client is answered.
+# the Ingress `chug` serves at `chug.chug.gy` (./chug.yaml). At both, Traefik
+# puts every request first to the door, Ory Oathkeeper (../door/door.yaml), by
+# the Middleware here. The door's refusal or redirect to sign-in is what the
+# client is answered.
 #
 # The chug CLI signs in at Hydra and is let through by its access token for
-# https://chug.chug.gy/door; a runner's token is still 401 at the door, and
-# uses `chug.chug.gy` (README.md, "The door").
+# https://chug.chug.gy/door; a runner's token is 401 at the door on both
+# hosts (README.md, "The door").
 #
 # tests/aks-door.py holds this file, and tests/aks-chug.py what the layer's
 # Ingresses serve.

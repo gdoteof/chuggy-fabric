@@ -60,7 +60,7 @@ NOTHING OF app.chug.gy. Nothing rendered names it.
 ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
 every path of it to the Service `chug`'s port `http`, and nothing else. The
 one Service selects `chug-api`'s pods, and no other layer's. That
-next.chug.gy asks the door first is tests/aks-door.py's.
+both ask the door first is tests/aks-door.py's.
 
 Each rule on the layers, the Secret and the hosts is run over broken copies
 too, each of which it must refuse.

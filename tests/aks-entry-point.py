@@ -119,8 +119,8 @@ required onto one node, which is all one disk attaches to. Nothing
 claims ReadWriteMany. Hydra and Kratos are told every value gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
 path, a list with AKS's own after gtr's (AKS_ONLY below), and Kratos's
-session cookie is chug.gy's. Kratos answers the origins https://app.chug.gy
-and https://next.chug.gy and no other. Hydra lets a refresh token be used
+session cookie is chug.gy's. Kratos answers the origins https://app.chug.gy,
+https://chug.chug.gy and https://next.chug.gy and no other. Hydra lets a refresh token be used
 again for 30s, so two refreshes at once do not end a sign-in. No Ingress on
 AKS names a vteng.io host.
 
@@ -1189,9 +1189,9 @@ for layer, rendered_layer in documents.items():
 
 # Ory on chug.gy: each value gtr's Hydra and Kratos files give that names a host
 # is told again by the variable Ory reads for that path, made chug.gy's. A
-# list may carry, after gtr's, what AKS alone runs: the door's product, which
+# list may carry, after gtr's, what AKS alone runs: the door's products, which
 # a sign-in the door starts returns to (cluster/aks/door/).
-AKS_ONLY = {"SELFSERVICE_ALLOWED_RETURN_URLS": ["https://next.chug.gy"]}
+AKS_ONLY = {"SELFSERVICE_ALLOWED_RETURN_URLS": ["https://chug.chug.gy", "https://next.chug.gy"]}
 
 
 def config_urls(value, path=()):
@@ -1239,9 +1239,9 @@ if kratos_environment.get("SESSION_COOKIE_DOMAIN") != "chug.gy":
     refuse("Kratos's session cookie is not chug.gy's, so app.chug.gy does not read a sign-in at id.chug.gy")
 if (kratos_environment.get("SERVE_PUBLIC_CORS_ENABLED"), json.loads(kratos_environment.get("SERVE_PUBLIC_CORS_ALLOWED_ORIGINS") or "[]")) != (
     "true",
-    ["https://app.chug.gy", "https://next.chug.gy"],
+    ["https://app.chug.gy", "https://chug.chug.gy", "https://next.chug.gy"],
 ):
-    refuse("Kratos does not answer exactly two origins, https://app.chug.gy and https://next.chug.gy")
+    refuse("Kratos does not answer exactly three origins, https://app.chug.gy, https://chug.chug.gy and https://next.chug.gy")
 ui_environment = {
     e["name"]: e.get("value")
     for c in dig(one("Deployment", "ory", "ory-ui"), "spec", "template", "spec", "containers") or []

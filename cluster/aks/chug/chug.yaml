@@ -2,8 +2,8 @@
 # `chug.chug.gy`: the `chug` app, not the older chuggy. The namespace, the
 # service account, the disk, the Service and what the pods may reach are here;
 # its processes are ../chug-migrate/, ../chug-effects/ and ../chug-api/, layers
-# after this one. ./next.yaml serves it at `next.chug.gy` too, through the
-# door.
+# after this one. Both `chug.chug.gy` here and `next.chug.gy` (./next.yaml)
+# serve it through the door, by the Middleware `door` in ./next.yaml.
 #
 # ITS CONFIGURATION IS NOT IN THIS REPOSITORY. The whole server.json is the
 # vault secret `chug-server-config`, which External Secrets writes into the
@@ -135,6 +135,8 @@ kind: Ingress
 metadata:
   name: chug
   namespace: chug
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: chug-door@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
