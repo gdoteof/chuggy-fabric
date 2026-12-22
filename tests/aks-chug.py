@@ -16,7 +16,11 @@ applies its directory of the newest release, `chug-release`'s. Only the
 Job's layer is `force`d. `chug-effects` alone is patched, in its
 replicas, to 0 or 1.
 
-ONE IMAGE, chug/server, the `chug-build` layer's, at one full commit: every
+WHAT A RELEASE IS MADE FROM is what is rendered here: this repository's
+manifests. That a release runs them, all at the one digest its build made, is
+tests/aks-chug-release.py's.
+
+ONE IMAGE, chug/server, at one full commit, which the release writes over: every
 container's and init container's, in every layer, is
 ${REGISTRY_LOGIN_SERVER}/chug/server:<40 hex digits>, and all the same.
 
@@ -302,7 +306,7 @@ def check_workloads(view):
         if pod.get("automountServiceAccountToken") is not False:
             out.append(f"{layer}'s pod mounts an API token")
     if len(images) != 1 or not all(IMAGE.match(i or "") for i in images):
-        out.append(f"the layers run the images {sorted(map(str, images))}, not one chug/server at a full commit")
+        out.append(f"the manifests name the images {sorted(map(str, images))}, not one chug/server at a full commit")
     if not (view.pod("chug-api")["containers"][0].get("lifecycle") or {}).get("preStop"):
         out.append("chug-api stops at once, while Traefik still sends it requests")
     accounts = {d["metadata"]["name"]: d for d in view.of("ServiceAccount")}

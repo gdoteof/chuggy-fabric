@@ -2916,7 +2916,8 @@ which the `chug` layer applies, takes the highest, and the three layers apply it
 
 A person starts each build: write the commit's full hash for `@chug-commit@`
 in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
-apply, and create it in `chug-build`, as its header shows.
+apply, and create it in `chug-build`, as its header shows. That deploys the
+commit (**Deploying it**, below).
 `tests/aks-chug-build.py` holds the layer to all of this.
 
 **Running it.** The `chug` layer, `cluster/aks/chug/`, makes the namespace
@@ -2996,10 +2997,10 @@ replicas of `chug-effects`. A change to a manifest under
 `cluster/aks/chug-migrate/`, `chug-effects/` or `chug-api/` is carried by the
 next build and does nothing before it, and the image commit written there
 runs nowhere. The annotation `chug.chug.gy/commit` on each workload is the
-commit it runs:
+commit it was last given, which its pods run once it is ready:
 
     kubectl -n flux-system get ocirepository chug-release
-    kubectl -n chug get deployment -o yaml | grep chug.chug.gy/commit
+    kubectl -n chug get deployment,job -o yaml | grep chug.chug.gy/commit
 
 To take a release back, delete its version from the registry, and the source
 falls back to the one before. That fails across a migration, which the image
@@ -4125,7 +4126,8 @@ ConfigMap, and failing, as the controller does, on a setting it lacks:
 with `flux pull artifact oci://<REGISTRY_LOGIN_SERVER>/chuggy/release:<tag>
 --output <dir>` and diff `<dir>/release/chuggy-migrate` and
 `<dir>/release/chuggy` the same way. Before the first release there is
-nothing to diff.
+nothing to diff. `chug-migrate`, `chug-effects` and `chug-api` read theirs from
+`<REGISTRY_LOGIN_SERVER>/chug/release:<version>`, each at `<dir>/<layer>`.
 
 Once every layer is Ready, the listing in
 [Who reads Secrets](#who-reads-secrets) is run against the cluster.
