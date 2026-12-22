@@ -623,16 +623,17 @@
         aks-chug = import ./tests/aks-chug.nix { inherit pkgs; };
 
         # And the identity service: migrated as its database's owner, served
-        # as its app login with nothing of the owner's, two replicas, and the
-        # door's pods alone let in.
+        # as its app login with nothing of the owner's, two replicas, the
+        # door's pods and Traefik's alone let in, and /v1/tenants alone
+        # routed.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
-        # And the door, Ory Oathkeeper, in front of https://next.chug.gy: its
-        # rules run in Oathkeeper itself against stand-ins for Hydra's public
-        # keys, Kratos and the identity service, its key's public half made by
-        # the template and published by the Job's script against a stand-in
-        # Hydra, its pods reaching Hydra, Kratos and the identity service
-        # alone, and that host served by no Ingress that does not ask it.
+        # And the door, Ory Oathkeeper, in front of https://next.chug.gy and
+        # https://identity.chug.gy: its rules run in Oathkeeper itself against
+        # stand-ins for Hydra's public keys, Kratos and the identity service,
+        # its key's public half made by the template and published by the
+        # Job's script against a stand-in Hydra, its pods reaching Hydra, Kratos and the identity service
+        # alone, and those hosts served by no Ingress that does not ask it.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
         # And the chug CLI's client at Hydra: every field as declared, put by

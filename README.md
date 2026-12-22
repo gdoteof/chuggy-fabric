@@ -1487,11 +1487,12 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     its migration
     cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/chuggy-hosting/     the Hosting API, let nothing in
-    cluster/aks/identity/           the identity service, let in by the door
-                                    alone
+    cluster/aks/identity/           the identity service, and its route at
+                                    identity.chug.gy through the door
     cluster/aks/door/               the door, Ory Oathkeeper, and the Job
                                     that publishes its key; asked of every
-                                    request at next.chug.gy
+                                    request at next.chug.gy and
+                                    identity.chug.gy
                                     ([The door](#the-door))
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
@@ -1870,7 +1871,7 @@ the fixture as the live cluster has them.
 
 | Reader | Reads Secrets in | What it costs |
 |---|---|---|
-| Traefik | `chug`, `chug-gy`, `chuggy-registry`, `headlamp`, `monitoring`, `ory`, `sirdocalot`, `track-record`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
+| Traefik | `chug`, `chug-gy`, `chuggy-registry`, `headlamp`, `identity`, `monitoring`, `ory`, `sirdocalot`, `track-record`, where its Ingresses are | It routes nothing outside them. A layer bringing an Ingress adds its namespace to both providers in `platform/traefik.yaml` and a RoleBinding of `traefik-reads-secrets` in that layer, in one change: Traefik routes nothing at all until it can read every listed namespace's Secrets. An Ingress's status carries no address. |
 | kube-state-metrics | nowhere | No `kube_secret_*` series; nothing the chart installs reads them. |
 | Grafana's sidecars | `monitoring` | Dashboards and data sources load from `monitoring` alone, where all of them are. |
 | Loki's rules sidecar | `monitoring` | Rules load from `monitoring` alone; there are none. |
@@ -3348,9 +3349,13 @@ server runs `serve` as it. Each reads its own role's URL, and the serving
 container mounts nothing of the owner's ([Secrets from the Key
 Vault](#secrets-from-the-key-vault)).
 
-Its one caller is the door ([The door](#the-door)). So the door's pods
-alone are let in, on 8080: no Ingress, no route, and a NetworkPolicy that
-admits nothing else. Out, it reaches the resolver and Postgres on 5432
+[The door](#the-door) asks its `/check`, and Traefik sends it what the door
+lets through at `https://identity.chug.gy`, a tenant's machines
+(`cluster/aks/identity/route.yaml`), which the deployed image does not serve
+and answers 404. The door's pods and Traefik's are let in, on 8080, and a
+NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
+`/check`, `/healthz` and `/readyz`, on the same port, are reached by no
+route. Out, it reaches the resolver and Postgres on 5432
 outside the cluster's pod and service ranges, and nothing else.
 `tests/aks-identity.py` and `tests/aks-door.py` hold this.
 
@@ -3374,17 +3379,28 @@ serve.
 ### The door
 
 Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
-front of https://next.chug.gy: two pods over two zones, read-only, with no
-API token, answering Traefik's forward-auth on its API port, 4456, alone.
-Traefik asks it of every request at that host, by the Middleware `door` in
-`chug` (`cluster/aks/chug/next.yaml`), and routes what it lets through to
+front of https://next.chug.gy and https://identity.chug.gy: two pods over two
+zones, read-only, with no API token, answering Traefik's forward-auth on its
+API port, 4456, alone. Traefik asks it of every request at those hosts, by a
+Middleware `door` in each product's namespace. What it lets through at
+`next.chug.gy` (`cluster/aks/chug/next.yaml`) goes to
 [the orchestrator](#the-orchestrator-at-chugchuggy), the same server
-`chug.chug.gy` reaches without it. Nothing routes to the door itself, and
-nothing serves its proxy port.
+`chug.chug.gy` reaches without it; what it lets through at
+`identity.chug.gy` (`cluster/aks/identity/route.yaml`) goes to
+[the identity service](#the-identity-service). Nothing routes to the door
+itself, and nothing serves its proxy port.
 
-Every request must carry a Hydra access token or a Kratos session cookie,
-but these, which the door lets through asking no one: GET and HEAD of a
-file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
+At `identity.chug.gy` one rule, `identity-machines`, lets through GET and
+POST of `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra
+access token for the door and never by a cookie, and every refusal is JSON.
+A path that reaches the door with a percent-encoded character in it, such as
+`%2F`, matches no rule. Traefik resolves doubled slashes and dot segments
+before it routes, and Oathkeeper before it matches, so the rule decides on
+the path the service is sent.
+
+At `next.chug.gy` every request must carry a Hydra access token or a Kratos
+session cookie, but these, which the door lets through asking no one: GET and
+HEAD of a file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
 tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
 `/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`.
 
@@ -3401,8 +3417,8 @@ caller's method. Either way the person is the token's or the session's
 subject, Kratos's identity id, and the door asks the identity service
 whether that person may make that request of that tenant, from that origin,
 and passes on the claims the service answers with as a token, which the
-product is given in place of the client's. Without either, a browser is
-sent to sign in at https://id.chug.gy and is returned to
+product is given in place of the client's. At `next.chug.gy`, without either,
+a browser is sent to sign in at https://id.chug.gy and is returned to
 https://next.chug.gy; anything else is 401. A runner's token is not served
 through `next.chug.gy` yet, and uses `chug.chug.gy`. A refusal is 403; a
 URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.

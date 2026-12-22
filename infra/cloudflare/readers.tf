@@ -16,8 +16,8 @@ locals {
   # administrator adds its Read.
   reader_permissions = ["Account API Tokens Read"]
 
-  # Everything a plan here refreshes through a zone's provider: chug.tf's
-  # records, through cloudflare.company_dns.
+  # Everything a plan here refreshes through a zone's provider: chug.tf's and
+  # identity.tf's records, through cloudflare.company_dns.
   zone_reader_permissions = ["DNS Read"]
 }
 

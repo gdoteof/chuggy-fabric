@@ -1,0 +1,49 @@
+# The identity service at `identity.chug.gy`, through the door: Traefik puts
+# every request first to the door, Ory Oathkeeper (../door/door.yaml), whose
+# rule `identity-machines` lets through a tenant's machines alone, by GET and
+# POST, with a Hydra access token for https://chug.chug.gy/door. The door's
+# refusal is what the client is answered.
+#
+# NOTHING OUTSIDE /v1/tenants IS ROUTED. /check, which the door asks,
+# /healthz and /readyz are on the port this Ingress sends to, and Traefik
+# answers them 404.
+#
+# tests/aks-door.py holds that the door is asked, and tests/aks-identity.py
+# what the Ingress serves.
+---
+# The door decides by the X-Forwarded-Method, -Host and -Uri Traefik sets, so
+# a client's own must not reach it. The service is given the Authorization and
+# Cookie the door answers with in place of the client's: the door's token, and
+# no cookie.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: door
+  namespace: identity
+spec:
+  forwardAuth:
+    address: http://door.door.svc.cluster.local:4456/decisions
+    trustForwardHeader: false
+    authResponseHeaders: [Authorization, Cookie]
+---
+# Without the middleware annotation this Ingress would serve identity.chug.gy
+# without asking the door.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: identity
+  namespace: identity
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: identity-door@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: identity.chug.gy
+      http:
+        paths:
+          - path: /v1/tenants
+            pathType: Prefix
+            backend:
+              service:
+                name: identity
+                port: { name: http }
