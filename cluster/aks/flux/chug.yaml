@@ -1,12 +1,18 @@
-# What cluster/aks/chug/ declares: the orchestrator at `chug.chug.gy`, and at
-# `next.chug.gy` through the door, chuggy-ai/chuggy's server, the `chug` app.
-# `chug-migrate` waits on it.
+# What cluster/aks/chug/ declares: what the orchestrator, chuggy-ai/chuggy's
+# server, the `chug` app, stands on at `chug.chug.gy`, and at `next.chug.gy`
+# through the door. `chug-migrate`, `chug-effects` and `chug-api` run it, each
+# after the one before, and `chug-migrate` waits on this.
 #
-# NO `dependsOn`. Its pod waits on its Secret, which the `secrets` layer
-# writes once this layer has made the namespace, on its image, which the
-# `chug-build` layer's run pushes, and on the database the `postgres-setup`
-# layer's Job makes; each waits by being retried. Its Middleware is a kind
-# `platform`'s Traefik serves, and the layer applies once that is there.
+# NO `dependsOn`. The pods of those layers wait on their Secret, which the
+# `secrets` layer writes once this layer has made the namespace, on their
+# image, which the `chug-build` layer's run pushes, and on the database the
+# `postgres-setup` layer's Job makes; each waits by being retried. Its
+# Middleware is a kind `platform`'s Traefik serves, and the layer applies once
+# that is there.
+#
+# NOT `wait`. A new claim binds when its first pod is scheduled, and that pod is
+# `chug-effects`'s, which waits on this layer through `chug-migrate`: waiting
+# for the claim here would wait for ever. Ready once applied.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -20,7 +26,7 @@ spec:
     kind: GitRepository
     name: fabric
   prune: true
-  wait: true
+  wait: false
   timeout: 3m
   postBuild:
     substituteFrom:

@@ -1,6 +1,6 @@
 # The orchestrator's API (chuggy-ai/chuggy, the `chug` app): requests alone,
-# its configuration's `effects` false. No Service selects it yet: ../chug/ still
-# serves both hosts.
+# its configuration's `effects` false. The Service `chug` (../chug/) is its
+# alone, and serves both hosts.
 #
 # ROLLED WITH NONE UNAVAILABLE. The old pod serves until the new one is ready,
 # and for 5 seconds after it is told to stop, while Traefik learns that it is

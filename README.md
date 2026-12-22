@@ -2855,7 +2855,7 @@ reads into `chug-build` and the server does not, and its configuration,
 `chug-server-config`, below.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
-which the server signs in as and which runs its migrations at each start.
+which the server signs in as and which runs its migrations, once per image.
 `chug-database` in `postgres-setup` makes both
 (`cluster/aks/postgres-setup/chug.sql`), and gives the role the vault's
 `chug-database-password`, the one of its secrets External Secrets also
@@ -2873,9 +2873,8 @@ nothing anonymously: every request carries such a signature or an Entra
 token. The server reaches it at a private endpoint in the cluster's blob
 zone, signing in as `chuggy-production-chug`, which holds Storage Blob Data
 Contributor on the container and Storage Blob Delegator on the account, and
-nothing else there. The server keeps its files there once its configuration
-names the container (`files` of kind `AzureBlob`); until then they are on its
-disk.
+nothing else there. The server's configuration names the container (`files`
+of kind `AzureBlob`); the API has no lasting disk to keep a file on.
 
 **Its registry and its build.** The orchestrator uses the cluster, Flux,
 Tekton, the Postgres server and the Key Vault, and is not bound by
@@ -2909,19 +2908,36 @@ in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
 apply, and create it in `chug-build`, as its header shows.
 `tests/aks-chug-build.py` holds the layer to all of this.
 
-**Running it.** The server is the `chug` layer, `cluster/aks/chug/`, in the
-namespace `chug`: one replica of the Deployment `chug`, replaced by
-Recreate, since its data, the forge's clones and the project files, is on
-one ReadWriteOnce disk, the claim `chug-data` (8Gi, zone-redundant and
-retained), at `/var/lib/chuggy`. An init container runs `migrate` before
-the server's `serve`, both from the same image and configuration. It runs as
-the service account `chug`, annotated with `CHUG_CLIENT_ID`, with no API
-token. Two Ingresses serve it through Traefik and the company account's
-tunnel: `chug` at `chug.chug.gy`, and `chug-next` at `next.chug.gy`, every
-request of which Traefik first asks [the door](#the-door) about
-(`cluster/aks/chug/next.yaml`). Its egress is DNS, Postgres and the Key
-Vault at their private addresses, and HTTPS at public ones, never the
-metadata addresses.
+**Running it.** The `chug` layer, `cluster/aks/chug/`, makes the namespace
+`chug` and what the server stands on there, and three layers after it run
+the server, each waiting on the one before to be ready:
+
+| Layer | Runs | Replaced | Its data |
+|---|---|---|---|
+| `chug-migrate`, after `chug` | the Job `chug-migrate`, `migrate` | made again on a new image | the pod's own |
+| `chug-effects` | the Deployment `chug-effects`, `serve` | Recreate | the claim `chug-data` |
+| `chug-api` | the Deployment `chug-api`, `serve` | rolled, none unavailable | the pod's own |
+
+The API answers requests and rolls on every deploy. The effects are the one
+process that delivers, finalizes and calls the forges, and stop before they
+start: two would both act on a ticket, and the forge's clones are on one
+ReadWriteOnce disk, the claim `chug-data` (8Gi, zone-redundant and
+retained), at `/var/lib/chuggy`. All three run as the service account
+`chug`, annotated with `CHUG_CLIENT_ID`, with no API token. Flux never prunes
+the namespace or the claim.
+
+`chug-effects` has 0 replicas, set in `cluster/aks/flux/chug-effects.yaml`,
+where turning it on is a change of that number. While it is off nothing here
+delivers, finalizes or follows the journals: tickets reach no runner, and
+what is read of them goes stale. That is meant while the orchestrator still
+runs elsewhere.
+
+The Service `chug` is the API's alone. Two Ingresses serve it through
+Traefik and the company account's tunnel: `chug` at `chug.chug.gy`, and
+`chug-next` at `next.chug.gy`, every request of which Traefik first asks [the
+door](#the-door) about (`cluster/aks/chug/next.yaml`). The pods' egress is
+DNS, Postgres and the Key Vault at their private addresses, and HTTPS at
+public ones, never the metadata addresses.
 
 Its configuration, the whole `server.json`, is the vault secret
 `chug-server-config`, as text, which External Secrets copies into the
@@ -2930,49 +2946,26 @@ Secret `chug-server` in `chug` alone, mounted read-only at
 because it holds the web client's secret inline and the tenant's
 identifiers, and this repository is public. The server's identity does not
 read it; External Secrets does, by its own role assignment. To change it,
-an operator writes the new file to the vault and restarts the server once
+an operator writes the new file to the vault and restarts both processes, the
+effects first, once
 External Secrets has refreshed the Secret, which it does hourly, or at once
 on `kubectl -n chug annotate externalsecret chug-server force-sync=$(date +%s) --overwrite`:
 
     az keyvault secret set --vault-name chuggy-production-kv --name chug-server-config --file server.json --output none
-    kubectl -n chug rollout restart deployment/chug
     kubectl -n chug rollout restart deployment/chug-effects
+    kubectl -n chug rollout status deployment/chug-effects
     kubectl -n chug rollout restart deployment/chug-api
-
-**The layers it is to be replaced by** run beside it and take no traffic. In
-them the API rolls on every deploy, and the effects, the one process that
-delivers, finalizes and calls the forges, stop before they start. Three
-layers, each waiting on the one before to be ready:
-
-| Layer | Runs | Replaced | Its data |
-|---|---|---|---|
-| `chug-migrate`, after `chug` | the Job `chug-migrate`, `migrate` | made again on a new image | the pod's own |
-| `chug-effects` | the Deployment `chug-effects`, `serve` | Recreate | the claim `chug-data` |
-| `chug-api` | the Deployment `chug-api`, `serve` | rolled, none unavailable | the pod's own |
-
-They run in the namespace `chug`, as its service account. `chug-effects` has
-0 replicas, set in `cluster/aks/flux/chug-effects.yaml`. Once `chug` is gone,
-turning it on is a change of that number. Before then it would share `chug`'s
-disk: on another node it would wait for it, and on the same node run beside
-`chug` on the same data. While it is off, and the vault's configuration has
-`effects` false, no process here delivers, finalizes or follows the journals:
-tickets reach no runner, and what is read of them goes stale. That is meant
-while the orchestrator still runs elsewhere. Flux never prunes the namespace
-or the claim.
 
 Both processes are configured by the one vault secret. External Secrets
 adds two keys to the Secret `chug-server`, made of `config`: `api.json`, with
 `effects` false, and `effects.json`, with `effects` left out, which the server
 reads as true. `chug-api` mounts the first, and `chug-effects` and the Job the
-second, so what the vault's own value says of `effects` reaches `chug` alone.
+second, so what the vault's own value says of `effects` reaches neither.
 
-While `chug` is here it migrates first, in its init container, its old pod
-already gone, so a migration that fails takes the server down and the three
-layers wait on it: read `kubectl -n chug logs deployment/chug -c migrate`.
-Without it, a migration that fails holds the two layers after the Job, and
-the pods running stay. The Job is not tried again by itself after its fourth
-attempt: read its log, and delete it for Flux to make it again, or deploy an
-image that fixes it:
+A migration that fails holds the two layers after the Job, and the pods
+running stay. The Job is not tried again by itself after its fourth attempt:
+read its log, and delete it for Flux to make it again, or deploy an image
+that fixes it:
 
     kubectl -n chug logs job/chug-migrate
     kubectl -n chug delete job chug-migrate
@@ -2980,11 +2973,14 @@ image that fixes it:
 `migrate` refuses a database holding a migration its image does not, so going
 back to an image from before a migration fails there. `serve` does not: the
 API's old pod may start again while the next image's migrations are applied.
+So a migration must leave the release before it working.
+
+To copy a database in, suspend all four layers first, or Flux starts what was
+stopped: `flux suspend kustomization chug-api chug-effects chug-migrate chug`.
 
 Its image is `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>`, a commit the
-`chug-build` layer has pushed, the same one in `cluster/aks/chug/chug.yaml`
-and in the three layers beside it: a new server is a change there, merged,
-for now. A later change moves its deploys off fabric's merges.
+`chug-build` layer has pushed, the same one in each of the three layers: a new
+server is a change there, merged, for now. A later change moves its deploys off fabric's merges.
 `tests/aks-chug.py` holds the layers to this.
 
 ### SpiceDB
