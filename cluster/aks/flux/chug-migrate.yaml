@@ -1,0 +1,29 @@
+# What cluster/aks/chug-migrate/ declares: the orchestrator's migration Job.
+# It waits on `chug`, which makes the namespace and the service account.
+#
+# `force`, because a Job's pod template is immutable: a new image is a new Job
+# in place of the old. A Job that failed is not made again until it is deleted
+# or its image changes (README.md, "The orchestrator at chug.chug.gy").
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chug-migrate
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: chug
+  interval: 5m
+  retryInterval: 1m
+  path: ./cluster/aks/chug-migrate
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 30m
+  force: true
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

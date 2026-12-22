@@ -2822,8 +2822,9 @@ through [the door](#the-door). It is the `chug` app: not the `chuggy` layer's
 control plane, and sharing nothing with it. To keep the two apart, everything
 of the orchestrator's is named `chug` and kept in files of that name:
 `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
-`cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/` and
-`cluster/aks/chug/`.
+`cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/`,
+`cluster/aks/chug/`, `cluster/aks/chug-migrate/`, `cluster/aks/chug-effects/`
+and `cluster/aks/chug-api/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
 chug.gy site's `chug-gy-*` are not.
 
@@ -2935,11 +2936,56 @@ on `kubectl -n chug annotate externalsecret chug-server force-sync=$(date +%s) -
 
     az keyvault secret set --vault-name chuggy-production-kv --name chug-server-config --file server.json --output none
     kubectl -n chug rollout restart deployment/chug
+    kubectl -n chug rollout restart deployment/chug-effects
+    kubectl -n chug rollout restart deployment/chug-api
+
+**The layers it is to be replaced by** run beside it and take no traffic. In
+them the API rolls on every deploy, and the effects, the one process that
+delivers, finalizes and calls the forges, stop before they start. Three
+layers, each waiting on the one before to be ready:
+
+| Layer | Runs | Replaced | Its data |
+|---|---|---|---|
+| `chug-migrate`, after `chug` | the Job `chug-migrate`, `migrate` | made again on a new image | the pod's own |
+| `chug-effects` | the Deployment `chug-effects`, `serve` | Recreate | the claim `chug-data` |
+| `chug-api` | the Deployment `chug-api`, `serve` | rolled, none unavailable | the pod's own |
+
+They run in the namespace `chug`, as its service account. `chug-effects` has
+0 replicas, set in `cluster/aks/flux/chug-effects.yaml`. Once `chug` is gone,
+turning it on is a change of that number. Before then it would share `chug`'s
+disk: on another node it would wait for it, and on the same node run beside
+`chug` on the same data. While it is off, and the vault's configuration has
+`effects` false, no process here delivers, finalizes or follows the journals:
+tickets reach no runner, and what is read of them goes stale. That is meant
+while the orchestrator still runs elsewhere. Flux never prunes the namespace
+or the claim.
+
+Both processes are configured by the one vault secret. External Secrets
+adds two keys to the Secret `chug-server`, made of `config`: `api.json`, with
+`effects` false, and `effects.json`, with `effects` left out, which the server
+reads as true. `chug-api` mounts the first, and `chug-effects` and the Job the
+second, so what the vault's own value says of `effects` reaches `chug` alone.
+
+While `chug` is here it migrates first, in its init container, its old pod
+already gone, so a migration that fails takes the server down and the three
+layers wait on it: read `kubectl -n chug logs deployment/chug -c migrate`.
+Without it, a migration that fails holds the two layers after the Job, and
+the pods running stay. The Job is not tried again by itself after its fourth
+attempt: read its log, and delete it for Flux to make it again, or deploy an
+image that fixes it:
+
+    kubectl -n chug logs job/chug-migrate
+    kubectl -n chug delete job chug-migrate
+
+`migrate` refuses a database holding a migration its image does not, so going
+back to an image from before a migration fails there. `serve` does not: the
+API's old pod may start again while the next image's migrations are applied.
 
 Its image is `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>`, a commit the
-`chug-build` layer has pushed, written in `cluster/aks/chug/chug.yaml`: a
-new server is a change there, merged, for now. A later change moves its
-deploys off fabric's merges. `tests/aks-chug.py` holds the layer to this.
+`chug-build` layer has pushed, the same one in `cluster/aks/chug/chug.yaml`
+and in the three layers beside it: a new server is a change there, merged,
+for now. A later change moves its deploys off fabric's merges.
+`tests/aks-chug.py` holds the layers to this.
 
 ### SpiceDB
 

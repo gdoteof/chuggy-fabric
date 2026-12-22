@@ -1,67 +1,113 @@
 #!/usr/bin/env python3
 """Refuse an orchestrator workload that reads its configuration from anywhere
-but its Secret, or that could reach what its pod must not, read off what
-`kubectl kustomize` renders from cluster/aks/chug/, with
+but its Secret, that could run its effects twice or drop its API's requests
+in a deploy, or that could reach what its pods must not, read off what
+`kubectl kustomize` renders from the layers cluster/aks/chug/, chug-migrate/,
+chug-effects/ and chug-api/ and from cluster/aks/flux/, with
 cluster/aks/secrets/chug.yaml and infra/azure/chug.tf.
 
-    aks-chug.py <repository root>
+    aks-chug.py <repository root> <helm>
 
-ITS IMAGE IS chug/server, the `chug-build` layer's, at one full commit:
-every container's and init container's is
+ITS LAYERS, IN ORDER. `chug-migrate` waits on `chug`, `chug-effects` on
+`chug-migrate` and `chug-api` on `chug-effects`; each waits for what it
+applies, for 30, 20 and 15 minutes, and tries again after one. Only the
+Job's layer is `force`d. `chug-effects` alone is patched, in its
+replicas, to 0 or 1.
+
+ONE IMAGE, chug/server, the `chug-build` layer's, at one full commit: every
+container's and init container's, in every layer, is
 ${REGISTRY_LOGIN_SERVER}/chug/server:<40 hex digits>, and all the same.
 
-ITS CONFIGURATION IS ITS SECRET'S, READ-ONLY. The pod's one Secret volume is
-`chug-server`, whose `config` it mounts as server.json; every container
-mounts it read-only at /etc/chug, and none reads a Secret by env. That Secret
-is the ClusterExternalSecret `chug-server`'s, of the vault's
-`chug-server-config`, into `chug` alone; chug.tf declares that secret and
-leaves it out of `chug_reads`, so the server's identity does not read it.
+THEIR CONFIGURATION IS THEIR SECRET'S, READ-ONLY. Each pod's one Secret
+volume is `chug-server`, of which it mounts one key as server.json: `chug` the
+key `config`, `chug-api` the key `api.json`, `chug-effects` and `chug-migrate`
+the key `effects.json`. Every container mounts it read-only at /etc/chug, and
+none reads a Secret by env. That Secret is the ClusterExternalSecret
+`chug-server`'s, of the vault's `chug-server-config`, into `chug` alone; its
+template, run in helm, writes `api.json` with `effects` false and `effects.json`
+without `effects`, and both otherwise the vault's. chug.tf declares that vault
+secret and leaves it out of `chug_reads`, so the server's identity does not
+read it.
 
-ITS IDENTITY, AND NO API TOKEN. The pod runs as the ServiceAccount `chug`,
-annotated with CHUG_CLIENT_ID and labelled for workload identity, and neither
-the pod nor the account mounts an API token.
+THEIR IDENTITY, AND NO API TOKEN. Each pod runs as the ServiceAccount `chug`,
+annotated with CHUG_CLIENT_ID, and is labelled for workload identity, and
+neither a pod nor an account mounts an API token.
 
-ONE REPLICA, RECREATED, MIGRATED FIRST. One replica, the Recreate strategy;
-its init containers are `migrate` alone, `migrate --config`, and its
-containers `chug` alone, `serve --config`, both of /etc/chug/server.json.
+HOW EACH IS REPLACED. `chug` and `chug-effects` are one replica each, by
+Recreate; `chug-api` rolls, one more and none unavailable, and sleeps before
+it stops. Each is given its own time to stop and probed at /healthz. The Job
+`chug-migrate` runs `migrate --config`, and so does `chug`'s one init
+container; the three Deployments run `serve --config`.
 
 ITS DATA ON A RETAINED ZRS DISK. The claim `chug-data` is ReadWriteOnce, of
-managed-csi-zrs-retain, mounted at /var/lib/chuggy.
+managed-csi-zrs-retain, mounted at /var/lib/chuggy by `chug` and
+`chug-effects`, and by neither of the others, whose directory is their pod's
+own. Flux prunes neither the claim nor the namespace.
 
 NO METADATA. No NetworkPolicy admits 169.254.0.0/16 or 168.63.129.16.
 
 NOTHING OF app.chug.gy. Nothing rendered names it.
 
 ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
-every path of it to the Service `chug`'s port `http`, and nothing else; run
-over broken copies too, each of which it must refuse. That next.chug.gy asks
+every path of it to the Service `chug`'s port `http`, and nothing else. The
+one Service selects `chug`, and no other layer's pods. That next.chug.gy asks
 the door first is tests/aks-door.py's.
 
+Each rule on the layers, the Secret and the hosts is run over broken copies
+too, each of which it must refuse.
+
 WHAT THIS CANNOT SEE: that the image's commit has been built, that the vault
-secret holds a configuration the server accepts, and that the server starts.
+secret holds a configuration the server accepts, that the server starts, and
+that a roll drops no request.
 """
 
 import copy
 import ipaddress
+import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
 
-ROOT = Path(sys.argv[1]).resolve()
-LAYER = ROOT / "cluster" / "aks" / "chug"
+ROOT, HELM = Path(sys.argv[1]).resolve(), sys.argv[2]
+AKS = ROOT / "cluster" / "aks"
 NAMESPACE = "chug"
 SECRET = "chug-server"
 VAULT_SECRET = "chug-server-config"
 CONFIG = "/etc/chug/server.json"
 IMAGE = re.compile(r"^\$\{REGISTRY_LOGIN_SERVER\}/chug/server:[0-9a-f]{40}$")
-CONFIG_VOLUME = {
-    "name": "config",
-    "secret": {"secretName": SECRET, "defaultMode": 0o444, "items": [{"key": "config", "path": "server.json"}]},
-}
 CONFIG_MOUNT = {"name": "config", "mountPath": "/etc/chug", "readOnly": True}
+DATA = "/var/lib/chuggy"
+CLAIM = {"persistentVolumeClaim": {"claimName": "chug-data"}}
+SCRATCH = {"emptyDir": {}}
+SERVE, MIGRATE = ["serve", "--config", CONFIG], ["migrate", "--config", CONFIG]
+RECREATE = {"type": "Recreate"}
+ROLLING = {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}}
+POD_SECURITY = {
+    "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000,
+    "seccompProfile": {"type": "RuntimeDefault"},
+}
+# Deployment: how long its pod is given to stop.
+GRACE = {"chug": 45, "chug-effects": 300, "chug-api": 120}
+# Layer: its kind, strategy, init containers and containers by name and
+# arguments, key of the Secret, and data volume.
+WORKLOADS = {
+    "chug": ("Deployment", RECREATE, [("migrate", MIGRATE)], [("chug", SERVE)], "config", CLAIM),
+    "chug-migrate": ("Job", None, [], [("migrate", MIGRATE)], "effects.json", SCRATCH),
+    "chug-effects": ("Deployment", RECREATE, [], [("chug-effects", SERVE)], "effects.json", CLAIM),
+    "chug-api": ("Deployment", ROLLING, [], [("chug-api", SERVE)], "api.json", SCRATCH),
+}
+# Layer: what it waits on, and for how long it waits for what it applies.
+ORDER = {
+    "chug-migrate": ("chug", "30m"),
+    "chug-effects": ("chug-migrate", "20m"),
+    "chug-api": ("chug-effects", "15m"),
+}
+UNPRUNED = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 HOSTS = ("chug.chug.gy", "next.chug.gy")
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32"))
 
@@ -72,184 +118,447 @@ def refuse(message):
     failures.append(message)
 
 
-rendered = subprocess.run(
-    ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(LAYER)],
-    capture_output=True,
-    text=True,
-)
-if rendered.returncode != 0:
-    print(f"cluster/aks/chug does not render: {rendered.stderr.strip()}", file=sys.stderr)
-    raise SystemExit(1)
-documents = [d for d in yaml.safe_load_all(rendered.stdout) if d]
+def render(directory):
+    rendered = subprocess.run(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(AKS / directory)],
+        capture_output=True,
+        text=True,
+    )
+    if rendered.returncode != 0:
+        print(f"cluster/aks/{directory} does not render: {rendered.stderr.strip()}", file=sys.stderr)
+        raise SystemExit(1)
+    return [d for d in yaml.safe_load_all(rendered.stdout) if d]
 
 
 def name(document):
     return f"{document['kind']} {document['metadata'].get('namespace')}/{document['metadata']['name']}"
 
 
-def of(kind):
-    return [d for d in documents if d["kind"] == kind]
+class View:
+    """The four layers' documents, Flux's objects and the Secret's mapping."""
+
+    def __init__(self):
+        self.rendered = {layer: render(layer) for layer in WORKLOADS}
+        self.flux = {d["metadata"]["name"]: d["spec"] for d in render("flux") if d["kind"] == "Kustomization"}
+        self.external = next(
+            (
+                d["spec"]
+                for d in yaml.safe_load_all((AKS / "secrets" / "chug.yaml").read_text())
+                if d and d.get("kind") == "ClusterExternalSecret" and d["metadata"]["name"] == SECRET
+            ),
+            {},
+        )
+
+    def of(self, kind):
+        return [d for documents in self.rendered.values() for d in documents if d["kind"] == kind]
+
+    def workload(self, layer):
+        kind = WORKLOADS[layer][0]
+        return next(d for d in self.rendered[layer] if d["kind"] == kind and d["metadata"]["name"] == layer)
+
+    def pod(self, layer):
+        return self.workload(layer)["spec"]["template"]["spec"]
 
 
-for document in documents:
-    if document["kind"] == "Namespace":
-        if document["metadata"]["name"] != NAMESPACE:
-            refuse(f"the layer makes the namespace {document['metadata']['name']}, not {NAMESPACE} alone")
-    elif document["metadata"].get("namespace") != NAMESPACE:
-        refuse(f"the layer renders {name(document)}, outside {NAMESPACE}")
-
-# --- the Deployment ---------------------------------------------------------
-
-deployments = of("Deployment")
-if [d["metadata"]["name"] for d in deployments] != ["chug"]:
-    refuse(f"the layer renders the Deployments {[d['metadata']['name'] for d in deployments]}, not chug alone")
-    print("\n".join(failures), file=sys.stderr)
-    raise SystemExit(1)
-(deployment,) = deployments
-spec = deployment["spec"]
-template = spec["template"]
-pod = template["spec"]
-inits, containers = pod.get("initContainers", []), pod.get("containers", [])
-everyone = inits + containers
-
-if spec.get("replicas") != 1 or spec.get("strategy") != {"type": "Recreate"}:
-    refuse(f"chug runs {spec.get('replicas')} replicas by {spec.get('strategy')}, not one by Recreate")
-if [c["name"] for c in inits] != ["migrate"] or inits[0].get("args") != ["migrate", "--config", CONFIG]:
-    refuse(f"chug's init containers are {[(c['name'], c.get('args')) for c in inits]}, not migrate --config {CONFIG} alone")
-if [c["name"] for c in containers] != ["chug"] or containers[0].get("args") != ["serve", "--config", CONFIG]:
-    refuse(f"chug's containers are {[(c['name'], c.get('args')) for c in containers]}, not serve --config {CONFIG} alone")
-images = {c.get("image") for c in everyone}
-if len(images) != 1 or not all(IMAGE.match(i or "") for i in images):
-    refuse(f"chug runs the images {sorted(map(str, images))}, not one chug/server at a full commit")
-for container in everyone:
-    if "command" in container:
-        refuse(f"container {container['name']} replaces the image's entrypoint")
-
-# --- its configuration ------------------------------------------------------
-
-secret_volumes = [v for v in pod.get("volumes", []) if "secret" in v or "projected" in v]
-if secret_volumes != [CONFIG_VOLUME]:
-    refuse(f"chug's Secret volumes are {secret_volumes}, not {[CONFIG_VOLUME]}")
-for container in everyone:
-    mounts = [m for m in container.get("volumeMounts", []) if m["name"] == "config"]
-    if mounts != [CONFIG_MOUNT]:
-        refuse(f"container {container['name']} mounts the configuration as {mounts}, not read-only at /etc/chug")
-    if any("valueFrom" in e for e in container.get("env", [])) or container.get("envFrom"):
-        refuse(f"container {container['name']} reads its environment from elsewhere: a Secret is its file alone")
-mapping = [
-    d
-    for d in yaml.safe_load_all((ROOT / "cluster" / "aks" / "secrets" / "chug.yaml").read_text())
-    if d and d.get("kind") == "ClusterExternalSecret" and d["metadata"]["name"] == SECRET
-]
-external = mapping[0]["spec"] if mapping else {}
-if (
-    (external.get("externalSecretSpec") or {}).get("target", {}).get("name") != SECRET
-    or (external.get("externalSecretSpec") or {}).get("data")
-    != [{"secretKey": "config", "remoteRef": {"key": VAULT_SECRET}}]
-    or external.get("namespaceSelectors") != [{"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}]
-):
-    refuse(f"cluster/aks/secrets/chug.yaml does not map {VAULT_SECRET} alone into {SECRET}'s config, in {NAMESPACE} alone")
-chug_tf = (ROOT / "infra" / "azure" / "chug.tf").read_text()
-secrets = re.search(r"chug_secrets = toset\(\[(.*?)\]\)", chug_tf, re.S)
-reads = re.search(r"chug_reads\s*=\s*setsubtract\(local\.chug_secrets, \[([^\]]*)\]\)", chug_tf)
-if not secrets or f'"{VAULT_SECRET}"' not in secrets.group(1):
-    refuse(f"infra/azure/chug.tf does not declare {VAULT_SECRET}")
-if not reads or f'"{VAULT_SECRET}"' not in reads.group(1):
-    refuse(f"infra/azure/chug.tf does not leave {VAULT_SECRET} out of chug_reads: the server's identity would read it")
-
-# --- its identity -----------------------------------------------------------
-
-accounts = {d["metadata"]["name"]: d for d in of("ServiceAccount")}
-account = accounts.get("chug") or {}
-if pod.get("serviceAccountName") != "chug":
-    refuse(f"chug runs as {pod.get('serviceAccountName')}, not the ServiceAccount chug")
-if (account.get("metadata") or {}).get("annotations") != {"azure.workload.identity/client-id": "${CHUG_CLIENT_ID}"}:
-    refuse("the ServiceAccount chug is not annotated with CHUG_CLIENT_ID alone")
-if (template["metadata"].get("labels") or {}).get("azure.workload.identity/use") != "true":
-    refuse("chug's pod is not labelled for workload identity")
-if pod.get("automountServiceAccountToken") is not False or any(
-    a.get("automountServiceAccountToken") is not False for a in accounts.values()
-):
-    refuse("chug's pod or a ServiceAccount in the layer mounts an API token")
-
-# --- its data ---------------------------------------------------------------
-
-claims = {d["metadata"]["name"]: d["spec"] for d in of("PersistentVolumeClaim")}
-claim = claims.get("chug-data") or {}
-if list(claims) != ["chug-data"] or claim.get("storageClassName") != "managed-csi-zrs-retain" or claim.get(
-    "accessModes"
-) != ["ReadWriteOnce"]:
-    refuse(f"the layer's claims are {claims}, not chug-data alone, ReadWriteOnce, of managed-csi-zrs-retain")
-data = [v["name"] for v in pod.get("volumes", []) if (v.get("persistentVolumeClaim") or {}).get("claimName") == "chug-data"]
-for container in containers:
-    if not any(m["name"] in data and m["mountPath"] == "/var/lib/chuggy" for m in container.get("volumeMounts", [])):
-        refuse(f"container {container['name']} does not mount chug-data at /var/lib/chuggy")
-
-# --- egress -----------------------------------------------------------------
-
-for network in METADATA:
-    for policy in of("NetworkPolicy"):
-        for rule in policy["spec"].get("egress", []):
-            for peer in rule.get("to", []):
-                block = peer.get("ipBlock")
-                if not block:
-                    continue
-                # Two CIDR blocks either nest or are apart, so what the block
-                # admits of the metadata range is the narrower of the two.
-                cidr = ipaddress.ip_network(block["cidr"])
-                if not cidr.overlaps(network):
-                    continue
-                admitted = network if network.subnet_of(cidr) else cidr
-                excepted = [ipaddress.ip_network(e) for e in block.get("except", [])]
-                if not any(admitted.subnet_of(e) for e in excepted):
-                    refuse(f"{name(policy)} admits {network} through {block['cidr']}")
-if not any("Egress" in p["spec"].get("policyTypes", []) and p["spec"].get("podSelector") == {} for p in of("NetworkPolicy")):
-    refuse("no NetworkPolicy limits every pod's egress in the layer")
-
-# --- nothing of app.chug.gy -------------------------------------------------
-
-if "app.chug.gy" in rendered.stdout:
-    refuse("the layer names app.chug.gy")
-
-# --- its two hosts ----------------------------------------------------------
+def check_documents(view):
+    out = []
+    for layer, documents in view.rendered.items():
+        kind = WORKLOADS[layer][0]
+        for document in documents:
+            if document["kind"] == "Namespace":
+                if document["metadata"]["name"] != NAMESPACE:
+                    out.append(f"{layer} makes the namespace {document['metadata']['name']}, not {NAMESPACE} alone")
+            elif document["metadata"].get("namespace") != NAMESPACE:
+                out.append(f"{layer} renders {name(document)}, outside {NAMESPACE}")
+        held = documents if layer != "chug" else [
+            d for d in documents if d["kind"] in ("Deployment", "Job", "CronJob", "StatefulSet", "DaemonSet", "Pod")
+        ]
+        if [(d["kind"], d["metadata"]["name"]) for d in held] != [(kind, layer)]:
+            out.append(f"{layer} renders {[name(d) for d in held]}, not the {kind} {layer} alone")
+        if "app.chug.gy" in json.dumps(documents):
+            out.append(f"{layer} names app.chug.gy")
+    return out
 
 
-def misrouted(ingresses):
+def check_order(view):
+    out = []
+    if (view.flux.get("chug") or {}).get("wait") is not True:
+        out.append("the layer chug does not wait for what it applies, and chug-migrate waits on it")
+    for layer, (before, timeout) in ORDER.items():
+        spec = view.flux.get(layer) or {}
+        if spec.get("dependsOn") != [{"name": before}]:
+            out.append(f"the layer {layer} waits on {spec.get('dependsOn')}, not {before} alone")
+        held = {
+            "path": f"./cluster/aks/{layer}",
+            "sourceRef": {"kind": "GitRepository", "name": "fabric"},
+            "prune": True,
+            "wait": True,
+            "timeout": timeout,
+            "retryInterval": "1m",
+            "postBuild": {"substituteFrom": [{"kind": "ConfigMap", "name": "azure-settings"}]},
+        }
+        for key, value in held.items():
+            if spec.get(key) != value:
+                out.append(f"the layer {layer} has {key} {spec.get(key)}, not {value}")
+        if bool(spec.get("force")) != (layer == "chug-migrate"):
+            out.append(f"the layer {layer} has force {spec.get('force')}: the Job's alone is made again on a change")
+        if spec.get("suspend"):
+            out.append(f"the layer {layer} is suspended")
+        patches = spec.get("patches") or []
+        if layer != "chug-effects":
+            if patches:
+                out.append(f"the layer {layer} is patched")
+            continue
+        operations = [yaml.safe_load(p.get("patch", "")) for p in patches]
+        if (
+            [p.get("target") for p in patches] != [{"kind": "Deployment", "name": layer}]
+            or operations not in [[[{"op": "replace", "path": "/spec/replicas", "value": n}]] for n in (0, 1)]
+        ):
+            out.append(f"the layer {layer} is patched by {patches}, not in its replicas alone, to 0 or 1")
+    return out
+
+
+def check_workloads(view):
+    out, images = [], set()
+    for layer, (kind, strategy, inits, containers, key, data) in WORKLOADS.items():
+        spec = view.workload(layer)["spec"]
+        template, pod = spec["template"], spec["template"]["spec"]
+        everyone = pod.get("initContainers", []) + pod.get("containers", [])
+        if kind == "Deployment" and (spec.get("replicas") != 1 or spec.get("strategy") != strategy):
+            out.append(f"{layer} runs {spec.get('replicas')} replicas by {spec.get('strategy')}, not one by {strategy}")
+        for held, wanted in ((pod.get("initContainers", []), inits), (pod.get("containers", []), containers)):
+            if [(c["name"], c.get("args")) for c in held] != wanted:
+                out.append(f"{layer} runs {[(c['name'], c.get('args')) for c in held]}, not {wanted}")
+        images |= {c.get("image") for c in everyone}
+
+        volumes = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in pod.get("volumes", [])}
+        config = {"secret": {"secretName": SECRET, "defaultMode": 0o444, "items": [{"key": key, "path": "server.json"}]}}
+        secrets = {n: v for n, v in volumes.items() if "secret" in v or "projected" in v}
+        if secrets != {"config": config}:
+            out.append(f"{layer}'s Secret volumes are {secrets}, not {config} alone")
+        if volumes.get("data") != data or [
+            n for n, v in volumes.items() if "persistentVolumeClaim" in v
+        ] != (["data"] if data == CLAIM else []):
+            out.append(f"{layer}'s data is {volumes.get('data')}, not {data}")
+        for container in everyone:
+            where = f"{layer}'s container {container['name']}"
+            mounts = container.get("volumeMounts", [])
+            if "command" in container:
+                out.append(f"{where} replaces the image's entrypoint")
+            if [m for m in mounts if m["name"] == "config"] != [CONFIG_MOUNT]:
+                out.append(f"{where} does not mount the configuration read-only at /etc/chug alone")
+            if [m["mountPath"] for m in mounts if m["name"] == "data"] != [DATA]:
+                out.append(f"{where} does not mount its data at {DATA}")
+            if any("valueFrom" in e for e in container.get("env", [])) or container.get("envFrom"):
+                out.append(f"{where} reads its environment from elsewhere: a Secret is its file alone")
+            security = container.get("securityContext") or {}
+            if (
+                security.get("readOnlyRootFilesystem") is not True
+                or security.get("allowPrivilegeEscalation") is not False
+                or security.get("capabilities") != {"drop": ["ALL"]}
+            ):
+                out.append(f"{where} runs with {security}: a writable root, an escalation or a capability")
+
+        if kind == "Deployment":
+            if pod.get("terminationGracePeriodSeconds") != GRACE[layer]:
+                out.append(f"{layer} is given {pod.get('terminationGracePeriodSeconds')} seconds to stop, not {GRACE[layer]}")
+            for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+                asked = (pod["containers"][0].get(probe) or {}).get("httpGet")
+                if asked != {"path": "/healthz", "port": "http"}:
+                    out.append(f"{layer}'s {probe} asks {asked}, not /healthz")
+        if pod.get("securityContext") != POD_SECURITY:
+            out.append(f"{layer}'s pod runs with {pod.get('securityContext')}, not {POD_SECURITY}")
+        if pod.get("serviceAccountName") != "chug":
+            out.append(f"{layer} runs as {pod.get('serviceAccountName')}, not the ServiceAccount chug")
+        if (template["metadata"].get("labels") or {}).get("azure.workload.identity/use") != "true":
+            out.append(f"{layer}'s pod is not labelled for workload identity")
+        if pod.get("automountServiceAccountToken") is not False:
+            out.append(f"{layer}'s pod mounts an API token")
+    if len(images) != 1 or not all(IMAGE.match(i or "") for i in images):
+        out.append(f"the layers run the images {sorted(map(str, images))}, not one chug/server at a full commit")
+    if not (view.pod("chug-api")["containers"][0].get("lifecycle") or {}).get("preStop"):
+        out.append("chug-api stops at once, while Traefik still sends it requests")
+    accounts = {d["metadata"]["name"]: d for d in view.of("ServiceAccount")}
+    account = accounts.get("chug") or {}
+    if (account.get("metadata") or {}).get("annotations") != {"azure.workload.identity/client-id": "${CHUG_CLIENT_ID}"}:
+        out.append("the ServiceAccount chug is not annotated with CHUG_CLIENT_ID alone")
+    if any(a.get("automountServiceAccountToken") is not False for a in accounts.values()):
+        out.append("a ServiceAccount in the layer mounts an API token")
+    return out
+
+
+def check_data(view):
+    out = []
+    claims = {d["metadata"]["name"]: d for d in view.of("PersistentVolumeClaim")}
+    claim = (claims.get("chug-data") or {}).get("spec") or {}
+    if (list(claims), claim.get("storageClassName"), claim.get("accessModes")) != (
+        ["chug-data"], "managed-csi-zrs-retain", ["ReadWriteOnce"]
+    ):
+        out.append(f"the layers' claims are {claims}, not chug-data alone, ReadWriteOnce, of managed-csi-zrs-retain")
+    for document in view.of("Namespace") + list(claims.values()):
+        if not UNPRUNED.items() <= (document["metadata"].get("annotations") or {}).items():
+            out.append(f"Flux prunes {document['kind']} {document['metadata']['name']} when its manifest goes")
+    return out
+
+
+# --- the Secret, and its template run -----------------------------------------
+
+# What a template that drops, renames or reorders would lose: `effects` as the
+# vault holds it, a null, a false, an empty list, and text a quote or a brace
+# ends.
+SAMPLES = [
+    {
+        "effects": effects,
+        "listen": {"host": "0.0.0.0", "port": 48080},
+        "forge": {"plainGit": False, "directory": "/var/lib/chuggy/forge"},
+        "issuers": [{"issuer": "https://issuer.invalid/a?b=<c>&d", "audience": ["one", "two"]}],
+        "projects": [],
+        "nothing": None,
+        "text": "a \"quote\", a {{ brace }} and a \\ backslash\nand é",
+    }
+    for effects in (False, True)
+] + [{"listen": {"port": 1}}]
+
+
+def helm(texts, sample):
+    with tempfile.TemporaryDirectory() as work:
+        chart = Path(work, "chart")
+        (chart / "templates").mkdir(parents=True)
+        (chart / "Chart.yaml").write_text("apiVersion: v2\nname: chug-server\nversion: 0.0.1\n")
+        # External Secrets gives a template the mapped keys as `.`; here they
+        # are a dict.
+        for number, text in enumerate(texts):
+            (chart / "templates" / f"{number}.txt").write_text(
+                '{{- with dict "config" .Values.config -}}' + text + "{{- end -}}"
+            )
+        Path(work, "config.json").write_text(sample)
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": work}
+        env |= {f"HELM_{v}_HOME": str(Path(work, v)) for v in ("CACHE", "CONFIG", "DATA")}
+        result = subprocess.run(
+            [HELM, "template", "chug", str(chart), "--set-file", f"config={work}/config.json"],
+            capture_output=True, text=True, env=env,
+        )
+    if result.returncode != 0:
+        return None
+    parts = re.split(r"^---\n# Source: chug-server/templates/(\d+)\.txt\n", result.stdout, flags=re.M)
+    return {int(n): text for n, text in zip(parts[1::2], parts[2::2])}
+
+
+def check_secret(view):
+    out = []
+    external = view.external.get("externalSecretSpec") or {}
+    target = external.get("target") or {}
+    template = target.get("template") or {}
+    if (
+        target.get("name") != SECRET
+        or external.get("data") != [{"secretKey": "config", "remoteRef": {"key": VAULT_SECRET}}]
+        or view.external.get("namespaceSelectors") != [{"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}}]
+    ):
+        out.append(f"cluster/aks/secrets/chug.yaml does not map {VAULT_SECRET} alone into {SECRET}, in {NAMESPACE} alone")
+    texts = template.get("data") or {}
+    if (template.get("engineVersion"), template.get("mergePolicy"), sorted(texts)) != (
+        "v2", "Merge", ["api.json", "effects.json"]
+    ):
+        out.append(f"{SECRET}'s template does not add api.json and effects.json alone to the key it maps")
+        return out
+    for sample in SAMPLES:
+        written = helm([texts["api.json"], texts["effects.json"]], json.dumps(sample))
+        rest = {k: v for k, v in sample.items() if k != "effects"}
+        for number, key, wanted in ((0, "api.json", {**rest, "effects": False}), (1, "effects.json", rest)):
+            try:
+                found = json.loads((written or {})[number])
+            except (KeyError, ValueError) as error:
+                out.append(f"{SECRET}'s template writes no JSON into {key}: {error!r}")
+                continue
+            if found != wanted:
+                out.append(f"{SECRET}'s template writes {found} into {key} of {sample}, not {wanted}")
+    if helm([texts["api.json"]], "{ not json") is not None or helm([texts["effects.json"]], "{ not json") is not None:
+        out.append(f"{SECRET}'s template writes something of a value that is not JSON")
+    return out
+
+
+def check_grant():
+    chug_tf = (ROOT / "infra" / "azure" / "chug.tf").read_text()
+    secrets = re.search(r"chug_secrets = toset\(\[(.*?)\]\)", chug_tf, re.S)
+    reads = re.search(r"chug_reads\s*=\s*setsubtract\(local\.chug_secrets, \[([^\]]*)\]\)", chug_tf)
+    if not secrets or f'"{VAULT_SECRET}"' not in secrets.group(1):
+        refuse(f"infra/azure/chug.tf does not declare {VAULT_SECRET}")
+    if not reads or f'"{VAULT_SECRET}"' not in reads.group(1):
+        refuse(f"infra/azure/chug.tf does not leave {VAULT_SECRET} out of chug_reads: the server's identity would read it")
+
+
+# --- egress -------------------------------------------------------------------
+
+
+def check_egress(view):
+    out = []
+    policies = view.of("NetworkPolicy")
+    for network in METADATA:
+        for policy in policies:
+            for rule in policy["spec"].get("egress", []):
+                for peer in rule.get("to", []):
+                    block = peer.get("ipBlock")
+                    if not block:
+                        continue
+                    # Two CIDR blocks either nest or are apart, so what the
+                    # block admits of the metadata range is the narrower.
+                    cidr = ipaddress.ip_network(block["cidr"])
+                    if not cidr.overlaps(network):
+                        continue
+                    admitted = network if network.subnet_of(cidr) else cidr
+                    excepted = [ipaddress.ip_network(e) for e in block.get("except", [])]
+                    if not any(admitted.subnet_of(e) for e in excepted):
+                        out.append(f"{name(policy)} admits {network} through {block['cidr']}")
+    if not any("Egress" in p["spec"].get("policyTypes", []) and p["spec"].get("podSelector") == {} for p in policies):
+        out.append("no NetworkPolicy limits every pod's egress in the layers")
+    return out
+
+
+# --- its two hosts ------------------------------------------------------------
+
+
+def check_hosts(view):
     """What the Ingresses serve, where it is not each of HOSTS, whole, to the
-    Service `chug`; None where it is."""
-    served = []
-    for ingress in ingresses:
+    Service `chug`, and what the Services select."""
+    out, served = [], []
+    for ingress in view.of("Ingress"):
         if "defaultBackend" in ingress["spec"]:
             served.append((None, None, None, ingress["spec"]["defaultBackend"]))
         for rule in ingress["spec"].get("rules") or []:
             for path in (rule.get("http") or {}).get("paths") or [{}]:
                 served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
     wanted = [(h, "/", "Prefix", {"service": {"name": "chug", "port": {"name": "http"}}}) for h in HOSTS]
-    return None if sorted(served, key=str) == sorted(wanted, key=str) else served
+    if sorted(served, key=str) != sorted(wanted, key=str):
+        out.append(f"the Ingresses serve {served}, not {' and '.join(HOSTS)} alone, each whole to the Service chug")
+    selected = [(d["metadata"]["name"], d["spec"].get("selector")) for d in view.of("Service")]
+    if selected != [("chug", {"app": "chug"})]:
+        out.append(f"the Services select {selected}, not the Deployment chug alone")
+    for layer in WORKLOADS:
+        labels = view.workload(layer)["spec"]["template"]["metadata"].get("labels") or {}
+        for service, selector in selected:
+            if layer != "chug" and (selector or {}).items() <= labels.items():
+                out.append(f"the Service {service} sends {layer}'s pods traffic")
+    return out
 
 
-def by_host(ingresses, host):
-    return next(i for i in ingresses if i["spec"]["rules"][0]["host"] == host)
+def by_host(view, host):
+    return next(i for i in view.of("Ingress") if i["spec"]["rules"][0]["host"] == host)
 
 
-if served := misrouted(of("Ingress")):
-    refuse(f"the layer's Ingresses serve {served}, not {' and '.join(HOSTS)} alone, each whole to the Service chug")
-else:
-    for breakage, change in (
-        ("a third host", lambda i: by_host(i, HOSTS[0])["spec"]["rules"].append(
-            dict(by_host(i, HOSTS[0])["spec"]["rules"][0], host="other.chug.gy"))),
-        ("no next.chug.gy", lambda i: i.remove(by_host(i, HOSTS[1]))),
-        ("every other host, by a default backend", lambda i: by_host(i, HOSTS[1])["spec"].update(
-            defaultBackend={"service": {"name": "chug", "port": {"name": "http"}}})),
-        ("next.chug.gy to another Service", lambda i: by_host(i, HOSTS[1])["spec"]["rules"][0]["http"]["paths"][0][
-            "backend"]["service"].update(name="other")),
-    ):
-        copied = copy.deepcopy(of("Ingress"))
+def container(view, layer):
+    return view.pod(layer)["containers"][0]
+
+
+def volume(view, layer, wanted):
+    return next(v for v in view.pod(layer)["volumes"] if v["name"] == wanted)
+
+
+def template_data(view):
+    return view.external["externalSecretSpec"]["target"]["template"]["data"]
+
+
+def set_volume(layer, source):
+    def change(view):
+        held = volume(view, layer, "data")
+        held.clear()
+        held.update(name="data", **source)
+    return change
+
+
+def set_key(layer, key):
+    return lambda v: volume(v, layer, "config")["secret"]["items"][0].update(key=key)
+
+
+def relabel(layer):
+    def change(view):
+        spec = view.workload(layer)["spec"]
+        spec["selector"]["matchLabels"]["app"] = "chug"
+        spec["template"]["metadata"]["labels"]["app"] = "chug"
+    return change
+
+
+CHECKS = [check_documents, check_order, check_workloads, check_data, check_secret, check_egress, check_hosts]
+BACKEND = {"service": {"name": "chug", "port": {"name": "http"}}}
+BROKEN = [
+    ("the API's pods labelled as chug's", check_hosts, relabel("chug-api")),
+    ("the effects' pods labelled as chug's", check_hosts, relabel("chug-effects")),
+    ("the API with no readiness probe", check_workloads, lambda v: container(v, "chug-api").pop("readinessProbe")),
+    ("the API given the default time to stop", check_workloads,
+     lambda v: v.pod("chug-api").pop("terminationGracePeriodSeconds")),
+    ("the effects given the default time to stop", check_workloads,
+     lambda v: v.pod("chug-effects").pop("terminationGracePeriodSeconds")),
+    ("the claim read by the Job, beside its data", check_workloads,
+     lambda v: v.pod("chug-migrate")["volumes"].append(
+         {"name": "more", "persistentVolumeClaim": {"claimName": "chug-data", "readOnly": True}})),
+    ("the layer chug not waiting for its server", check_order, lambda v: v.flux["chug"].update(wait=False)),
+    ("a pod with no security context", check_workloads, lambda v: v.pod("chug-api").pop("securityContext")),
+    ("a second Deployment beside the effects", check_documents,
+     lambda v: v.rendered["chug-effects"].append(dict(copy.deepcopy(v.workload("chug-api"))))),
+    ("the effects not waiting on the migrations", check_order,
+     lambda v: v.flux["chug-effects"].update(dependsOn=[{"name": "chug"}])),
+    ("the API not waiting on the effects", check_order, lambda v: v.flux["chug-api"].pop("dependsOn")),
+    ("the effects' layer not waiting for its pod", check_order, lambda v: v.flux["chug-effects"].update(wait=False)),
+    ("a shorter wait for the migrations", check_order, lambda v: v.flux["chug-migrate"].update(timeout="3m")),
+    ("a Job never made again", check_order, lambda v: v.flux["chug-migrate"].pop("force")),
+    ("two effects processes, by the patch", check_order,
+     lambda v: v.flux["chug-effects"]["patches"][0].update(
+         patch="- {op: replace, path: /spec/replicas, value: 2}")),
+    ("the effects' strategy, by the patch", check_order,
+     lambda v: v.flux["chug-effects"]["patches"][0].update(
+         patch="- {op: replace, path: /spec/strategy, value: {type: RollingUpdate}}")),
+    ("the effects rolled", check_workloads, lambda v: v.workload("chug-effects")["spec"].update(strategy=ROLLING)),
+    ("the API recreated", check_workloads, lambda v: v.workload("chug-api")["spec"].update(strategy=RECREATE)),
+    ("the API rolled with one unavailable", check_workloads,
+     lambda v: v.workload("chug-api")["spec"]["strategy"]["rollingUpdate"].update(maxUnavailable=1)),
+    ("the API stopped at once", check_workloads, lambda v: container(v, "chug-api").pop("lifecycle")),
+    ("the API with the effects' configuration", check_workloads, set_key("chug-api", "effects.json")),
+    ("the effects with the API's configuration", check_workloads, set_key("chug-effects", "api.json")),
+    ("the effects with the vault's configuration", check_workloads, set_key("chug-effects", "config")),
+    ("the API on the claim", check_workloads, set_volume("chug-api", CLAIM)),
+    ("the Job on the claim", check_workloads, set_volume("chug-migrate", CLAIM)),
+    ("the effects off the claim", check_workloads, set_volume("chug-effects", SCRATCH)),
+    ("another image in one layer", check_workloads,
+     lambda v: container(v, "chug-api").update(image="${REGISTRY_LOGIN_SERVER}/chug/server:" + "0" * 40)),
+    ("a Job that serves", check_workloads, lambda v: container(v, "chug-migrate").update(args=SERVE)),
+    ("another account", check_workloads, lambda v: v.pod("chug-effects").update(serviceAccountName="default")),
+    ("an API token", check_workloads, lambda v: v.pod("chug-api").pop("automountServiceAccountToken")),
+    ("no workload identity", check_workloads,
+     lambda v: v.workload("chug-api")["spec"]["template"]["metadata"]["labels"].pop("azure.workload.identity/use")),
+    ("a prunable claim", check_data, lambda v: v.of("PersistentVolumeClaim")[0]["metadata"].pop("annotations")),
+    ("a prunable namespace", check_data, lambda v: v.of("Namespace")[0]["metadata"].pop("annotations")),
+    ("the API's effects as the vault has them", check_secret,
+     lambda v: template_data(v).update({"api.json": '{{ index . "config" }}'})),
+    ("the effects' as the vault has them", check_secret,
+     lambda v: template_data(v).update({"effects.json": '{{ index . "config" }}'})),
+    ("the API's effects merged, which drops the false", check_secret,
+     lambda v: template_data(v).update({"api.json":
+         '{{ merge (dict "effects" false) (index . "config" | mustFromJson) | toJson }}'})),
+    ("a template that takes what is not JSON", check_secret,
+     lambda v: template_data(v).update({"effects.json":
+         template_data(v)["effects.json"].replace("mustFromJson", "fromJson")})),
+    ("a third key", check_secret, lambda v: template_data(v).update(other='{{ index . "config" }}')),
+    ("a third host", check_hosts, lambda v: by_host(v, HOSTS[0])["spec"]["rules"].append(
+        dict(by_host(v, HOSTS[0])["spec"]["rules"][0], host="other.chug.gy"))),
+    ("no next.chug.gy", check_hosts, lambda v: v.rendered["chug"].remove(by_host(v, HOSTS[1]))),
+    ("every other host, by a default backend", check_hosts,
+     lambda v: by_host(v, HOSTS[1])["spec"].update(defaultBackend=BACKEND)),
+    ("next.chug.gy to another Service", check_hosts,
+     lambda v: by_host(v, HOSTS[1])["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"].update(name="other")),
+    ("traffic to the effects", check_hosts, lambda v: v.of("Service")[0]["spec"]["selector"].update(app="chug-effects")),
+]
+
+view = View()
+for check in CHECKS:
+    failures += check(view)
+check_grant()
+if not failures:
+    for breakage, check, change in BROKEN:
+        copied = copy.deepcopy(view)
         change(copied)
-        if not misrouted(copied):
-            refuse(f"the Ingresses' hosts: the broken copy `{breakage}` is not refused")
+        if not check(copied):
+            refuse(f"the broken copy `{breakage}` is not refused")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS chug: {deployment['metadata']['name']}, its configuration, identity, data, egress and hosts, held")
+print(f"AKS chug: {', '.join(WORKLOADS)}, their order, configuration, identity, data, egress and hosts, held")
