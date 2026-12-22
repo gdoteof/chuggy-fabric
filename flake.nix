@@ -552,7 +552,8 @@
         # And the plan a ticket changing it is shown for approval: made by
         # main's script from the ticket's Terraform, read-only, refused where
         # the ticket's tree could reach past its resources, and summarised
-        # without a value; and the catalog's workloads and plan for it.
+        # from its JSON without a value, beside Terraform's masked plan; and
+        # the catalog's workloads and plan for it.
         plan-azure = import ./tests/plan-azure.nix { inherit pkgs; };
 
         # And who may change it: infra/azure on the plan `azure` alone, and

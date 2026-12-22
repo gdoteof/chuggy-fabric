@@ -3615,8 +3615,12 @@ The script's header states what it plans, when it plans nothing instead, and
 what leaves the job; `tests/plan-azure.py` holds it and the catalog's entries.
 
 A person approving sees `azure-plan/plan.md`: main's commit and the ticket's,
-Terraform's version, and each change's address and effect, and no attribute
-value. Only an Admin may answer it: what lands is applied unattended by the
+Terraform's version, and each change's address and effect, then Terraform's
+readable plan, as `terraform show -no-color` prints it with sensitive values
+masked. Nothing in it is taken from the JSON plan, and the JSON plan, the saved
+plan and the tokens never leave the job. Where the readable plan would take the
+document past 1,000,000 bytes it is cut at a line's end, under a line saying
+so; the job's log holds all of it. Only an Admin may answer it: what lands is applied unattended by the
 next run `build-trigger` starts, so the approver is the last person to read a
 change before Azure carries it out. The stage keeps its destructive rule,
 Admin too, because chuggy lists a stage's Delete and Replace approvals, and
