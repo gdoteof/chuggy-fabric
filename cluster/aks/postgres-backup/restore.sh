@@ -12,8 +12,9 @@
 # The checks: the copy is named for a second no later than $CLOCK_SKEW_SECONDS
 # from now and no older than $MAX_AGE_HOURS; it decrypts with the identity
 # given, and age refuses a byte changed after encryption; it holds a finished
-# dump; every role it creates is restored, and each database restores with its
-# owners and grants, in one transaction, stopping at the first error, less
+# dump; every role and every membership it creates is restored, each
+# membership with its options, and each database restores with its owners and
+# grants, in one transaction, stopping at the first error, less
 # Azure's own extensions and their comments (below); every table the archive
 # carries data for is there; and the copy holds at least one row.
 #
@@ -81,15 +82,31 @@ trap 'pg_ctl --pgdata="$SCRATCH_DIR/data" --mode=immediate stop >/dev/null 2>&1 
 
 sql() { psql -X --no-align --tuples-only -v ON_ERROR_STOP=1 "$@"; }
 
-# The roles, past what a scratch server refuses: a membership granted by the
-# source's own superuser, which has no such standing here, and a setting only
-# Azure knows. Each error is printed, and every role the copy creates has to
-# exist after it.
-psql -X --quiet --dbname=postgres --file="$plain/globals.sql" >/dev/null
+# A line of pg_dumpall's that grants a role to a role, and the grantor it
+# names. fmtId quotes a name it does not leave lowercase, so an unquoted role
+# here is lowercase and no keyword of a GRANT on an object is.
+membership='^GRANT ("([^"]|"")+"|[a-z_][a-z0-9_$]*) TO '
+grantor=' GRANTED BY ("([^"]|"")+"|[a-z_][a-z0-9_$]*);$'
+memberships() { sed -nE "/$membership/{s/$grantor/;/;p}"; }
+
+# The roles, with each membership granted by the scratch superuser: the
+# source's grantors are Azure's superuser and the server's administrator,
+# which have no such standing here. Each error is printed and the load goes
+# on past it; the one left is the tablespace at a directory only Azure's
+# server has. Every role the copy creates has to exist after it, and every
+# membership the copy grants has to be on the server with its options, as
+# pg_dumpall writes it of this server as dump.sh does of the source.
+sed -E "/$membership/s/$grantor/;/" "$plain/globals.sql" |
+  psql -X --quiet --dbname=postgres >/dev/null
 while read -r role; do
   present=$(sql --dbname=postgres --set=r="$role" <<<"SELECT count(*) FROM pg_roles WHERE rolname = :'r'")
   [ "$present" = 1 ] || refuse "$stamp's role $role is not restored"
 done < <(sed -n 's/^CREATE ROLE \([A-Za-z0-9_]*\);$/\1/p' "$plain/globals.sql")
+restored=$(pg_dumpall --globals-only --no-role-passwords | memberships) ||
+  refuse "the scratch server's roles do not dump"
+while IFS= read -r line; do
+  grep -qxF -- "$line" <<<"$restored" || refuse "$stamp's membership $line is not restored"
+done < <(memberships <"$plain/globals.sql")
 
 # Azure's own extensions, which Azure installs in `postgres` and a server
 # elsewhere does not have. Nothing of chuggy's or Ory's uses them, so either,
