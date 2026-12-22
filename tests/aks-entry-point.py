@@ -116,16 +116,16 @@ ReadWriteOnce claim on a zone-redundant class that is retained, and are
 required onto one node, which is all one disk attaches to. Nothing
 claims ReadWriteMany. Hydra and Kratos are told every value gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
-path, and Kratos's session cookie is chug.gy's. No Ingress on AKS names a
-vteng.io host.
+path, a list with AKS's own after gtr's (AKS_ONLY below), and Kratos's
+session cookie is chug.gy's. No Ingress on AKS names a vteng.io host.
 
 THE CORE POOL KEEPS chuggy AND ORY AHEAD OF WHAT WATCHES THEM. The four on
 one disk are ranked alike by gtr's own `chuggy-durable`; every other
-Deployment of the `chuggy` and `ory` layers by `chuggy-serving`, below it,
-which preempts; Alloy by `chuggy-logs`, which preempts nothing and ranks no
-lower than `chuggy-serving`. All three rank above zero and below the system
-classes, `platform` declares them and no other, and none is a default. No
-other workload, and no other chart's values, names a class.
+Deployment of the `chuggy`, `ory` and `door` layers by `chuggy-serving`,
+below it, which preempts; Alloy by `chuggy-logs`, which preempts nothing
+and ranks no lower than `chuggy-serving`. All three rank above zero and
+below the system classes, `platform` declares them and no other, and none
+is a default. No other workload, and no other chart's values, names a class.
 
 TRAEFIK AND CLOUDFLARED ARE WHERE THE MANIFESTS EXPECT THEM, AND THE TUNNEL
 ROUTES WHAT AN INGRESS SERVES. The tunnel routes exactly the hosts the
@@ -1107,8 +1107,8 @@ for document in everything:
 
 # What the core pool keeps when it runs short. The four on one disk rank
 # highest, alike, by gtr's own `chuggy-durable`; every other Deployment of
-# chuggy's and Ory's by `chuggy-serving` below it; Alloy by `chuggy-logs`,
-# which preempts nothing and which `chuggy-serving` cannot preempt. `platform`
+# chuggy's, Ory's and the door's by `chuggy-serving` below it; Alloy by
+# `chuggy-logs`, which preempts nothing and which `chuggy-serving` cannot preempt. `platform`
 # declares all three and no other, none is a default, and nothing else a
 # layer renders, a chart's values included, names a class.
 DURABLE, SERVING, LOGS = "chuggy-durable", "chuggy-serving", "chuggy-logs"
@@ -1130,7 +1130,7 @@ def priority_class_names(value):
 
 
 def wanted_class(layer, document):
-    if document.get("kind") != "Deployment" or layer not in ("chuggy", "ory"):
+    if document.get("kind") != "Deployment" or layer not in ("chuggy", "ory", "door"):
         return None
     if layer == "chuggy" and document["metadata"]["name"] in FOUR:
         return DURABLE
@@ -1178,7 +1178,10 @@ for layer, rendered_layer in documents.items():
             refuse(f"layer {layer}: {name(document)} is ranked by the priority class {named}, not {wanted}")
 
 # Ory on chug.gy: each value gtr's Hydra and Kratos files give that names a host
-# is told again by the variable Ory reads for that path, made chug.gy's.
+# is told again by the variable Ory reads for that path, made chug.gy's. A
+# list may carry, after gtr's, what AKS alone runs: the door's product, which
+# a sign-in the door starts returns to (cluster/aks/door/).
+AKS_ONLY = {"SELFSERVICE_ALLOWED_RETURN_URLS": ["https://next.chug.gy"]}
 
 
 def config_urls(value, path=()):
@@ -1204,7 +1207,7 @@ for deployment, config in (("hydra", "hydra.yaml"), ("kratos", "kratos.yaml")):
         told = environment.get(variable)
         if isinstance(value, list):
             told = json.loads(told) if told else None
-            wanted = [aks(v) for v in value]
+            wanted = [aks(v) for v in value] + AKS_ONLY.get(variable, [])
         else:
             wanted = aks(value)
         if told != wanted:

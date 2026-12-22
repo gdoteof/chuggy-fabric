@@ -30,13 +30,18 @@ managed-csi-zrs-retain, mounted at /var/lib/chuggy.
 
 NO METADATA. No NetworkPolicy admits 169.254.0.0/16 or 168.63.129.16.
 
-NOTHING OF app.chug.gy. Nothing rendered names it; the one Ingress serves
-chug.chug.gy.
+NOTHING OF app.chug.gy. Nothing rendered names it.
+
+ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
+every path of it to the Service `chug`'s port `http`, and nothing else; run
+over broken copies too, each of which it must refuse. That next.chug.gy asks
+the door first is tests/aks-door.py's.
 
 WHAT THIS CANNOT SEE: that the image's commit has been built, that the vault
 secret holds a configuration the server accepts, and that the server starts.
 """
 
+import copy
 import ipaddress
 import re
 import subprocess
@@ -57,6 +62,7 @@ CONFIG_VOLUME = {
     "secret": {"secretName": SECRET, "defaultMode": 0o444, "items": [{"key": "config", "path": "server.json"}]},
 }
 CONFIG_MOUNT = {"name": "config", "mountPath": "/etc/chug", "readOnly": True}
+HOSTS = ("chug.chug.gy", "next.chug.gy")
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32"))
 
 failures = []
@@ -204,11 +210,46 @@ if not any("Egress" in p["spec"].get("policyTypes", []) and p["spec"].get("podSe
 
 if "app.chug.gy" in rendered.stdout:
     refuse("the layer names app.chug.gy")
-hosts = [r.get("host") for i in of("Ingress") for r in i["spec"].get("rules", [])]
-if hosts != ["chug.chug.gy"]:
-    refuse(f"the layer's Ingresses serve {hosts}, not chug.chug.gy alone")
+
+# --- its two hosts ----------------------------------------------------------
+
+
+def misrouted(ingresses):
+    """What the Ingresses serve, where it is not each of HOSTS, whole, to the
+    Service `chug`; None where it is."""
+    served = []
+    for ingress in ingresses:
+        if "defaultBackend" in ingress["spec"]:
+            served.append((None, None, None, ingress["spec"]["defaultBackend"]))
+        for rule in ingress["spec"].get("rules") or []:
+            for path in (rule.get("http") or {}).get("paths") or [{}]:
+                served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
+    wanted = [(h, "/", "Prefix", {"service": {"name": "chug", "port": {"name": "http"}}}) for h in HOSTS]
+    return None if sorted(served, key=str) == sorted(wanted, key=str) else served
+
+
+def by_host(ingresses, host):
+    return next(i for i in ingresses if i["spec"]["rules"][0]["host"] == host)
+
+
+if served := misrouted(of("Ingress")):
+    refuse(f"the layer's Ingresses serve {served}, not {' and '.join(HOSTS)} alone, each whole to the Service chug")
+else:
+    for breakage, change in (
+        ("a third host", lambda i: by_host(i, HOSTS[0])["spec"]["rules"].append(
+            dict(by_host(i, HOSTS[0])["spec"]["rules"][0], host="other.chug.gy"))),
+        ("no next.chug.gy", lambda i: i.remove(by_host(i, HOSTS[1]))),
+        ("every other host, by a default backend", lambda i: by_host(i, HOSTS[1])["spec"].update(
+            defaultBackend={"service": {"name": "chug", "port": {"name": "http"}}})),
+        ("next.chug.gy to another Service", lambda i: by_host(i, HOSTS[1])["spec"]["rules"][0]["http"]["paths"][0][
+            "backend"]["service"].update(name="other")),
+    ):
+        copied = copy.deepcopy(of("Ingress"))
+        change(copied)
+        if not misrouted(copied):
+            refuse(f"the Ingresses' hosts: the broken copy `{breakage}` is not refused")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS chug: {deployment['metadata']['name']}, its configuration, identity, data and egress, held")
+print(f"AKS chug: {deployment['metadata']['name']}, its configuration, identity, data, egress and hosts, held")

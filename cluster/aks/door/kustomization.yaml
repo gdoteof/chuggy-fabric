@@ -1,0 +1,22 @@
+# What the `door` layer applies on AKS: the door, Ory Oathkeeper (./door.yaml),
+# its configuration and rules (./config.yaml, ./rules.json), and in `ory` the
+# Job that publishes its public keys at Hydra (./publish.yaml,
+# ./publish-keys.py).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - door.yaml
+  - publish.yaml
+# Hashed, so an edit to the configuration or the rules is a new pod template
+# and the Deployment rolls, and an edit to the script is one the Job refuses
+# and the layer's `force` replaces.
+configMapGenerator:
+  - name: door-config
+    namespace: door
+    files:
+      - config.yaml
+      - rules.json
+  - name: door-publish-keys
+    namespace: ory
+    files:
+      - publish-keys.py

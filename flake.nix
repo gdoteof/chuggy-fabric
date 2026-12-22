@@ -610,13 +610,22 @@
 
         # And the orchestrator itself: its image the build's, its
         # configuration its Secret's file alone, no API token, one replica
-        # migrated first, its disk retained, and no metadata egress.
+        # migrated first, its disk retained, no metadata egress, and its two
+        # hosts alone served.
         aks-chug = import ./tests/aks-chug.nix { inherit pkgs; };
 
         # And the identity service: migrated as its database's owner, served
-        # as its app login with nothing of the owner's, two replicas, and no
-        # pod let in.
+        # as its app login with nothing of the owner's, two replicas, and the
+        # door's pods alone let in.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
+
+        # And the door, Ory Oathkeeper, in front of https://next.chug.gy: its
+        # rules run in Oathkeeper itself against stand-ins for Kratos and the
+        # identity service, its key's public half made by the template and
+        # published by the Job's script against a stand-in Hydra, its pods
+        # reaching Kratos and the identity service alone, and that host
+        # served by no Ingress that does not ask it.
+        aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories

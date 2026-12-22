@@ -4,7 +4,7 @@
 #   chuggy-durable  1000000  the api, the ticket service, the finalizer and
 #                            the worker plane (gtr's class, from
 #                            cluster/apps/priority-classes.yaml)
-#   chuggy-serving   100000  every other chuggy Deployment, and Ory's
+#   chuggy-serving   100000  every other chuggy Deployment, Ory's and the door
 #   chuggy-logs      100000  Alloy, which preempts nothing
 #
 # Every other pod the layers here run keeps zero: monitoring but Alloy,

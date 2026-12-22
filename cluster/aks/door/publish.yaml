@@ -1,0 +1,70 @@
+# The Job that publishes the door's public keys at Hydra (./publish-keys.py),
+# so a product finds the door's `kid` at https://auth.chug.gy/.well-known/jwks.json,
+# which Hydra on AKS broadcasts `chuggy.door` at beside its own two sets
+# (../ory/aks.yaml).
+#
+# IN `ory`, because Hydra's admin port admits `ory`'s own pods
+# (cluster/apps/ory-network-policy.yaml), and because what it mounts is the
+# Secret `door-public-keys` there, the vault's set with every private member
+# left out by its ExternalSecret's template (../secrets/door.yaml). Nothing
+# private enters `ory` or Hydra.
+#
+# IT RUNS AGAIN WHEN ITS POD TEMPLATE CHANGES: the template is immutable, and
+# the layer's `force` (../flux/door.yaml) deletes the Job and makes it again.
+# A new set in the vault is not such a change, so `door-key-round` below is
+# raised once both Secrets carry it (README.md, "The door"). A second run of
+# the same set changes nothing.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: door-publish-keys
+  namespace: ory
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: door-publish-keys }
+      annotations:
+        fabric.chuggy.dev/door-key-round: "1"
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: publish
+          image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+          command:
+            - python3
+            - -I
+            - /opt/door-publish-keys/publish-keys.py
+            - /var/run/door-public-keys/jwks.json
+            - http://hydra-admin.ory.svc.cluster.local:4445
+            - http://hydra-public.ory.svc.cluster.local:4444
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: script, mountPath: /opt/door-publish-keys, readOnly: true }
+            - { name: keys, mountPath: /var/run/door-public-keys, readOnly: true }
+      volumes:
+        - name: script
+          configMap: { name: door-publish-keys }
+        - name: keys
+          secret:
+            secretName: door-public-keys
+            defaultMode: 0444
+            items:
+              - { key: jwks.json, path: jwks.json }

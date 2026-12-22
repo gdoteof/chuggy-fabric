@@ -1,0 +1,28 @@
+log: {level: info, format: json}
+serve: {api: {port: 4456}, proxy: {port: 4455}}
+access_rules: {repositories: ["file:///etc/door/rules.json"], matching_strategy: regexp}
+errors:
+  fallback: [json]
+  handlers:
+    json: {enabled: true, config: {verbose: false}}
+    redirect:
+      enabled: true
+      config:
+        to: https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fnext.chug.gy%2F
+        when: [{error: [unauthorized], request: {header: {accept: [text/html]}}}]
+authenticators:
+  noop: {enabled: true}
+  cookie_session: {enabled: true, config: {check_session_url: "http://kratos-public.ory.svc.cluster.local:4433/sessions/whoami", only: [ory_kratos_session], preserve_path: true, force_method: GET, subject_from: identity.id, extra_from: "@this"}}
+authorizers:
+  allow: {enabled: true}
+  remote_json:
+    enabled: true
+    config:
+      remote: http://identity.identity.svc.cluster.local:8080/check
+      forward_response_headers_to_upstream: [X-Chuggy-Claims]
+      payload: '{}'
+mutators:
+  noop: {enabled: true}
+  id_token:
+    enabled: true
+    config: {issuer_url: "https://auth.chug.gy", jwks_url: "file:///etc/door-keys/jwks.json", ttl: 5m}

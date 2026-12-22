@@ -1,0 +1,1384 @@
+#!/usr/bin/env python3
+"""Refuse a door, Ory Oathkeeper in front of https://next.chug.gy, that lets
+a request through without asking the identity service, signs with a key
+Hydra does not publish, lets a private key into `ory`, or is reached by
+anything but Traefik, read off what `kubectl kustomize` renders of every AKS
+layer, and then run: its rules in Oathkeeper, its public set's template in
+helm and its Job's script against a stand-in Hydra.
+
+    aks-door.py <repository root> <oathkeeper> <helm> <work directory>
+
+THE LAYER. cluster/aks/flux/ declares the layer `door`, which applies
+./cluster/aks/door from `fabric`, substitutes from `azure-settings`, waits on
+nothing and is `force`d, so its Job runs again when its template changes. It
+makes the namespace `door`, enforcing `restricted`, and renders in `ory` the
+Job `door-publish-keys` and its script's ConfigMap, and nothing else outside
+`door`.
+
+THE DOOR. The one pod workload in `door` is the Deployment `door`:
+oryd/oathkeeper:v26.2.0 by digest, `serve --config`, two replicas spread
+over zones and required to be, rolled with none unavailable, a budget
+keeping one, ranked by `chuggy-serving`, no API token anywhere in the
+namespace, a read-only root, no escalation and no capability. Startup and
+liveness probe /health/alive and readiness /health/ready, on the
+configuration's API port. The namespace's one Service is ClusterIP on that
+port alone; no container declares, and no Service anywhere reaches, the
+proxy port; nothing in any layer routes to the door: no Ingress or route in
+`door`, and none anywhere naming it, nor any Middleware but the one below.
+
+THE ROUTE. The Middleware `door` in `chug` is a forwardAuth to the door's
+/decisions, on its API port, that trusts no forwarded header of a client's
+and passes on the Authorization and Cookie the door answers with, and nothing
+more or less. An Ingress serves next.chug.gy, and every one in any layer that
+does, by name, by wildcard or by naming no host, serves it alone and names
+that Middleware alone; no other names it, chug.chug.gy's among them, and no
+other kind of route, nor a chart's values, names the host. What the Ingress
+reaches is tests/aks-chug.py's.
+
+THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
+resolve `--config`, and its rules the same ConfigMap's file its
+`access_rules` names. Its authenticators are `noop` and `cookie_session`
+alone, its authorizers `allow` and `remote_json`, its mutators `noop` and
+`id_token`, and it has no hydrator: no bearer sign-in reaches through.
+`cookie_session` asks, by GET and only when `ory_kratos_session` came, a URL
+that resolves to Kratos's public Service in `ory`; `remote_json` asks one
+that resolves to the identity Service; each to the port its pods serve. The
+token's issuer is https://auth.chug.gy and it lives five minutes, signed
+with a key file that resolves to the Secret `door-keys`'s `jwks`. A sign-in
+the door starts returns to https://next.chug.gy, which Kratos allows.
+
+THE RULES. Three, `next-tenant`, `next-page` and `next-files`, each on
+next.chug.gy alone and either scheme. Each but `next-files` authenticates
+by `cookie_session` alone, asks `remote_json` and signs with `id_token` for
+the audience https://next.chug.gy; `next-files` answers GET and HEAD
+alone. RUN in Oathkeeper with stand-ins for Kratos and the identity service
+at the configured addresses, through a proxy, with the configuration as
+rendered but for the two files' paths and the two ports: every request at
+next.chug.gy but a file asks Kratos by GET with the session cookie and
+then the identity service, with the person, the tenant the URL names, the
+product, the method, the origin and whether a cookie came; a refusal there
+is 403; a browser without a session is sent to sign in and anything else
+without one is 401, a bearer token too; a file is let through asking no one;
+every other host is 404; a client's own X-Chuggy-Claims and a path climbing
+out of /files/ change nothing; and the token is RS256, signed by the set's
+last key, which the published set carries, for https://next.chug.gy, from
+https://auth.chug.gy, for five minutes.
+
+THE KEY. The vault's `door-keys-jwks` is mapped whole into `door` alone, as
+`door-keys`, and into `ory` only as the input of `door-public-keys`'s
+template, which replaces it, writes `jwks.json` alone and picks public
+members alone. RUN in helm over a set of private keys, it writes each key's
+`kty`, `kid`, `use`, `alg`, `n` and `e` and nothing else.
+
+ITS PUBLICATION. The Job in `ory` runs the rendered script on
+`door-public-keys`'s `jwks.json` against URLs that resolve to Hydra's admin
+and public Services, as a pod `ory`'s policies admit to the admin port.
+Hydra is told to broadcast gtr's two sets, which gtr's file still names, and
+`chuggy.door`. RUN against a stand-in Hydra, the script PUTs the set the
+template made to /admin/keys/chuggy.door and exits 0 when Hydra holds it
+and publishes it, and 1 when Hydra keeps another key in the set, does not
+publish one, or publishes a private member; a set carrying a private member
+is refused, 2, before anything is sent.
+
+THE NETWORK. A policy in `door` isolates every pod there both ways; it
+admits Traefik's pods in `kube-system` to the API port and nothing else, and
+lets out the resolver, Kratos's public port and the identity service's,
+each as the pods the Service selects and the port it targets, and nothing
+else. The identity service admits the door's pods, by its policies, and no
+pod outside `door` nor one there without the door's labels; Kratos's public
+port admits them.
+
+EACH CHECK IS SHOWN FAILING. Every check below is run over the render, which
+it must pass, and over one broken copy of it, which it must refuse; each run
+is given a broken copy too.
+
+WHAT THIS CANNOT SEE: what Traefik sends the door and does with its answer;
+that the vault's set is what this assumes; Hydra itself, Kratos
+itself and the identity service itself; and what the CNI does with the
+policies, which only the cluster shows.
+"""
+
+import base64
+import copy
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import posixpath
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(sys.argv[1]).resolve()
+OATHKEEPER, HELM = sys.argv[2], sys.argv[3]
+WORK = Path(sys.argv[4]).resolve()
+AKS = ROOT / "cluster" / "aks"
+
+LAYER, LAYER_PATH, NAMESPACE, DEPLOYMENT = "door", "./cluster/aks/door", "door", "door"
+JOB, JOB_CONFIGMAP = "door-publish-keys", "door-publish-keys"
+KEYS_SECRET, KEYS_KEY, VAULT = "door-keys", "jwks", "door-keys-jwks"
+PUBLIC_SECRET, PUBLIC_KEY = "door-public-keys", "jwks.json"
+IMAGE = re.compile(r"oryd/oathkeeper:v26\.2\.0@sha256:[0-9a-f]{64}")
+PRODUCT, HOST, ISSUER = "https://next.chug.gy", "next.chug.gy", "https://auth.chug.gy"
+RULES = {"next-tenant", "next-page", "next-files"}
+METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+PUBLIC_MEMBERS = {"kty", "kid", "use", "alg", "n", "e"}
+PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+HYDRA_SET = "chuggy.door"
+SESSION_COOKIE = "ory_kratos_session"
+TRAEFIK = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+}
+KUBE_DNS = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
+POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
+MIDDLEWARE = ("Middleware", "chug", "door")
+FORWARD_AUTH = {
+    "address": "http://door.door.svc.cluster.local:4456/decisions",
+    "trustForwardHeader": False,
+    "authResponseHeaders": ["Authorization", "Cookie"],
+}
+MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
+REFERENCE = "chug-door@kubernetescrd"
+ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
+
+failures = []
+
+
+def stop(message):
+    print("\n".join(failures + [message]), file=sys.stderr)
+    raise SystemExit(1)
+
+
+def name(document):
+    metadata = document.get("metadata") or {}
+    return f"{document.get('kind')} {metadata.get('namespace')}/{metadata.get('name')}"
+
+
+# --- the render -------------------------------------------------------------
+
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
+flux = subprocess.run(
+    ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(AKS / "flux")],
+    capture_output=True,
+    text=True,
+)
+if flux.returncode != 0:
+    stop(f"cluster/aks/flux does not render: {flux.stderr.strip()}")
+LAYERS = [d for d in yaml.safe_load_all(flux.stdout) if d and d.get("kind") == "Kustomization"]
+RENDER = {"layers": LAYERS, "rendered": {}}
+for layer in LAYERS:
+    try:
+        RENDER["rendered"][layer["metadata"]["name"]] = release_layer.render(ROOT, layer)
+    except release_layer.Unrenderable as error:
+        stop(str(error))
+GTR_HYDRA = yaml.safe_load((ROOT / "cluster" / "apps" / "ory" / "hydra.yaml").read_text())
+
+
+class View:
+    """What the checks read of one render, the real one or a broken copy."""
+
+    def __init__(self, render):
+        self.layers = {d["metadata"]["name"]: d for d in render["layers"]}
+        self.rendered = render["rendered"]
+        self.everything = [d for documents in self.rendered.values() for d in documents]
+
+    def of(self, kind, namespace=None):
+        return [
+            d
+            for d in self.everything
+            if d.get("kind") == kind and (namespace is None or (d.get("metadata") or {}).get("namespace") == namespace)
+        ]
+
+    def one(self, kind, namespace, wanted):
+        found = [d for d in self.of(kind, namespace) if d["metadata"]["name"] == wanted]
+        if len(found) != 1:
+            raise Refused(f"the render holds {len(found)} {kind} {namespace}/{wanted}, not one")
+        return found[0]
+
+
+class Refused(Exception):
+    pass
+
+
+def dig(value, *path):
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def pod_of(document):
+    if document.get("kind") == "CronJob":
+        return dig(document, "spec", "jobTemplate", "spec", "template", "spec") or {}
+    return dig(document, "spec", "template", "spec") or {}
+
+
+def labels_of(document):
+    if document.get("kind") == "CronJob":
+        return dig(document, "spec", "jobTemplate", "spec", "template", "metadata", "labels") or {}
+    return dig(document, "spec", "template", "metadata", "labels") or {}
+
+
+def selects(selector, labels):
+    """Whether a label selector, matchLabels and matchExpressions, selects."""
+    if selector is None:
+        return False
+    for key, value in (selector.get("matchLabels") or {}).items():
+        if labels.get(key) != value:
+            return False
+    for expression in selector.get("matchExpressions") or []:
+        key, operator, values = expression["key"], expression["operator"], expression.get("values") or []
+        if operator == "In" and labels.get(key) not in values:
+            return False
+        if operator == "NotIn" and labels.get(key) in values:
+            return False
+        if operator == "Exists" and key not in labels:
+            return False
+        if operator == "DoesNotExist" and key in labels:
+            return False
+    return True
+
+
+def source(pod, container, path):
+    """The volume and the path within it a container reads `path` from, by
+    its deepest mount."""
+    volumes = {v["name"]: v for v in pod.get("volumes") or []}
+    best = None
+    for mount in container.get("volumeMounts") or []:
+        root = mount["mountPath"].rstrip("/")
+        if path == root or path.startswith(root + "/"):
+            if best is None or len(root) > len(best[0]):
+                best = (root, mount)
+    if best is None:
+        return None, None
+    root, mount = best
+    relative = posixpath.relpath(path, root)
+    if mount.get("subPath"):
+        relative = posixpath.normpath(posixpath.join(mount["subPath"], relative))
+    return volumes.get(mount["name"]), relative
+
+
+def configmap_file(view, namespace, pod, container, path):
+    """The text a container reads at `path` from a generated ConfigMap."""
+    volume, relative = source(pod, container, path)
+    held = dig(volume, "configMap", "name")
+    if not held or not re.fullmatch(r".+-[a-z0-9]{10}", held):
+        raise Refused(f"container {container['name']} reads {path} from {volume}, not a ConfigMap generated from its content")
+    text = (view.one("ConfigMap", namespace, held).get("data") or {}).get(relative)
+    if text is None:
+        raise Refused(f"ConfigMap {namespace}/{held} holds no {relative}, which {container['name']} reads as {path}")
+    return text
+
+
+def secret_file(pod, container, path):
+    """(Secret, key) a container reads at `path`."""
+    volume, relative = source(pod, container, path)
+    secret = (volume or {}).get("secret")
+    if not secret:
+        return None
+    for item in secret.get("items") or []:
+        if item.get("path") == relative:
+            return secret.get("secretName"), item.get("key")
+    return (secret.get("secretName"), relative) if not secret.get("items") else None
+
+
+def service_at(view, url):
+    """The Service an in-cluster URL names, its port's target, and the pods
+    it selects: (Service, pod port, [(namespace, pod labels)])."""
+    parsed = urllib.parse.urlsplit(url)
+    match = re.fullmatch(r"([a-z0-9-]+)\.([a-z0-9-]+)\.svc\.cluster\.local", parsed.hostname or "")
+    if parsed.scheme != "http" or not match or not parsed.port:
+        raise Refused(f"{url} is not a Service's in-cluster address with its port")
+    service = view.one("Service", match.group(2), match.group(1))
+    ports = [p for p in dig(service, "spec", "ports") or [] if p.get("port") == parsed.port]
+    if len(ports) != 1:
+        raise Refused(f"{name(service)} serves no port {parsed.port}")
+    target = ports[0].get("targetPort", parsed.port)
+    selector = {"matchLabels": dig(service, "spec", "selector") or {}}
+    pods = []
+    for workload in view.of("Deployment", match.group(2)):
+        labels = labels_of(workload)
+        if not dig(service, "spec", "selector") or not selects(selector, labels):
+            continue
+        for container in pod_of(workload).get("containers") or []:
+            for port in container.get("ports") or []:
+                if target in (port.get("name"), port.get("containerPort")):
+                    pods.append((match.group(2), labels, port["containerPort"]))
+    numbers = {p for _, _, p in pods}
+    if not pods or len(numbers) != 1:
+        raise Refused(f"{url} reaches the pods {pods}, not pods serving one port")
+    return service, numbers.pop(), [(n, l) for n, l, _ in pods]
+
+
+def peer_matches(peer, namespace, labels, own_namespace):
+    if set(peer) - {"namespaceSelector", "podSelector"}:
+        return False
+    if "namespaceSelector" in peer:
+        if not selects(peer["namespaceSelector"], {"kubernetes.io/metadata.name": namespace}):
+            return False
+    elif namespace != own_namespace:
+        return False
+    return "podSelector" not in peer or selects(peer["podSelector"], labels)
+
+
+def port_matches(ports, port, protocol="TCP"):
+    return not ports or any(
+        p.get("protocol", "TCP") == protocol and p.get("port") in (None, port) and "endPort" not in p for p in ports
+    )
+
+
+def admitted(view, namespace, labels, peer_namespace, peer_labels, port, direction):
+    """Whether the policies of `namespace` let a pod there with `labels` take
+    traffic from (Ingress) or send it to (Egress) a pod at `port`."""
+    chosen = [
+        p
+        for p in view.of("NetworkPolicy", namespace)
+        if selects(p["spec"].get("podSelector"), labels)
+        and direction in (p["spec"].get("policyTypes") or (["Ingress"] + (["Egress"] if "egress" in p["spec"] else [])))
+    ]
+    if not chosen:
+        return True
+    key, side = ("ingress", "from") if direction == "Ingress" else ("egress", "to")
+    for policy in chosen:
+        for rule in policy["spec"].get(key) or []:
+            peers = rule.get(side)
+            if port_matches(rule.get("ports"), port) and (
+                not peers or any(peer_matches(p, peer_namespace, peer_labels, namespace) for p in peers)
+            ):
+                return True
+    return False
+
+
+# --- what the door reads ----------------------------------------------------
+
+
+def door(view):
+    workloads = sorted(name(d) for d in view.everything if d.get("kind") in POD_KINDS and d["metadata"].get("namespace") == NAMESPACE)
+    if workloads != [f"Deployment {NAMESPACE}/{DEPLOYMENT}"]:
+        raise Refused(f"{NAMESPACE} runs {workloads}, not the Deployment {DEPLOYMENT} alone")
+    deployment = view.one("Deployment", NAMESPACE, DEPLOYMENT)
+    pod = pod_of(deployment)
+    containers = pod.get("containers") or []
+    if len(containers) != 1 or pod.get("initContainers"):
+        raise Refused(f"{DEPLOYMENT} runs {[c['name'] for c in containers]} and init containers {pod.get('initContainers')}, not one container")
+    return deployment, pod, containers[0]
+
+
+def configuration(view):
+    """(config, its text, rules, their text) as the door's mounts resolve them."""
+    _, pod, container = door(view)
+    args = container.get("args") or []
+    if args[:2] != ["serve", "--config"] or len(args) not in (3, 4) or args[3:] not in ([], ["--sqa-opt-out"]):
+        raise Refused(f"the door runs {args}, not serve --config <file>")
+    if container.get("command"):
+        raise Refused("the door replaces the image's entrypoint")
+    text = configmap_file(view, NAMESPACE, pod, container, args[2])
+    config = yaml.safe_load(text)
+    repositories = dig(config, "access_rules", "repositories")
+    if not isinstance(repositories, list) or len(repositories) != 1 or not str(repositories[0]).startswith("file://"):
+        raise Refused(f"the door reads its rules from {repositories}, not one file")
+    rules_text = configmap_file(view, NAMESPACE, pod, container, repositories[0][len("file://"):])
+    return config, text, json.loads(rules_text), rules_text
+
+
+def ports_of(container):
+    return {p.get("name"): p.get("containerPort") for p in container.get("ports") or []}
+
+
+def handlers(config, kind):
+    return {key for key, value in (config.get(kind) or {}).items() if (value or {}).get("enabled")}
+
+
+def public_template(view):
+    """The template data that writes `door-public-keys` in `ory`."""
+    found = []
+    for document in view.of("ClusterExternalSecret"):
+        external = document["spec"].get("externalSecretSpec") or {}
+        if dig(external, "target", "name") == PUBLIC_SECRET:
+            found.append((document, external))
+    if len(found) != 1:
+        raise Refused(f"{len(found)} ClusterExternalSecrets write {PUBLIC_SECRET}, not one")
+    return found[0]
+
+
+# --- the checks over the render ---------------------------------------------
+
+
+def check_layer(view):
+    out = []
+    layer = view.layers.get(LAYER)
+    if layer is None:
+        return [f"cluster/aks/flux declares no layer {LAYER}"]
+    spec = layer.get("spec") or {}
+    if spec.get("path") != LAYER_PATH or spec.get("sourceRef") != release_layer.FABRIC:
+        out.append(f"the layer {LAYER} applies {spec.get('sourceRef')} at {spec.get('path')}, not fabric at {LAYER_PATH}")
+    if (spec.get("postBuild") or {}).get("substituteFrom") != [{"kind": "ConfigMap", "name": "azure-settings"}]:
+        out.append(f"the layer {LAYER} does not substitute from azure-settings alone")
+    if spec.get("dependsOn"):
+        out.append(f"the layer {LAYER} waits on {spec['dependsOn']}; what it reads it waits on by being retried")
+    if spec.get("force") is not True:
+        out.append(f"the layer {LAYER} is not forced, so a change to its Job is refused and never runs")
+    outside = set()
+    for document in view.rendered.get(LAYER, []):
+        metadata = document.get("metadata") or {}
+        if document.get("kind") == "Namespace":
+            if metadata["name"] != NAMESPACE:
+                out.append(f"the layer makes the namespace {metadata['name']}, not {NAMESPACE} alone")
+            elif dig(metadata, "labels", "pod-security.kubernetes.io/enforce") != "restricted":
+                out.append(f"{NAMESPACE} does not enforce the restricted pod security standard")
+        elif metadata.get("namespace") != NAMESPACE:
+            outside.add((document.get("kind"), metadata.get("namespace"), re.sub(r"-[a-z0-9]{10}$", "", metadata.get("name", ""))))
+    if outside != {("Job", "ory", JOB), ("ConfigMap", "ory", JOB_CONFIGMAP)}:
+        out.append(f"the layer renders {sorted(outside)} outside {NAMESPACE}, not its Job and its script in ory alone")
+    if not any(d.get("kind") == "Namespace" for d in view.rendered.get(LAYER, [])):
+        out.append(f"the layer makes no namespace {NAMESPACE}")
+    return out
+
+
+def check_deployment(view):
+    out = []
+    deployment, pod, container = door(view)
+    spec, labels = deployment["spec"], labels_of(deployment)
+    if not IMAGE.fullmatch(str(container.get("image"))):
+        out.append(f"the door runs {container.get('image')}, not oryd/oathkeeper:v26.2.0 by digest")
+    if spec.get("replicas") != 2:
+        out.append(f"the door runs {spec.get('replicas')} replicas, not two")
+    strategy = spec.get("strategy") or {}
+    if strategy.get("type", "RollingUpdate") != "RollingUpdate" or dig(strategy, "rollingUpdate", "maxUnavailable") not in (0, "0%"):
+        out.append(f"the door rolls by {strategy}, not with none unavailable")
+    if not any(
+        c.get("topologyKey") == "topology.kubernetes.io/zone"
+        and c.get("whenUnsatisfiable") == "DoNotSchedule"
+        and c.get("maxSkew") == 1
+        and dig(c, "labelSelector", "matchLabels")
+        and selects(c.get("labelSelector"), labels)
+        for c in pod.get("topologySpreadConstraints") or []
+    ):
+        out.append("the door's pods are not required one to a zone")
+    budgets = [b for b in view.of("PodDisruptionBudget", NAMESPACE) if dig(b, "spec", "selector", "matchLabels") and selects(b["spec"]["selector"], labels)]
+    if [dig(b, "spec", "minAvailable") for b in budgets] != [1]:
+        out.append(f"the door's pods are kept by {[name(b) for b in budgets]}, not one budget keeping one")
+    if pod.get("priorityClassName") != "chuggy-serving":
+        out.append(f"the door is ranked by {pod.get('priorityClassName')}, not chuggy-serving")
+    if pod.get("automountServiceAccountToken") is not False:
+        out.append("the door's pod mounts an API token")
+    for account in view.of("ServiceAccount", NAMESPACE):
+        if account.get("automountServiceAccountToken") is not False:
+            out.append(f"{name(account)} mounts an API token")
+    if dig(pod, "securityContext", "runAsNonRoot") is not True:
+        out.append("the door's pod may run as root")
+    context = container.get("securityContext") or {}
+    if (
+        context.get("readOnlyRootFilesystem") is not True
+        or context.get("allowPrivilegeEscalation") is not False
+        or dig(context, "capabilities", "drop") != ["ALL"]
+        or dig(context, "capabilities", "add")
+    ):
+        out.append(f"the door runs with {context}, not read-only, unescalated and without capabilities")
+    resources = container.get("resources") or {}
+    if not {"cpu", "memory"} <= set(resources.get("requests") or {}) or "memory" not in (resources.get("limits") or {}):
+        out.append(f"the door requests {resources}, not CPU and memory with a memory limit")
+    return out
+
+
+def check_serving(view):
+    out = []
+    _, pod, container = door(view)
+    config = configuration(view)[0]
+    api, proxy = dig(config, "serve", "api", "port"), dig(config, "serve", "proxy", "port")
+    ports = ports_of(container)
+    if set(ports.values()) != {api}:
+        out.append(f"the door declares the ports {sorted(ports.values())}, not its API port {api} alone")
+    for kind, path in (("startupProbe", "/health/alive"), ("livenessProbe", "/health/alive"), ("readinessProbe", "/health/ready")):
+        got = dig(container, kind, "httpGet") or {}
+        if (got.get("path"), ports.get(got.get("port"), got.get("port"))) != (path, api):
+            out.append(f"the door's {kind} asks {got}, not {path} on {api}")
+    labels = labels_of(door(view)[0])
+    services = view.of("Service", NAMESPACE)
+    if [s["metadata"]["name"] for s in services] != [DEPLOYMENT]:
+        out.append(f"{NAMESPACE}'s Services are {[s['metadata']['name'] for s in services]}, not {DEPLOYMENT} alone")
+    for service in view.of("Service"):
+        sspec = service.get("spec") or {}
+        if not sspec.get("selector") or not selects({"matchLabels": sspec["selector"]}, labels):
+            continue
+        if service["metadata"].get("namespace") != NAMESPACE:
+            continue
+        targets = [ports.get(p.get("targetPort", p.get("port")), p.get("targetPort", p.get("port"))) for p in sspec.get("ports") or []]
+        if sspec.get("type", "ClusterIP") != "ClusterIP" or [p.get("port") for p in sspec.get("ports") or []] != [api] or targets != [api]:
+            out.append(f"{name(service)} serves {sspec.get('ports')} as {sspec.get('type', 'ClusterIP')}, not ClusterIP on {api} alone")
+        if proxy in targets:
+            out.append(f"{name(service)} reaches the proxy port {proxy}")
+    for document in view.everything:
+        if document.get("kind") not in ROUTES:
+            continue
+        if (document["kind"], document["metadata"].get("namespace"), document["metadata"]["name"]) == MIDDLEWARE:
+            continue
+        text = json.dumps(document.get("spec"))
+        if document["metadata"].get("namespace") == NAMESPACE or re.search(r"door\.door|\"door\"", text):
+            out.append(f"{name(document)} routes to the door")
+    return out
+
+
+def covers(host):
+    """Whether an Ingress rule's host takes requests for HOST."""
+    return not host or host == HOST or (host.startswith("*.") and HOST.split(".", 1)[1] == host[2:])
+
+
+def check_route(view):
+    out = []
+    middleware = view.one(*MIDDLEWARE)
+    if middleware.get("apiVersion") != "traefik.io/v1alpha1" or middleware.get("spec") != {"forwardAuth": FORWARD_AUTH}:
+        out.append(f"{name(middleware)} is {middleware.get('apiVersion')} {middleware.get('spec')}, not a forwardAuth of {FORWARD_AUTH}")
+    service, port, _ = service_at(view, FORWARD_AUTH["address"])
+    api = dig(configuration(view)[0], "serve", "api", "port")
+    if (service["metadata"]["namespace"], port) != (NAMESPACE, api):
+        out.append(f"{name(middleware)} asks {name(service)} on {port}, not the door's API port {api}")
+    serving = 0
+    for ingress in view.of("Ingress"):
+        spec = ingress.get("spec") or {}
+        hosts = [r.get("host") for r in spec.get("rules") or []] + ([None] if "defaultBackend" in spec else [])
+        asked = dig(ingress, "metadata", "annotations", MIDDLEWARES)
+        if any(covers(h) for h in hosts):
+            serving += 1
+            if hosts != [HOST]:
+                out.append(f"{name(ingress)} serves {hosts}, and {HOST} is served alone")
+            if asked != REFERENCE:
+                out.append(f"{name(ingress)} serves {HOST} through {asked}, not {REFERENCE} alone")
+        elif REFERENCE in str(asked):
+            out.append(f"{name(ingress)} puts {hosts} to the door, whose rules are {HOST}'s alone")
+    if not serving:
+        out.append(f"no Ingress serves {HOST}")
+    for document in view.everything:
+        if document.get("kind") in (ROUTES | {"HelmRelease"}) - {"Ingress"} and HOST in json.dumps(document.get("spec")):
+            out.append(f"{name(document)} names {HOST}, which an Ingress alone serves")
+    return out
+
+
+def check_configuration(view):
+    out = []
+    _, pod, container = door(view)
+    config, _, _, _ = configuration(view)
+    if dig(config, "access_rules", "matching_strategy") != "regexp":
+        out.append("the rules are not matched as regular expressions, which they are written as")
+    for kind, wanted in (
+        ("authenticators", {"noop", "cookie_session"}),
+        ("authorizers", {"allow", "remote_json"}),
+        ("mutators", {"noop", "id_token"}),
+    ):
+        if handlers(config, kind) != wanted:
+            out.append(f"the door enables the {kind} {sorted(handlers(config, kind))}, not {sorted(wanted)}")
+    if handlers(config, "mutators") & {"hydrator"} or "hydrator" in (config.get("mutators") or {}):
+        out.append("the door configures a hydrator, whose refusals come out as 500")
+    session = dig(config, "authenticators", "cookie_session", "config") or {}
+    if (session.get("only"), session.get("force_method"), session.get("subject_from")) != ([SESSION_COOKIE], "GET", "identity.id"):
+        out.append(f"cookie_session asks with {session.get('only')} by {session.get('force_method')}, not {SESSION_COOKIE} alone by GET")
+    try:
+        service, _, _ = service_at(view, session.get("check_session_url", ""))
+        if (service["metadata"]["namespace"], service["metadata"]["name"]) != ("ory", "kratos-public"):
+            out.append(f"cookie_session asks {name(service)}, not Kratos's public Service")
+    except Refused as error:
+        out.append(f"cookie_session: {error}")
+    remote = dig(config, "authorizers", "remote_json", "config") or {}
+    try:
+        service, _, _ = service_at(view, remote.get("remote", ""))
+        if (service["metadata"]["namespace"], service["metadata"]["name"]) != ("identity", "identity"):
+            out.append(f"remote_json asks {name(service)}, not the identity service")
+    except Refused as error:
+        out.append(f"remote_json: {error}")
+    token = dig(config, "mutators", "id_token", "config") or {}
+    if (token.get("issuer_url"), token.get("ttl")) != (ISSUER, "5m"):
+        out.append(f"the token is {token.get('issuer_url')}'s for {token.get('ttl')}, not {ISSUER}'s for 5m")
+    jwks = str(token.get("jwks_url", ""))
+    if not jwks.startswith("file://") or secret_file(pod, container, jwks[len("file://"):]) != (KEYS_SECRET, KEYS_KEY):
+        out.append(f"the door signs with {jwks}, not the file {KEYS_SECRET}'s {KEYS_KEY} is mounted at")
+    for volume in pod.get("volumes") or []:
+        for mount in container.get("volumeMounts") or []:
+            if mount["name"] == volume["name"] and dig(volume, "secret", "secretName") == KEYS_SECRET and mount.get("subPath"):
+                out.append("the door mounts its keys by subPath, which a new set never reaches")
+    to = urllib.parse.urlsplit(str(dig(config, "errors", "handlers", "redirect", "config", "to") or ""))
+    back = urllib.parse.parse_qs(to.query).get("return_to", [""])[0]
+    kratos = {
+        e["name"]: e.get("value")
+        for c in pod_of(view.one("Deployment", "ory", "kratos")).get("containers") or []
+        for e in c.get("env") or []
+    }
+    allowed = json.loads(kratos.get("SELFSERVICE_ALLOWED_RETURN_URLS") or "[]")
+    if (to.scheme, to.netloc, to.path) != ("https", "id.chug.gy", "/self-service/login/browser") or back != PRODUCT + "/":
+        out.append(f"a sign-in the door starts is {to.geturl()}, not id.chug.gy's back to {PRODUCT}/")
+    if PRODUCT not in allowed:
+        out.append(f"Kratos allows the return addresses {allowed}, not {PRODUCT}")
+    return out
+
+
+def check_rules(view):
+    out = []
+    _, _, rules, _ = configuration(view)
+    ids = [r.get("id") for r in rules]
+    if sorted(ids) != sorted(RULES):
+        out.append(f"the rules are {ids}, not {sorted(RULES)}")
+    for rule in rules:
+        url = dig(rule, "match", "url") or ""
+        if not url.startswith(f"http<s?>://{HOST}/"):
+            out.append(f"rule {rule.get('id')} matches {url}, not {HOST} alone")
+        if rule.get("id") == "next-files":
+            if not set(dig(rule, "match", "methods") or []) <= {"GET", "HEAD"}:
+                out.append(f"next-files answers {dig(rule, 'match', 'methods')}, not GET and HEAD alone")
+            continue
+        if [a.get("handler") for a in rule.get("authenticators") or []] != ["cookie_session"]:
+            out.append(f"rule {rule.get('id')} authenticates by {rule.get('authenticators')}, not a session alone")
+        if dig(rule, "authorizer", "handler") != "remote_json":
+            out.append(f"rule {rule.get('id')} authorizes by {rule.get('authorizer')}, not by asking the identity service")
+        mutators = rule.get("mutators") or []
+        if [m.get("handler") for m in mutators] != ["id_token"] or f'\\"aud\\":[\\"{PRODUCT}\\"]' not in json.dumps(mutators):
+            out.append(f"rule {rule.get('id')} signs by {mutators}, not a token for {PRODUCT}")
+    return out
+
+
+def check_keys(view):
+    out = []
+    for document in view.of("ClusterExternalSecret") + view.of("ExternalSecret"):
+        if document["kind"] == "ExternalSecret":
+            external, namespaces = document["spec"], [document["metadata"].get("namespace")]
+        else:
+            external = document["spec"].get("externalSecretSpec") or {}
+            namespaces = [dig(s, "matchLabels", "kubernetes.io/metadata.name") for s in document["spec"].get("namespaceSelectors") or []]
+        remotes = {dig(e, "remoteRef", "key") for e in external.get("data") or []}
+        if VAULT not in remotes:
+            continue
+        target = dig(external, "target", "name")
+        template = dig(external, "target", "template")
+        if (namespaces, target, template) == ([NAMESPACE], KEYS_SECRET, None):
+            continue
+        if namespaces == ["ory"] and target == PUBLIC_SECRET and dig(template, "mergePolicy") == "Replace":
+            if set(dig(template, "data") or {}) != {PUBLIC_KEY}:
+                out.append(f"{name(document)} writes {sorted(dig(template, 'data') or {})}, not {PUBLIC_KEY} alone")
+            continue
+        out.append(f"{name(document)} maps {VAULT} into {namespaces} as {target}, neither whole into {NAMESPACE} nor through the public template into ory")
+    try:
+        _, external = public_template(view)
+        text = dig(external, "target", "template", "data", PUBLIC_KEY) or ""
+        picked = re.findall(r'pick \.((?: "[^"]+")+)', text)
+        if not picked:
+            out.append(f"{PUBLIC_SECRET}'s template picks no members")
+        for members in picked:
+            named = set(re.findall(r'"([^"]+)"', members))
+            if not named <= PUBLIC_MEMBERS:
+                out.append(f"{PUBLIC_SECRET}'s template picks {sorted(named - PUBLIC_MEMBERS)}, which are private")
+        if re.search(r"\bomit\b", text):
+            out.append(f"{PUBLIC_SECRET}'s template omits members rather than picking them")
+    except Refused as error:
+        out.append(str(error))
+    for document in view.everything:
+        if document.get("kind") not in POD_KINDS:
+            continue
+        for volume in pod_of(document).get("volumes") or []:
+            if dig(volume, "secret", "secretName") == KEYS_SECRET and document["metadata"].get("namespace") != NAMESPACE:
+                out.append(f"{name(document)} mounts {KEYS_SECRET}")
+    return out
+
+
+def check_publication(view):
+    out = []
+    job = view.one("Job", "ory", JOB)
+    pod = pod_of(job)
+    containers = pod.get("containers") or []
+    if len(containers) != 1:
+        return [f"the Job runs {len(containers)} containers, not one"]
+    (container,) = containers
+    command = (container.get("command") or []) + (container.get("args") or [])
+    if len(command) != 6 or command[:2] != ["python3", "-I"]:
+        return [f"the Job runs {command}, not python3 -I <script> <keys> <admin> <public>"]
+    script, keys, admin, public = command[2:]
+    script_text = configmap_file(view, "ory", pod, container, script)
+    if script_text != (AKS / "door" / "publish-keys.py").read_text():
+        out.append("the Job runs a script that is not cluster/aks/door/publish-keys.py")
+    if secret_file(pod, container, keys) != (PUBLIC_SECRET, PUBLIC_KEY):
+        out.append(f"the Job publishes {secret_file(pod, container, keys)}, not {PUBLIC_SECRET}'s {PUBLIC_KEY}")
+    for volume in pod.get("volumes") or []:
+        if dig(volume, "secret", "secretName") not in (None, PUBLIC_SECRET):
+            out.append(f"the Job mounts {dig(volume, 'secret', 'secretName')}")
+    for url, wanted in ((admin, "hydra-admin"), (public, "hydra-public")):
+        try:
+            service, port, pods = service_at(view, url)
+            if (service["metadata"]["namespace"], service["metadata"]["name"]) != ("ory", wanted):
+                out.append(f"the Job asks {name(service)} at {url}, not {wanted}")
+            elif not all(admitted(view, n, l, "ory", labels_of(job), port, "Ingress") for n, l in pods):
+                out.append(f"ory's policies do not admit the Job to {wanted}'s pods on {port}")
+        except Refused as error:
+            out.append(f"the Job: {error}")
+    if pod.get("automountServiceAccountToken") is not False or not re.search(r"@sha256:[0-9a-f]{64}$", str(container.get("image"))):
+        out.append("the Job mounts an API token, or runs an image not named by digest")
+    hydra = {
+        e["name"]: e.get("value")
+        for c in pod_of(view.one("Deployment", "ory", "hydra")).get("containers") or []
+        if c["name"] == "hydra"
+        for e in c.get("env") or []
+    }
+    gtr_sets = dig(GTR_HYDRA, "webfinger", "jwks", "broadcast_keys")
+    if gtr_sets != ["hydra.openid.id-token", "hydra.jwt.access-token"]:
+        out.append(f"gtr's Hydra broadcasts {gtr_sets}, not its own two sets")
+    told = json.loads(hydra.get("WEBFINGER_JWKS_BROADCAST_KEYS") or "null")
+    if told != (gtr_sets or []) + [HYDRA_SET]:
+        out.append(f"Hydra on AKS broadcasts {told}, not gtr's sets and {HYDRA_SET}")
+    return out
+
+
+def check_network(view):
+    out = []
+    deployment, _, container = door(view)
+    labels = labels_of(deployment)
+    config = configuration(view)[0]
+    api, proxy = dig(config, "serve", "api", "port"), dig(config, "serve", "proxy", "port")
+    policies = view.of("NetworkPolicy", NAMESPACE)
+    if not any(p["spec"].get("podSelector") == {} and {"Ingress", "Egress"} <= set(p["spec"].get("policyTypes") or []) for p in policies):
+        out.append(f"no policy in {NAMESPACE} isolates every pod there both ways")
+    wanted_out = [KUBE_DNS]
+    reached = {}
+    for what, url in (
+        ("Kratos", dig(config, "authenticators", "cookie_session", "config", "check_session_url")),
+        ("the identity service", dig(config, "authorizers", "remote_json", "config", "remote")),
+    ):
+        try:
+            _, port, pods = service_at(view, url or "")
+            reached[what] = (port, pods)
+        except Refused as error:
+            out.append(f"{what}: {error}")
+    for policy in policies:
+        for rule in policy["spec"].get("ingress") or []:
+            if rule != {"from": [TRAEFIK], "ports": [{"protocol": "TCP", "port": api}]}:
+                out.append(f"{name(policy)} admits {rule}, not Traefik to {api} alone")
+        for rule in policy["spec"].get("egress") or []:
+            ports = {(p.get("protocol", "TCP"), p.get("port")) for p in rule.get("ports") or []}
+            peers = rule.get("to") or []
+            if peers == [KUBE_DNS] and ports <= {("UDP", 53), ("TCP", 53)} and ports:
+                continue
+            fits = [
+                what
+                for what, (port, pods) in reached.items()
+                if ports == {("TCP", port)}
+                and len(peers) == 1
+                and set(peers[0]) == {"namespaceSelector", "podSelector"}
+                and all(peer_matches(peers[0], n, l, NAMESPACE) for n, l in pods)
+            ]
+            if not fits:
+                out.append(f"{name(policy)} lets out {rule}, which is neither the resolver, Kratos nor the identity service")
+    for what, (port, pods) in reached.items():
+        for pod_namespace, pod_labels in pods:
+            if not admitted(view, NAMESPACE, labels, pod_namespace, pod_labels, port, "Egress"):
+                out.append(f"the door's policies do not let it reach {what} on {port}")
+            if not admitted(view, pod_namespace, pod_labels, NAMESPACE, labels, port, "Ingress"):
+                out.append(f"{pod_namespace}'s policies do not admit the door to {what} on {port}")
+    traefik = ("kube-system", {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-kube-system"})
+    if not admitted(view, NAMESPACE, labels, *traefik, api, "Ingress"):
+        out.append(f"the door does not admit Traefik on {api}")
+    for peer, port in ((traefik, proxy), (("chuggy", {"app": "chuggy-api"}), api), ((NAMESPACE, {"app": "other"}), api)):
+        if admitted(view, NAMESPACE, labels, *peer, port, "Ingress"):
+            out.append(f"the door admits {peer} on {port}")
+    if "the identity service" in reached:
+        port, pods = reached["the identity service"]
+        for pod_namespace, pod_labels in pods:
+            for peer in (("chuggy", {"app": "chuggy-api"}), (NAMESPACE, {"app": "other"}), ("ory", labels), ("kube-system", traefik[1])):
+                if admitted(view, pod_namespace, pod_labels, *peer, port, "Ingress"):
+                    out.append(f"the identity service admits {peer} on {port}, not the door's pods alone")
+            for policy in view.of("NetworkPolicy", pod_namespace):
+                for rule in policy["spec"].get("ingress") or []:
+                    if not rule.get("from") or not all(peer_matches(p, NAMESPACE, labels, pod_namespace) for p in rule["from"]):
+                        out.append(f"{name(policy)} admits {rule}, which is not the door's pods")
+                    if not all(peer_matches(p, NAMESPACE, labels, pod_namespace) and dig(p, "podSelector", "matchLabels") for p in rule.get("from") or []):
+                        out.append(f"{name(policy)} admits {rule}, not by the door's labels")
+    return out
+
+
+CHECKS = []
+
+
+def broken(render, change):
+    copied = copy.deepcopy(render)
+    change(View(copied))
+    return copied
+
+
+def edit(view, kind, namespace, wanted, change):
+    for document in view.everything:
+        if document.get("kind") == kind and document["metadata"].get("namespace") == namespace and document["metadata"]["name"].startswith(wanted):
+            change(document)
+            return
+    raise AssertionError(f"no {kind} {namespace}/{wanted} to break")
+
+
+def door_pod(view):
+    return pod_of(view.one("Deployment", NAMESPACE, DEPLOYMENT))
+
+
+def edit_rules(change):
+    def apply(view):
+        def on(configmap):
+            rules = json.loads(configmap["data"]["rules.json"])
+            change(rules)
+            configmap["data"]["rules.json"] = json.dumps(rules)
+        edit(view, "ConfigMap", NAMESPACE, "door-config-", on)
+    return apply
+
+
+def edit_config(change):
+    def apply(view):
+        def on(configmap):
+            config = yaml.safe_load(configmap["data"]["config.yaml"])
+            change(config)
+            configmap["data"]["config.yaml"] = yaml.safe_dump(config)
+        edit(view, "ConfigMap", NAMESPACE, "door-config-", on)
+    return apply
+
+
+def set_env(deployment, variable, value):
+    for container in pod_of(deployment)["containers"]:
+        for entry in container.get("env") or []:
+            if entry["name"] == variable:
+                entry["value"] = value
+
+
+def next_annotations(view):
+    return view.one("Ingress", "chug", "chug-next")["metadata"]["annotations"]
+
+
+def forward_auth(view):
+    return view.one(*MIDDLEWARE)["spec"]["forwardAuth"]
+
+
+def add_ingress(namespace, host, service):
+    """An Ingress of no annotation, in the `chug` layer's render."""
+    backend = {"service": {"name": service, "port": {"name": "http"}}}
+    return lambda view: view.rendered["chug"].append({
+        "apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": {"name": "other", "namespace": namespace},
+        "spec": {"rules": [{"host": host, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": backend}]}}]},
+    })
+
+
+def public_template_text(view):
+    return public_template(view)[1]["target"]["template"]["data"]
+
+
+CHECKS = [
+    ("the layer", check_layer, "the layer not forced",
+     lambda v: v.layers[LAYER]["spec"].pop("force")),
+    ("the door's Deployment", check_deployment, "one replica",
+     lambda v: v.one("Deployment", NAMESPACE, DEPLOYMENT)["spec"].update(replicas=1)),
+    ("the door's Deployment", check_deployment, "no priority class",
+     lambda v: door_pod(v).pop("priorityClassName")),
+    ("the door's Deployment", check_deployment, "the image by tag alone",
+     lambda v: door_pod(v)["containers"][0].update(image="oryd/oathkeeper:v26.2.0")),
+    ("what the door serves", check_serving, "the Service serving the proxy port",
+     lambda v: v.one("Service", NAMESPACE, DEPLOYMENT)["spec"]["ports"].append({"name": "proxy", "port": 4455, "targetPort": 4455})),
+    ("what the door serves", check_serving, "an Ingress to the door",
+     lambda v: v.rendered[LAYER].append({"kind": "Ingress", "metadata": {"name": "door", "namespace": NAMESPACE}, "spec": {}})),
+    ("what the door serves", check_serving, "an Ingress in chug with the door as its backend",
+     add_ingress("chug", "other.chug.gy", "door")),
+    ("what the door serves", check_serving, "a second Middleware naming the door",
+     lambda v: v.rendered["chug"].append(dict(copy.deepcopy(v.one(*MIDDLEWARE)), metadata={"name": "door-too", "namespace": "chug"}))),
+    ("the route", check_route, "no Middleware",
+     lambda v: v.rendered["chug"].remove(v.one(*MIDDLEWARE))),
+    ("the route", check_route, "the annotation missing",
+     lambda v: next_annotations(v).pop(MIDDLEWARES)),
+    ("the route", check_route, "the annotation's key misspelt",
+     lambda v: next_annotations(v).update({MIDDLEWARES[:-1]: next_annotations(v).pop(MIDDLEWARES)})),
+    ("the route", check_route, "the annotation's Middleware misspelt",
+     lambda v: next_annotations(v).update({MIDDLEWARES: "door@kubernetescrd"})),
+    ("the route", check_route, "trustForwardHeader: true",
+     lambda v: forward_auth(v).update(trustForwardHeader=True)),
+    ("the route", check_route, "Authorization not passed on",
+     lambda v: forward_auth(v).update(authResponseHeaders=["Cookie"])),
+    ("the route", check_route, "Cookie not passed on",
+     lambda v: forward_auth(v).update(authResponseHeaders=["Authorization"])),
+    ("the route", check_route, "the door asked at another path",
+     lambda v: forward_auth(v).update(address="http://door.door.svc.cluster.local:4456/health/alive")),
+    ("the route", check_route, "a second Ingress serving next.chug.gy, without the Middleware",
+     add_ingress("chuggy", HOST, "chuggy-api")),
+    ("the route", check_route, "a wildcard Ingress serving next.chug.gy, without the Middleware",
+     add_ingress("chuggy", "*.chug.gy", "chuggy-api")),
+    ("the route", check_route, "next.chug.gy served by no Ingress",
+     lambda v: v.rendered["chug"].remove(v.one("Ingress", "chug", "chug-next"))),
+    ("the route", check_route, "chug.chug.gy put to the door",
+     lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: REFERENCE})),
+    ("the route", check_route, "an IngressRoute for next.chug.gy",
+     lambda v: v.rendered["chug"].append({"kind": "IngressRoute", "metadata": {"name": "next", "namespace": "chug"}, "spec": {"routes": [{"match": f"Host(`{HOST}`)"}]}})),
+    ("the configuration", check_configuration, "a bearer authenticator",
+     edit_config(lambda c: c["authenticators"].update(bearer_token={"enabled": True}))),
+    ("the configuration", check_configuration, "a hydrator",
+     edit_config(lambda c: c["mutators"].update(hydrator={"enabled": True}))),
+    ("the configuration", check_configuration, "the session asked by the caller's method",
+     edit_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method"))),
+    ("the configuration", check_configuration, "the identity service asked at another host",
+     edit_config(lambda c: c["authorizers"]["remote_json"]["config"].update(remote="http://identity.chuggy.svc.cluster.local:8080/check"))),
+    ("the configuration", check_configuration, "Kratos not allowing next.chug.gy",
+     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", '["https://id.chug.gy", "https://app.chug.gy"]')),
+    ("the rules", check_rules, "next-page let through by `allow`",
+     edit_rules(lambda r: [x.update(authorizer={"handler": "allow"}) for x in r if x["id"] == "next-page"])),
+    ("the rules", check_rules, "a fourth rule for next.chug.gy",
+     edit_rules(lambda r: r.append({"id": "next-wide", "match": {"url": "http<s?>://next.chug.gy/<.*>", "methods": ["GET"]}}))),
+    ("the rules", check_rules, "a rule for another host",
+     edit_rules(lambda r: [x["match"].update(url="http<s?>://<.*>/files/<.+>") for x in r if x["id"] == "next-files"])),
+    ("the rules", check_rules, "next-files answering POST",
+     edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
+    ("the key", check_keys, "the template picking `d`",
+     lambda v: public_template_text(v).update({PUBLIC_KEY: public_template_text(v)[PUBLIC_KEY].replace('"e")', '"e" "d")')})),
+    ("the key", check_keys, "the private set mapped into ory",
+     lambda v: edit(v, "ClusterExternalSecret", None, KEYS_SECRET, lambda d: d["spec"]["namespaceSelectors"].append({"matchLabels": {"kubernetes.io/metadata.name": "ory"}}))),
+    ("its publication", check_publication, "Hydra no longer broadcasting the access-token set",
+     lambda v: set_env(v.one("Deployment", "ory", "hydra"), "WEBFINGER_JWKS_BROADCAST_KEYS", '["hydra.openid.id-token", "chuggy.door"]')),
+    ("its publication", check_publication, "the Job asking another admin host",
+     lambda v: pod_of(v.one("Job", "ory", JOB))["containers"][0]["command"].__setitem__(4, "http://hydra-public.ory.svc.cluster.local:4444")),
+    ("the network", check_network, "identity admitting `chuggy`",
+     lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"].append({"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "chuggy"}}}], "ports": [{"protocol": "TCP", "port": 8080}]})),
+    ("the network", check_network, "the door admitting the proxy port",
+     lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["ingress"][0]["ports"].append({"protocol": "TCP", "port": 4455})),
+    ("the network", check_network, "the door let out to 443 anywhere",
+     lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"protocol": "TCP", "port": 443}]})),
+    ("the network", check_network, "the door not let out to Kratos",
+     lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["egress"].pop(1)),
+]
+
+
+def run_check(check, render):
+    try:
+        return check(View(render))
+    except Refused as error:
+        return [str(error)]
+
+
+shown = []
+for title, check, breakage, change in CHECKS:
+    if not any(c is check for _, c, _, _ in shown):
+        found = run_check(check, RENDER)
+        failures += [f"{title}: {f}" for f in found]
+    try:
+        copied = broken(RENDER, change)
+    except (Refused, AssertionError, KeyError, IndexError) as error:
+        failures.append(f"{title}: the broken copy `{breakage}` could not be made: {error}")
+        continue
+    if not run_check(check, copied):
+        failures.append(f"{title}: the broken copy `{breakage}` is not refused")
+    shown.append((title, check, breakage, change))
+
+if failures:
+    stop("the render does not hold; nothing is run")
+
+VIEW = View(RENDER)
+CONFIG, _, RULES_LIST, _ = configuration(VIEW)
+TEMPLATE = public_template_text(VIEW)[PUBLIC_KEY]
+_, JOB_POD, JOB_CONTAINER = None, pod_of(VIEW.one("Job", "ory", JOB)), pod_of(VIEW.one("Job", "ory", JOB))["containers"][0]
+SCRIPT = configmap_file(VIEW, "ory", JOB_POD, JOB_CONTAINER, JOB_CONTAINER["command"][2])
+
+# --- runs ---------------------------------------------------------------------
+
+WORK.mkdir(parents=True, exist_ok=True)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def b64(data):
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+
+def number(data):
+    return int.from_bytes(b64(data), "big")
+
+
+def verifies(token, key):
+    """Whether an RS256 token is signed by the RSA public key `key`."""
+    head, body, signature = token.split(".")
+    n, e = number(key["n"]), number(key["e"])
+    size = (n.bit_length() + 7) // 8
+    block = pow(int.from_bytes(b64(signature), "big"), e, n).to_bytes(size, "big")
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(f"{head}.{body}".encode()).digest()
+    return block == b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
+
+
+def generate():
+    result = subprocess.run([OATHKEEPER, "credentials", "generate", "--alg", "RS256"], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)["keys"][0]
+
+
+def helm(template, private_set):
+    chart = WORK / "template-chart"
+    (chart / "templates").mkdir(parents=True, exist_ok=True)
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: door-public-keys\nversion: 0.0.1\n")
+    # ESO gives a template the mapped keys as `.`; here they are a dict.
+    (chart / "templates" / "out.txt").write_text('{{- with dict "jwks" .Values.jwks -}}' + template + "{{- end -}}")
+    (WORK / "private.json").write_text(json.dumps(private_set))
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(WORK)}
+    for variable in ("HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"):
+        env[variable] = str(WORK / variable.lower())
+    result = subprocess.run(
+        [HELM, "template", "door", str(chart), "--set-file", f"jwks={WORK / 'private.json'}"],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode != 0:
+        raise Refused(f"helm cannot run the template: {result.stderr.strip()}")
+    return json.loads(result.stdout.split("# Source: door-public-keys/templates/out.txt\n", 1)[1])
+
+
+# The template: a set of two private keys in, their public members out.
+FIRST, LAST = generate(), generate()
+PRIVATE_SET = {"keys": [FIRST, LAST]}
+
+
+def check_template(template):
+    out = []
+    try:
+        public = helm(template, PRIVATE_SET)
+    except (Refused, ValueError, IndexError) as error:
+        return [str(error)], None
+    keys = public.get("keys") or []
+    if [k.get("kid") for k in keys] != [FIRST["kid"], LAST["kid"]]:
+        out.append(f"the template writes the kids {[k.get('kid') for k in keys]}, not the set's")
+    for key, private in zip(keys, PRIVATE_SET["keys"]):
+        if set(key) != PUBLIC_MEMBERS or any(key[m] != private[m] for m in PUBLIC_MEMBERS):
+            out.append(f"the template writes {sorted(key)} of {key.get('kid')}, not its public members alone")
+    return out, public
+
+
+found, PUBLIC_SET = check_template(TEMPLATE)
+failures += [f"the template, run: {f}" for f in found]
+if not check_template(TEMPLATE.replace('"e")', '"e" "d")'))[0]:
+    failures.append("the template, run: the broken copy picking `d` is not refused")
+
+# --- the publication, against a stand-in Hydra ---------------------------------
+
+
+class Hydra(BaseHTTPRequestHandler):
+    """Hydra's admin and public ports at one address: `mode` is what it
+    does wrong, if anything."""
+
+    mode = "honest"
+    held = None
+    puts = []
+    own = {"kty": "RSA", "kid": "hydra-own", "use": "sig", "alg": "RS256", "n": "AQAB", "e": "AQAB"}
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_PUT(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        Hydra.puts.append((self.path, body))
+        if self.path != f"/admin/keys/{HYDRA_SET}":
+            return self.reply(404, {})
+        Hydra.held = body["keys"]
+        self.reply(200, body)
+
+    def do_GET(self):
+        held = list(Hydra.held or [])
+        if self.path == f"/admin/keys/{HYDRA_SET}":
+            return self.reply(200, {"keys": held + ([Hydra.own] if Hydra.mode == "keeps-its-own" else [])})
+        if self.path == "/.well-known/jwks.json":
+            published = [Hydra.own] + (held if Hydra.mode != "unpublished" else [])
+            if Hydra.mode == "leaks":
+                published = [dict(k, d="AQAB") for k in published]
+            return self.reply(200, {"keys": published})
+        self.reply(404, {})
+
+
+hydra_port = free_port()
+hydra_server = ThreadingHTTPServer(("127.0.0.1", hydra_port), Hydra)
+threading.Thread(target=hydra_server.serve_forever, daemon=True).start()
+(WORK / "publish-keys.py").write_text(SCRIPT)
+
+
+def publish(public_set, mode):
+    Hydra.mode, Hydra.held, Hydra.puts = mode, None, []
+    (WORK / "public.json").write_text(json.dumps(public_set))
+    url = f"http://127.0.0.1:{hydra_port}"
+    result = subprocess.run(
+        [sys.executable, "-I", str(WORK / "publish-keys.py"), str(WORK / "public.json"), url, url],
+        capture_output=True, text=True,
+    )
+    return result.returncode, list(Hydra.puts)
+
+
+if PUBLIC_SET:
+    status, puts = publish(PUBLIC_SET, "honest")
+    if status != 0 or puts != [(f"/admin/keys/{HYDRA_SET}", PUBLIC_SET)]:
+        failures.append(f"the Job's script exits {status} having PUT {puts}, not 0 having PUT the template's set")
+    for mode in ("keeps-its-own", "unpublished", "leaks"):
+        status, _ = publish(PUBLIC_SET, mode)
+        if status != 1:
+            failures.append(f"the Job's script exits {status} against a Hydra that {mode}, not 1")
+    status, puts = publish(PRIVATE_SET, "honest")
+    if status != 2 or puts:
+        failures.append(f"the Job's script exits {status} on a private set having PUT {len(puts)}, not 2 having PUT nothing")
+hydra_server.shutdown()
+
+# --- the rules, in Oathkeeper ---------------------------------------------------
+
+PERSON = "person-0000"
+ALLOWED_TENANT, REFUSED_TENANT = "tenant-in", "tenant-out"
+SESSION = f"{SESSION_COOKIE}=alive"
+KRATOS_URL = dig(CONFIG, "authenticators", "cookie_session", "config", "check_session_url")
+IDENTITY_URL = dig(CONFIG, "authorizers", "remote_json", "config", "remote")
+
+
+class StandIns(BaseHTTPRequestHandler):
+    """Kratos and the identity service, at the addresses the configuration
+    names, reached as a proxy: every call is recorded."""
+
+    calls = []
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        call = {"method": self.command, "url": self.path, "cookie": self.headers.get("Cookie"), "body": body}
+        StandIns.calls.append(call)
+        if self.path.split("?")[0] == KRATOS_URL:
+            if SESSION in re.split(r";\s*", self.headers.get("Cookie") or ""):
+                return self.reply(200, {"id": "session", "active": True, "identity": {"id": PERSON}})
+            return self.reply(401, {"error": {"code": 401}})
+        if self.path == IDENTITY_URL and self.command == "POST":
+            asked = json.loads(body)
+            call["asked"] = asked
+            if asked.get("tenant") in ("", ALLOWED_TENANT) and asked.get("origin") in ("", PRODUCT):
+                claims = {"sub": asked.get("person"), "tenant": asked.get("tenant")}
+                return self.reply(200, {}, {"X-Chuggy-Claims": json.dumps(claims)})
+            return self.reply(403, {})
+        self.reply(502, {})
+
+    def reply(self, status, body, headers=None):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = answer
+
+
+stand_in_port = free_port()
+stand_in_server = ThreadingHTTPServer(("127.0.0.1", stand_in_port), StandIns)
+threading.Thread(target=stand_in_server.serve_forever, daemon=True).start()
+
+
+class Door:
+    """Oathkeeper run on the configuration and rules given, the key file and
+    rules file at paths here, and its two ports free ones."""
+
+    def __init__(self, config, rules, label):
+        config = copy.deepcopy(config)
+        directory = WORK / label
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "rules.json").write_text(json.dumps(rules))
+        (directory / "jwks.json").write_text(json.dumps(PRIVATE_SET))
+        config["access_rules"]["repositories"] = [f"file://{directory / 'rules.json'}"]
+        config["mutators"]["id_token"]["config"]["jwks_url"] = f"file://{directory / 'jwks.json'}"
+        self.api = free_port()
+        config["serve"] = {"api": {"port": self.api, "host": "127.0.0.1"}, "proxy": {"port": free_port(), "host": "127.0.0.1"}}
+        (directory / "config.yaml").write_text(yaml.safe_dump(config))
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(directory), "HTTP_PROXY": f"http://127.0.0.1:{stand_in_port}"}
+        self.log = open(directory / "oathkeeper.log", "w")
+        self.process = subprocess.Popen(
+            [OATHKEEPER, "serve", "--config", str(directory / "config.yaml"), "--sqa-opt-out"],
+            stdout=self.log, stderr=subprocess.STDOUT, env=env,
+        )
+        for _ in range(300):
+            try:
+                if self.decide("GET", "/health/ready", raw=True)[0] == 200:
+                    return
+            except OSError:
+                pass
+            if self.process.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.close()
+        raise Refused(f"Oathkeeper did not start on the configuration ({label}): {(directory / 'oathkeeper.log').read_text()[-2000:]}")
+
+    def decide(self, method, path, host=HOST, proto="http", headers=None, raw=False):
+        connection = http.client.HTTPConnection("127.0.0.1", self.api, timeout=10)
+        sent = {} if raw else {
+            "X-Forwarded-Method": method, "X-Forwarded-Proto": proto, "X-Forwarded-Host": host, "X-Forwarded-Uri": path,
+        }
+        sent.update(headers or {})
+        connection.request("GET", path if raw else "/decisions", headers=sent)
+        response = connection.getresponse()
+        response.read()
+        connection.close()
+        return response.status, {k.lower(): v for k, v in response.getheaders()}
+
+    def close(self):
+        self.process.terminate()
+        self.process.wait(timeout=10)
+        self.log.close()
+
+
+def calls_during(action):
+    StandIns.calls.clear()
+    result = action()
+    return result, list(StandIns.calls)
+
+
+def claims_of(headers):
+    token = (headers.get("authorization") or "").removeprefix("Bearer ")
+    if token.count(".") != 2:
+        return None, None, None
+    head, body, _ = token.split(".")
+    return token, json.loads(b64(head)), json.loads(b64(body))
+
+
+def asked_identity(calls):
+    return [c.get("asked") for c in calls if c["url"] == IDENTITY_URL]
+
+
+def check_door(config, rules, label):
+    out = []
+    try:
+        running = Door(config, rules, label)
+    except Refused as error:
+        return [str(error)]
+    try:
+        cookie = {"Cookie": f"{SESSION}; other=1", "Origin": PRODUCT}
+
+        # A tenant's URL, allowed: Kratos by GET with the session alone, the
+        # identity service with all it decides by, and a token it can verify.
+        for proto in ("http", "https"):
+            (status, headers), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}/runs?x=1", proto=proto, headers=cookie))
+            kratos = [c for c in calls if c["url"].split("?")[0] == KRATOS_URL]
+            expected = {"person": PERSON, "tenant": ALLOWED_TENANT, "product": PRODUCT, "method": "GET", "origin": PRODUCT, "cookie": True}
+            if status != 200 or [(c["method"], SESSION in re.split(r";\s*", c["cookie"] or "")) for c in kratos] != [("GET", True)] or asked_identity(calls) != [expected]:
+                out.append(f"a tenant's URL by {proto} is {status} having asked {calls}, not 200 having asked Kratos and then the identity service {expected}")
+            token, head, claims = claims_of(headers)
+            published = {k["kid"]: k for k in (PUBLIC_SET or {}).get("keys") or []}
+            if not token or head.get("alg") != "RS256" or head.get("kid") != LAST["kid"] or not verifies(token, published.get(head.get("kid"), LAST)):
+                out.append(f"the door's token is {head}, not RS256 by the set's last key, {LAST['kid']}, as published")
+            elif head.get("kid") not in published:
+                out.append(f"the door signs with {head.get('kid')}, which the published set does not carry")
+            elif (claims.get("iss"), claims.get("aud"), claims.get("sub"), claims.get("tenant"), claims.get("exp", 0) - claims.get("iat", 0)) != (
+                ISSUER, [PRODUCT], PERSON, ALLOWED_TENANT, 300,
+            ):
+                out.append(f"the door's token claims {claims}, not {ISSUER}'s for {PRODUCT}, {PERSON} in {ALLOWED_TENANT}, for five minutes")
+
+        # A page, not a tenant's: the identity service asked all the same.
+        (status, headers), calls = calls_during(lambda: running.decide("GET", "/runs/new", headers=cookie))
+        if status != 200 or [(a.get("tenant"), a.get("person")) for a in asked_identity(calls)] != [("", PERSON)] or not claims_of(headers)[0]:
+            out.append(f"a page is {status} having asked the identity service {asked_identity(calls)}, not 200 having asked it of no tenant")
+
+        # Refused by the identity service: 403. Its method, as the caller's.
+        (status, _), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=cookie))
+        if status != 403 or [a.get("tenant") for a in asked_identity(calls)] != [REFUSED_TENANT]:
+            out.append(f"a tenant the identity service refuses is {status}, having asked it {asked_identity(calls)}")
+        (status, _), calls = calls_during(lambda: running.decide("DELETE", f"/v1/tenants/{ALLOWED_TENANT}/x", headers=cookie))
+        if status != 200 or [c["method"] for c in calls if c["url"].split("?")[0] == KRATOS_URL] != ["GET"] or [a.get("method") for a in asked_identity(calls)] != ["DELETE"]:
+            out.append(f"a DELETE is {status} having asked {calls}, not Kratos by GET and the identity service of a DELETE")
+        (status, _), calls = calls_during(lambda: running.decide("POST", "/", headers={"Cookie": SESSION, "Origin": "https://elsewhere.example"}))
+        if status != 403 or [a.get("origin") for a in asked_identity(calls)] != ["https://elsewhere.example"]:
+            out.append(f"another site's POST is {status}, having asked {asked_identity(calls)}")
+
+        # A client's own claims are not the token's.
+        forged = dict(cookie, **{"X-Chuggy-Claims": json.dumps({"tenant": REFUSED_TENANT, "sub": "someone"})})
+        (status, headers), _ = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers=forged))
+        claims = claims_of(headers)[2] or {}
+        if status != 200 or (claims.get("tenant"), claims.get("sub")) != (ALLOWED_TENANT, PERSON):
+            out.append(f"a forged X-Chuggy-Claims makes the token {claims}")
+
+        # Without a session: a browser to sign in, anything else 401, a
+        # bearer token too; and a dead session 401.
+        (status, headers), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{ALLOWED_TENANT}", headers={"Accept": "text/html"}))
+        to = dig(config, "errors", "handlers", "redirect", "config", "to")
+        if status != 302 or headers.get("location") != to or asked_identity(calls):
+            out.append(f"a browser without a session is {status} to {headers.get('location')}, not sent to {to}")
+        for extra in ({}, {"Authorization": "Bearer a-token"}, {"Cookie": f"{SESSION_COOKIE}=dead"}):
+            (status, _), calls = calls_during(lambda: running.decide("GET", "/", headers=extra))
+            if status != 401 or asked_identity(calls):
+                out.append(f"a request carrying {extra or 'nothing'} is {status}, not 401 without asking the identity service")
+
+        # Every URL at next.chug.gy, without a session, by every method: what
+        # is not a file asks for a session, and a file is let through by GET
+        # and HEAD alone, asking no one.
+        paths = ["/", "/index.html", "/v1/tenants/x", "/v1/tenants/x/y", "/v1/other", "/x/files/y", "/files", "/files/app.js", "/files/a/b.css"]
+        for path in paths:
+            for method in METHODS + ["OPTIONS"]:
+                (status, headers), calls = calls_during(lambda: running.decide(method, path))
+                is_file = path.startswith("/files/")
+                wanted = (200 if method in ("GET", "HEAD") else 404) if is_file else (401 if method in METHODS else 404)
+                if status != wanted or (is_file and (calls or "authorization" in headers)):
+                    out.append(f"{method} {path} without a session is {status} having asked {calls}, not {wanted}")
+        (status, _), calls = calls_during(lambda: running.decide("GET", f"/files/../v1/tenants/{REFUSED_TENANT}/x", headers=cookie))
+        if status != 403:
+            out.append(f"a path climbing out of /files/ is {status}, not asked of the identity service and refused")
+
+        # Every other host is no rule's.
+        for host in ("app.chug.gy", "next.chug.gy.example.com", "xnext.chug.gy", "chug.gy"):
+            for path in ("/", "/files/app.js", f"/v1/tenants/{ALLOWED_TENANT}"):
+                (status, _), calls = calls_during(lambda: running.decide("GET", path, host=host, headers=cookie))
+                if status != 404 or calls:
+                    out.append(f"{host}{path} is {status} having asked {calls}, not 404")
+    finally:
+        running.close()
+    return out
+
+
+found = check_door(CONFIG, RULES_LIST, "door")
+failures += [f"the rules, run: {f}" for f in found]
+
+
+def with_rules(change):
+    rules = copy.deepcopy(RULES_LIST)
+    change(rules)
+    return rules
+
+
+def with_config(change):
+    config = copy.deepcopy(CONFIG)
+    change(config)
+    return config
+
+
+RUN_BREAKAGES = [
+    ("next-page let through by `allow`", CONFIG,
+     with_rules(lambda r: [x.update(authorizer={"handler": "allow"}) for x in r if x["id"] == "next-page"])),
+    ("next-files answering POST", CONFIG,
+     with_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
+    ("next-files matching any host", CONFIG,
+     with_rules(lambda r: [x["match"].update(url=x["match"]["url"].replace("next.chug.gy", "<[^/]+>")) for x in r if x["id"] == "next-files"])),
+    ("the session asked by the caller's method",
+     with_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method")), RULES_LIST),
+]
+for breakage, config, rules in RUN_BREAKAGES:
+    if not check_door(config, rules, re.sub(r"[^a-z]+", "-", breakage.lower())):
+        failures.append(f"the rules, run: the broken copy `{breakage}` is not refused")
+stand_in_server.shutdown()
+
+if failures:
+    print("\n".join(failures), file=sys.stderr)
+    raise SystemExit(1)
+print(
+    f"AKS door: {len(shown)} broken copies of {len({id(c) for _, c, _, _ in shown})} checks refused; "
+    f"the rules run in Oathkeeper, {len(RUN_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
+)
