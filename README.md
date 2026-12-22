@@ -2952,12 +2952,13 @@ layers, each waiting on the one before to be ready:
 
 They run in the namespace `chug`, as its service account. `chug-effects` has
 0 replicas, set in `cluster/aks/flux/chug-effects.yaml`. Once `chug` is gone,
-turning it on is a change of that number; until then `chug` holds the disk it
-would wait for. While it is off, and the vault's configuration has `effects`
-false, no process here delivers, finalizes or follows the journals: tickets
-reach no runner, and what is read of them goes stale. That is meant while the
-orchestrator still runs elsewhere. Flux never prunes the namespace or the
-claim.
+turning it on is a change of that number. Before then it would share `chug`'s
+disk: on another node it would wait for it, and on the same node run beside
+`chug` on the same data. While it is off, and the vault's configuration has
+`effects` false, no process here delivers, finalizes or follows the journals:
+tickets reach no runner, and what is read of them goes stale. That is meant
+while the orchestrator still runs elsewhere. Flux never prunes the namespace
+or the claim.
 
 Both processes are configured by the one vault secret. External Secrets
 adds two keys to the Secret `chug-server`, made of `config`: `api.json`, with
@@ -2969,8 +2970,9 @@ While `chug` is here it migrates first, in its init container, its old pod
 already gone, so a migration that fails takes the server down and the three
 layers wait on it: read `kubectl -n chug logs deployment/chug -c migrate`.
 Without it, a migration that fails holds the two layers after the Job, and
-the pods running stay. The Job is not tried again by itself after its fourth attempt: read its
-log, and delete it for Flux to make it again, or deploy an image that fixes it:
+the pods running stay. The Job is not tried again by itself after its fourth
+attempt: read its log, and delete it for Flux to make it again, or deploy an
+image that fixes it:
 
     kubectl -n chug logs job/chug-migrate
     kubectl -n chug delete job chug-migrate

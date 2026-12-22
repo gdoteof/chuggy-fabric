@@ -35,8 +35,9 @@ neither a pod nor an account mounts an API token.
 
 HOW EACH IS REPLACED. `chug` and `chug-effects` are one replica each, by
 Recreate; `chug-api` rolls, one more and none unavailable, and sleeps before
-it stops. Each is given its own time to stop and probed at /healthz. The Job `chug-migrate` runs `migrate --config`, and so does `chug`'s
-one init container; the three Deployments run `serve --config`.
+it stops. Each is given its own time to stop and probed at /healthz. The Job
+`chug-migrate` runs `migrate --config`, and so does `chug`'s one init
+container; the three Deployments run `serve --config`.
 
 ITS DATA ON A RETAINED ZRS DISK. The claim `chug-data` is ReadWriteOnce, of
 managed-csi-zrs-retain, mounted at /var/lib/chuggy by `chug` and
@@ -49,8 +50,8 @@ NOTHING OF app.chug.gy. Nothing rendered names it.
 
 ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
 every path of it to the Service `chug`'s port `http`, and nothing else. The
-one Service selects `chug`, and no other layer's pods. That next.chug.gy asks the door first is
-tests/aks-door.py's.
+one Service selects `chug`, and no other layer's pods. That next.chug.gy asks
+the door first is tests/aks-door.py's.
 
 Each rule on the layers, the Secret and the hosts is run over broken copies
 too, each of which it must refuse.

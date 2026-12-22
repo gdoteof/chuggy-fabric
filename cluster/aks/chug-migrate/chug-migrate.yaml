@@ -1,6 +1,7 @@
 # The orchestrator's migrations (chuggy-ai/chuggy, the `chug` app), run once
-# per image before anything of that image serves: `chug-effects` waits on this
-# Job, and `chug-api` on `chug-effects`.
+# per image before its effects or its API serves: `chug-effects` waits on this
+# Job, and `chug-api` on `chug-effects`. The Deployment `chug`, which this Job
+# waits on, migrates for itself first.
 #
 # The API's old pod serves while it runs, and until the new one is ready, so a
 # migration must leave the release before it working.
