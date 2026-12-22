@@ -188,10 +188,14 @@ for network in METADATA:
                 block = peer.get("ipBlock")
                 if not block:
                     continue
+                # Two CIDR blocks either nest or are apart, so what the block
+                # admits of the metadata range is the narrower of the two.
+                cidr = ipaddress.ip_network(block["cidr"])
+                if not cidr.overlaps(network):
+                    continue
+                admitted = network if network.subnet_of(cidr) else cidr
                 excepted = [ipaddress.ip_network(e) for e in block.get("except", [])]
-                if network.subnet_of(ipaddress.ip_network(block["cidr"])) and not any(
-                    network.subnet_of(e) for e in excepted
-                ):
+                if not any(admitted.subnet_of(e) for e in excepted):
                     refuse(f"{name(policy)} admits {network} through {block['cidr']}")
 if not any("Egress" in p["spec"].get("policyTypes", []) and p["spec"].get("podSelector") == {} for p in of("NetworkPolicy")):
     refuse("no NetworkPolicy limits every pod's egress in the layer")
