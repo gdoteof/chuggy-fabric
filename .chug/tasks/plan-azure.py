@@ -6,17 +6,19 @@ one at all, the token exchange's two documents, and the two handoffs.
     plan-azure.py request OUT
     plan-azure.py bearer TOKEN_RESPONSE OUT
     plan-azure.py subscription SUBSCRIPTIONS
-    plan-azure.py summarize PLAN_JSON HANDOFF MAIN_COMMIT TICKET_COMMIT
+    plan-azure.py summarize PLAN_JSON HANDOFF MAIN_COMMIT TICKET_COMMIT PLAN_TEXT
 
 TICKET and MAIN are each commit's infra/azure as `git archive` writes it.
 `prepare` builds DEST from TICKET with main's lock and backend file, or, where
 the tree is refused, writes the refusal to HANDOFF and exits 3. `summarize`
-writes the plan's change summary and document to HANDOFF, or a refusal, and
-exits 3 for that. `request` writes the client-assertion form from
-AZURE_CLIENT_ID and AZURE_FEDERATED_TOKEN_FILE, `bearer` the header carrying
-the ARM token, and `subscription` prints the one subscription ID the list
+writes the plan's change summary, from PLAN_JSON alone, and document to
+HANDOFF, or a refusal, and exits 3 for that; the document carries PLAN_TEXT,
+`terraform show -no-color` of the same plan, in which Terraform masks
+sensitive values, and nothing is read from it. `request` writes the
+client-assertion form from AZURE_CLIENT_ID and AZURE_FEDERATED_TOKEN_FILE,
+`bearer` the header carrying the ARM token, and `subscription` prints the one subscription ID the list
 holds. The rules are plan-azure.sh's header; this file states none of its own.
-No token and no attribute value is printed.
+No token is printed, and no attribute value is taken from the JSON plan.
 
 Exit 0 done, 3 refused with the handoffs written, 1 on a failure.
 """
@@ -41,6 +43,7 @@ CALL = re.compile(
 LOCK = ".terraform.lock.hcl"
 BACKEND = "environments/production.backend.hcl"
 ADDRESS_MAX = 512
+DOCUMENT_MAX = 1_000_000
 CHANGES_MAX = 1024
 SUBJECT = "infra/azure"
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -372,7 +375,19 @@ def _header(main_commit, ticket_commit):
     return [f"main is at `{main_commit}`, the ticket at `{ticket_commit}`."]
 
 
-def plan_document(changes, main_commit, ticket_commit, version):
+def _readable(text):
+    """Terraform's text as lines, each control character but tab replaced."""
+    return [
+        "".join("\ufffd" if unicodedata.category(c) == "Cc" and c != "\t" else c for c in line)
+        for line in text.removesuffix("\n").split("\n")
+    ]
+
+
+def _size(lines):
+    return sum(len(line.encode("utf-8")) + 1 for line in lines)
+
+
+def plan_document(changes, main_commit, ticket_commit, version, text):
     if not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version):
         version = "of a version it did not name"
     lines = ["# The Azure plan", "", *_header(main_commit, ticket_commit),
@@ -382,8 +397,23 @@ def plan_document(changes, main_commit, ticket_commit, version):
     rows = [f"{effect:<8} {address}" for address, effect in changes]
     fence = _fence(rows)
     count = "1 change" if len(changes) == 1 else f"{len(changes)} changes"
-    return "\n".join(lines + [f"{count}, each an effect and the address it is on:", "",
-                              fence, *rows, fence, ""])
+    lines += [f"{count}, each an effect and the address it is on:", "", fence, *rows, fence, "",
+              "## Terraform's plan", "",
+              "As `terraform show` prints it, with sensitive values masked.", ""]
+    shown = _readable(text)
+    fence = _fence(shown)
+    if _size(lines + [fence, *shown, fence]) > DOCUMENT_MAX:
+        lines += ["It is cut at the end of a line, to keep this document within "
+                  f"{DOCUMENT_MAX:,} bytes; the job's log holds all of it.", ""]
+        room = DOCUMENT_MAX - _size(lines + [fence, fence])
+        kept = 0
+        for line in shown:
+            room -= _size([line])
+            if room < 0:
+                break
+            kept += 1
+        shown = shown[:kept]
+    return "\n".join(lines + [fence, *shown, fence, ""])
 
 
 def refusal_document(reasons, main_commit, ticket_commit):
@@ -462,16 +492,17 @@ def main(argv):
                 return 3
             build(ticket, main_tree, dest)
             return 0
-        if command == "summarize" and len(arguments) == 4:
+        if command == "summarize" and len(arguments) == 5:
             plan = json.loads(Path(arguments[0]).read_text())
+            text = Path(arguments[4]).read_bytes().decode("utf-8", errors="replace")
             handoff = Path(arguments[1])
             try:
                 changes = summary(plan, _guard().effect)
             except Refused as refused:
-                refuse(handoff, [str(refused)], *arguments[2:])
+                refuse(handoff, [str(refused)], *arguments[2:4])
                 return 3
             version = plan.get("terraform_version")
-            _write(handoff, changes, plan_document(changes, *arguments[2:], version))
+            _write(handoff, changes, plan_document(changes, *arguments[2:4], version, text))
             return 0
         if command == "request" and len(arguments) == 1:
             _private(arguments[0], request())

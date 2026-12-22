@@ -117,7 +117,7 @@
         "destructive": {
           "approvers": "Admin"
         },
-        "instructions": "main is live, so this merge is a deployment, and it changes infra/azure. The document is main's plan of the ticket's Terraform, read-only and without refreshing state, at the two commits it names: read each change's address and effect against the ticket's diff, and approve only what you would apply yourself. The applier carries out a Create or an Update once this lands, unasked: an identity, a federated credential, a role assignment or an access policy is access, so read whom it lets reach what. A Delete or a Replace you approve is one it carries out too. A single Replace of infra/azure means no plan was made, and the document says why: read the diff of infra/azure instead. Run the nix flake check entries the review named on the change's head."
+        "instructions": "main is live, so this merge is a deployment, and it changes infra/azure. The document is main's plan of the ticket's Terraform, read-only and without refreshing state, at the two commits it names: read each change's address and effect against the ticket's diff, and Terraform's plan below the list for what each changes, and approve only what you would apply yourself. The applier carries out a Create or an Update once this lands, unasked: an identity, a federated credential, a role assignment or an access policy is access, so read whom it lets reach what. A Delete or a Replace you approve is one it carries out too. A single Replace of infra/azure means no plan was made, and the document says why: read the diff of infra/azure instead. Run the nix flake check entries the review named on the change's head."
       },
       "approval": {
         "runner": "Approval",

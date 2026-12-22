@@ -42,8 +42,9 @@
 # HOW IT PLANS. `init -input=false -lockfile=readonly` with main's backend
 # file, then `plan -input=false -refresh=false -lock=false -detailed-exitcode`
 # with environments/production.tfvars, bounded as cluster/aks/azure-apply/
-# plan.sh bounds its plan, then `show -json`. A plan exiting 0 or 2 is a plan,
-# and anything else fails the job. The planner holds no lease on the state and
+# plan.sh bounds its plan, then `show -json` and `show -no-color` of the saved
+# plan, each into a file. A plan exiting 0 or 2 is a plan, and anything else,
+# or either show failing, fails the job. The planner holds no lease on the state and
 # may read no platform resource, so `-lock=false` and `-refresh=false` are
 # required, not tuning.
 #
@@ -56,18 +57,24 @@
 # ARM_USE_CLI=false), and ARM_USE_AKS_WORKLOAD_IDENTITY is unset after it: this
 # is not an AKS pod. No token is printed or put on a command line.
 #
-# WHAT LEAVES THE JOB. The plan, its JSON and every token stay in a directory
-# outside the checkout that is removed on exit, and out of the log, since the
-# state holds the Postgres administrator's password. Terraform's own output
-# goes to the log, where it masks sensitive values. The handoffs are
-# azure-plan/changes.json, `{"version":1,"changes":[{"subject","effect"}]}`
+# WHAT LEAVES THE JOB. The saved plan, its JSON and every token stay in a
+# directory outside the checkout that is removed on exit, and out of the log,
+# since the state holds the Postgres administrator's password and the JSON
+# prints it in full. Terraform's own output goes to the log, where it masks
+# sensitive values. The handoffs are azure-plan/changes.json,
+# `{"version":1,"changes":[{"subject","effect"}]}`, made from the JSON alone,
 # with each subject the resource change's `address` exactly, as the applier's
 # guard matches it, the effect guard.py's `effect`, data sources and no-ops
 # left out and pairs deduplicated; and azure-plan/plan.md, naming main's
 # commit, the ticket's and Terraform's version, then each change's address and
-# effect, and no attribute value. azure-plan is removed and both are written
-# fresh on every path, a refusal included, which exits 0; a failed run hands
-# back nothing.
+# effect, and no value taken from the JSON; then Terraform's readable plan, as
+# `show -no-color` prints it with sensitive values masked, in a fence longer
+# than any run of backticks in it and with every control character but newline
+# and tab replaced. That text is never parsed. Where it would take plan.md past
+# 1,000,000 bytes it is cut at a line's end, and plan.md says so above it: the
+# log holds all of it. A plan changing nothing, and a refusal, carry no text.
+# azure-plan is removed and both are written fresh on every path, a refusal
+# included, which exits 0; a failed run hands back nothing.
 #
 # WHAT IT CANNOT SEE. A value the ticket's resources carry in an instance key or
 # a name, such as a `for_each` key built from state, is in an address, and so
@@ -142,11 +149,12 @@ case $status in
   *) echo "plan-azure.sh: terraform plan exited $status" >&2; exit 1 ;;
 esac
 terraform show -json "$work/production.tfplan" >"$work/plan.json"
+terraform show -no-color "$work/production.tfplan" >"$work/plan.txt"
 
 cd "$checkout"
 status=0
-python3 -I "$tasks/plan-azure.py" summarize "$work/plan.json" "$handoff" "$main_commit" "$ticket_commit" ||
-  status=$?
+python3 -I "$tasks/plan-azure.py" summarize "$work/plan.json" "$handoff" "$main_commit" "$ticket_commit" \
+  "$work/plan.txt" || status=$?
 case $status in
   0) echo "plan-azure.sh: planned, and azure-plan/plan.md lists the changes" ;;
   3) echo "plan-azure.sh: the plan cannot be summarized, and azure-plan/plan.md says why" ;;

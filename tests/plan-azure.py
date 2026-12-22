@@ -22,7 +22,11 @@ an update, a delete, a replace in both orders, deposed objects, a data source
 and a no-op, with a value in every `before` and `after`: the changes, their
 order and deduplication, both handoffs as written and neither holding a value;
 and (d), each refused and its neighbour planned, the address bound in code
-points and not bytes.
+points and not bytes. Then Terraform's readable text, `show -no-color`'s: in
+plan.md after the list, in a fence a run of backticks in it cannot close, with
+no control character surviving but newline and tab, and, past 1,000,000 bytes
+of multi-byte lines, cut at a line's end under a line saying so, the list
+whole; and absent from a plan changing nothing and from a refusal.
 
 THE CATALOG (`catalog:` cases): `plan-azure`, `approval-azure`, the `azure`
 plan's stages in order, its checks `ci-azure`, `approved` the default, and the
@@ -38,11 +42,12 @@ both changed, init, plan and show still do; a ticket changing guard.py and
 infra/azure together is refused by main's applier-apart.sh before Terraform is
 called or azure-plan written. Init, plan and show take
 the flags the header names, from a directory outside the checkout holding
-main's lock; Terraform's environment; the subscription read from a token
+main's lock, and both shows read the saved plan; Terraform's environment;
+the readable plan in plan.md and not printed; the subscription read from a token
 exchange that puts no token on a command line; nothing printed holding a
 token or a value; the checkout left as it was but for azure-plan; a refusal
-minting nothing; and none or two subscriptions, or a plan exiting 1, failing
-with nothing handed back.
+minting nothing; and none or two subscriptions, a plan exiting 1, or a
+failing `show -no-color`, failing with nothing handed back.
 
 WHAT IT CANNOT SHOW: the real Terraform, Entra ID and ARM, and chuggy's
 reading of the catalog beyond its schema.
@@ -259,6 +264,14 @@ FIXTURE = {
         resource("azurerm_a.unchanged", ["no-op"]),
     ],
 }
+READABLE = (
+    "Terraform will perform the following actions:\n\n"
+    "  # azurerm_a.update will be updated in-place\n"
+    '  ~ resource "azurerm_a" "update" {\n'
+    "      ~ v = (sensitive value)\n"
+    "    }\n\n"
+    "Plan: 2 to add, 1 to change, 4 to destroy.\n"
+)
 EXPECTED = [
     ("azurerm_a.create", "Create"),
     ("azurerm_a.update", "Update"),
@@ -274,8 +287,19 @@ check(name, helper.summary(FIXTURE, guard.effect) == EXPECTED, f"{helper.summary
 name = "summary: the handoffs as written"
 plan_json = WORK / "plan.json"
 plan_json.write_text(json.dumps(FIXTURE))
+plan_text = WORK / "plan.txt"
+plan_text.write_text(READABLE)
 handoff = WORK / "handoff-plan"
-status = helper.main(["plan-azure.py", "summarize", str(plan_json), str(handoff), MAIN_COMMIT, TICKET_COMMIT])
+
+
+def summarize(handoff, text=None):
+    if text is not None:
+        plan_text.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+    return helper.main(["plan-azure.py", "summarize", str(plan_json), str(handoff), MAIN_COMMIT, TICKET_COMMIT,
+                        str(plan_text)])
+
+
+status = summarize(handoff)
 check(name, status == 0, f"exit {status}")
 changes = json.loads((handoff / "changes.json").read_text())
 check(name, changes == {"version": 1, "changes": [{"subject": s, "effect": e} for s, e in EXPECTED]},
@@ -292,12 +316,72 @@ for path in handoff.iterdir():
     check(name, SECRET not in path.read_text(), f"{path.name} holds an attribute value")
     check(name, path.is_file() and not path.is_symlink(), f"{path.name} is not a regular file")
 
+
+def readable(document):
+    """(the lines above Terraform's text, its fence, the lines inside it, the
+    lines after it), or None where the document carries no such block."""
+    lines = document.split("\n")
+    if "## Terraform's plan" not in lines:
+        return None
+    heading = lines.index("## Terraform's plan")
+    opening = next(i for i in range(heading, len(lines)) if lines[i].startswith("```"))
+    fence = lines[opening]
+    closing = lines.index(fence, opening + 1)
+    return lines[:opening], fence, lines[opening + 1:closing], lines[closing + 1:]
+
+
+name = "summary: Terraform's plan follows the list"
+block = readable(document)
+check(name, block is not None, "plan.md carries no Terraform plan")
+if block is not None:
+    above, fence, inside, after = block
+    check(name, inside == READABLE.removesuffix("\n").split("\n"), f"inside its fence: {inside}")
+    check(name, after == [""], f"after its fence: {after}")
+    listed = [i for i, line in enumerate(above) if line.split()[1:] == [EXPECTED[-1][0]]]
+    check(name, listed and listed[0] < above.index("## Terraform's plan"), "the list is not first")
+    check(name, not any("cut" in line for line in above), "says a text within the bound was cut")
+
+name = "summary: a run of backticks stays inside its fence"
+handoff = WORK / "handoff-backticks"
+ticks = 'name = "``````"\n````\n```\nafter the backticks\n'
+status = summarize(handoff, ticks)
+block = readable((handoff / "plan.md").read_text()) if status == 0 else None
+check(name, block is not None and block[2] == ticks.removesuffix("\n").split("\n") and len(block[1]) > 6,
+      f"exit {status}: {block}")
+
+name = "summary: no control character survives but newline and tab"
+handoff = WORK / "handoff-escape"
+status = summarize(handoff, "a \x1b[31mred\x1b[0m\x07 line\r\n\tindented \x9b2J\x7f\n")
+written = (handoff / "plan.md").read_text() if status == 0 else ""
+check(name, status == 0 and "\tindented" in written and "red" in written, f"exit {status}")
+check(name, not any(c in written for c in "\x1b\x07\r\x9b\x7f"), "a control character survives")
+
+name = "summary: a text past the bound is cut at a line's end"
+handoff = WORK / "handoff-long"
+long_lines = [f"{i:06} " + "é€" * 40 for i in range(9000)]  # 200 bytes, 87 code points each
+status = summarize(handoff, "\n".join(long_lines) + "\n")
+raw = (handoff / "plan.md").read_bytes() if status == 0 else b""
+block = readable(raw.decode("utf-8")) if raw else None
+check(name, status == 0 and block is not None, f"exit {status}")
+check(name, len(raw) <= helper.DOCUMENT_MAX, f"plan.md is {len(raw):,} bytes")
+check(name, len(raw) > helper.DOCUMENT_MAX - 200, f"plan.md is {len(raw):,} bytes, cut short of a line's room")
+if block is not None:
+    above, fence, inside, after = block
+    check(name, 0 < len(inside) < len(long_lines) and inside == long_lines[:len(inside)],
+          f"{len(inside)} lines kept, or not whole")
+    check(name, any("cut" in line and "log" in line for line in above[above.index("## Terraform's plan"):]),
+          "no line above the block says it was cut and the log holds it")
+    check(name, all(any(line.split() == [e, a] for line in above) for a, e in EXPECTED), "the list was cut")
+
 name = "summary: a plan changing nothing"
 handoff = WORK / "handoff-empty"
 plan_json.write_text(json.dumps(dict(FIXTURE, resource_changes=[resource("azurerm_a.x", ["no-op"])])))
-status = helper.main(["plan-azure.py", "summarize", str(plan_json), str(handoff), MAIN_COMMIT, TICKET_COMMIT])
+status = summarize(handoff, READABLE)
 check(name, status == 0 and json.loads((handoff / "changes.json").read_text()) == {"version": 1, "changes": []},
       f"exit {status}")
+check(name, status == 0 and (handoff / "plan.md").read_text()
+      == helper.plan_document([], MAIN_COMMIT, TICKET_COMMIT, "1.9.8", "")
+      and "sensitive value" not in (handoff / "plan.md").read_text(), "plan.md is not as it was")
 
 D_REFUSED = {
     "summary: (d) forget": [resource("azurerm_a.x", ["forget"])],
@@ -322,7 +406,7 @@ for name, changes in D_REFUSED.items():
     handoff = WORK / "handoff" / name
     handoff.parent.mkdir(exist_ok=True)
     plan_json.write_text(json.dumps(dict(FIXTURE, resource_changes=changes)))
-    status = helper.main(["plan-azure.py", "summarize", str(plan_json), str(handoff), MAIN_COMMIT, TICKET_COMMIT])
+    status = summarize(handoff, READABLE)
     check(name, status == 3, f"exit {status}")
     if status == 3:
         written = json.loads((handoff / "changes.json").read_text())
@@ -332,6 +416,7 @@ for name, changes in D_REFUSED.items():
         check(name, "No plan was made" in refusal and MAIN_COMMIT in refusal and TICKET_COMMIT in refusal,
               "plan.md does not say why")
         check(name, "x" * 500 not in refusal and "\x7f" not in refusal, "plan.md names the address")
+        check(name, "sensitive value" not in refusal, "a refusal carries Terraform's plan")
 for name, changes in D_PLANNED.items():
     try:
         helper.summary(dict(FIXTURE, resource_changes=changes), guard.effect)
@@ -441,11 +526,12 @@ if sys.argv[1] == "init":
     entry["lock"] = (here / ".terraform.lock.hcl").read_text()
 with open({str(LOG)!r}, "a") as log:
     log.write(json.dumps(entry) + "\\n")
-status = config.get(sys.argv[1], 0)
+readable = sys.argv[1] == "show" and "-no-color" in sys.argv
+status = config.get("show -no-color" if readable else sys.argv[1], 0)
 if sys.argv[1] == "plan" and status in (0, 2):
     Path([a for a in sys.argv if a.startswith("-out=")][0][5:]).write_text("a saved plan\\n")
-if sys.argv[1] == "show":
-    print(Path(config["show_file"]).read_text())
+if sys.argv[1] == "show" and status == 0:
+    print(Path(config["show_text_file" if readable else "show_file"]).read_text(), end="")
 sys.exit(status)
 """
 
@@ -496,6 +582,8 @@ executable(FAKES / "curl", CURL)
 executable(WORK / "terraform", TERRAFORM)
 SHOW = WORK / "show.json"
 SHOW.write_text(json.dumps(FIXTURE))
+SHOW_TEXT = WORK / "show.txt"
+SHOW_TEXT.write_text(READABLE)
 
 GIT_ENV = {
     "HOME": str(WORK / "home"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
@@ -550,7 +638,8 @@ def clone(name, *changes, stubs=(), touch=()):
 
 
 def run(checkout, **config):
-    CONFIG.write_text(json.dumps(dict({"plan": 2, "show_file": str(SHOW)}, **config)))
+    CONFIG.write_text(json.dumps(dict({"plan": 2, "show_file": str(SHOW), "show_text_file": str(SHOW_TEXT)},
+                                      **config)))
     LOG.write_text("")
     token = WORK / "token"
     token.write_text(TOKEN + "\n")
@@ -582,21 +671,23 @@ name = "run: a plan"
 checkout = clone(name, PLANNED["tree: a ticket's own lock and backend file"], PLANNED["tree: a resource changed"])
 status, printed, calls = run(checkout)
 check(name, status == 0, f"exit {status}: {printed}")
-check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"],
+check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show", "show"],
       f"terraform ran {[c['argv'] for c in terraform(calls)]}")
-if [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"]:
-    init, plan, show = terraform(calls)
+if [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show", "show"]:
+    init, plan, show, show_text = terraform(calls)
     check(name, init["argv"] == ["init", "-input=false", "-lockfile=readonly",
                                  "-backend-config=environments/production.backend.hcl"], f"init: {init['argv']}")
     out = [a for a in plan["argv"] if a.startswith("-out=")]
     check(name, plan["argv"][:6] == ["plan", "-input=false", "-refresh=false", "-lock=false", "-detailed-exitcode",
                                      "-var-file=environments/production.tfvars"] and len(plan["argv"]) == 7
           and len(out) == 1, f"plan: {plan['argv']}")
-    check(name, plan["under_timeout"] and not init["under_timeout"] and not show["under_timeout"],
+    check(name, plan["under_timeout"] and not any(c["under_timeout"] for c in (init, show, show_text)),
           "only the plan runs beneath timeout")
     check(name, show["argv"][:2] == ["show", "-json"] and show["argv"][2:] == [out[0][5:]] if out else False,
           f"show: {show['argv']}")
-    for call in (init, plan, show):
+    check(name, show_text["argv"] == ["show", "-no-color", out[0][5:]] if out else False,
+          f"show: {show_text['argv']}")
+    for call in (init, plan, show, show_text):
         where = call["cwd"]
         check(name, not where.startswith(str(checkout)) and where.endswith("/infra/azure"),
               f"terraform {call['argv'][0]} ran in {where}")
@@ -628,6 +719,14 @@ for value in (TOKEN, ARM_TOKEN, SECRET):
 check(name, summary_of(checkout) == [{"subject": s, "effect": e} for s, e in EXPECTED], "changes.json")
 document = handed(checkout, "plan.md") or ""
 check(name, MAIN in document and git(checkout, "rev-parse", "HEAD") in document, "plan.md's commits")
+block = readable(document)
+check(name, block is not None and block[2] == READABLE.removesuffix("\n").split("\n")
+      and all(any(line.split() == [e, a] for line in block[0]) for a, e in EXPECTED),
+      "plan.md does not carry Terraform's plan after the list")
+check(name, READABLE not in printed and "Terraform will perform" not in printed,
+      "Terraform's readable plan was printed a second time")
+check(name, not any(SECRET in (handed(checkout, h) or "") for h in ("plan.md", "changes.json")),
+      "a handoff holds the JSON plan's secret")
 check(name, git(checkout, "status", "--porcelain", "--ignored") == "?? azure-plan/",
       f"the checkout: {git(checkout, 'status', '--porcelain', '--ignored')}")
 
@@ -645,7 +744,7 @@ status, printed, calls = run(checkout)
 check(name, status == 0, f"exit {status}: {printed}")
 check(name, "the ticket's script ran" not in printed, "the ticket's plan-azure.sh or applier-apart.sh ran")
 check(name, "applier-apart: clean on mode azure" in printed, f"main's applier-apart.sh did not run: {printed}")
-check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show"],
+check(name, [c["argv"][0] for c in terraform(calls)] == ["init", "plan", "show", "show"],
       f"terraform ran {[c['argv'] for c in terraform(calls)]}")
 
 name = "run: the guard and infra/azure together"
@@ -664,6 +763,14 @@ for name, change in (("run: a refused tree", REFUSED["tree: (a) a data block add
     check(name, not calls, f"it ran {[c['program'] for c in calls]}")
     check(name, summary_of(checkout) == [{"subject": "infra/azure", "effect": "Replace"}],
           "changes.json is not one Replace")
+
+name = "run: a failing show -no-color"
+checkout = clone(name)
+status, printed, calls = run(checkout, **{"show -no-color": 1})
+check(name, status != 0, f"exit {status}")
+check(name, [c["argv"][:2] for c in terraform(calls)][-1:] == [["show", "-no-color"]],
+      f"terraform ran {[c['argv'] for c in terraform(calls)]}")
+check(name, not (checkout / "azure-plan").exists(), "azure-plan was handed back")
 
 for name, config in (("run: no subscription", {"subscriptions": 0}), ("run: two subscriptions", {"subscriptions": 2}),
                      ("run: a plan exiting 1", {"plan": 1})):
