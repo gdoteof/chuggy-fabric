@@ -11,8 +11,8 @@ imported (below), and the table says where each one's credential is.
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups`, in the company account | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
-| `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Account Analytics Read, on the account; no zone and no R2 | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
-| `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
+| `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Workers R2 Storage Write and Account Analytics Read, on the account; no zone | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
+| `claude-sessions` | the account's Workers, D1, KV, R2, DNS and zones | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
 | `claude-sessions` (company) | every account and zone permission in the company account but Account API Tokens, Account Settings and Billing, which it may only read, SCIM and SSO, and any R2 that writes | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `terraform-chug-gy-dns` | DNS Write on chug.gy alone, in the company account; expires 2027-12-22 04:59 UTC | the operators' addresses alone | `cloudflare-token-company-dns`, the `company_dns` provider's: made in the dashboard, and governed here since |
@@ -29,8 +29,10 @@ the company administrator, or here if it is declared here; `-target`, which
 skips the check, is for an apply that cannot wait. That no other group reaches
 a bucket's settings rests on the groups' names and descriptions and on the API
 reference, which names no permission for a lock or a lifecycle; none was
-probed by writing. The Chuggy account's tokens hold no R2 either, while its
-`chuggy-postgres-backups` holds the backups made before the move.
+probed by writing. The Chuggy account's tokens may write R2, since an app's
+file store is a bucket there, and the backups are restored from the company
+account's bucket; the Chuggy account's `chuggy-postgres-backups` holds nothing
+that bucket lacks, until its lifecycle empties it.
 
 A token restricted to the egress address is of no use anywhere else: R2
 refuses it, S3 API included. The egress address is infra/azure's

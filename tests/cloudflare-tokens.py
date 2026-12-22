@@ -54,10 +54,15 @@ variables.tf are exactly the Key Vault secrets in admit-operators.sh's
 `administrators`, so no account is read by a plan whose administrator's
 filter that script does not set.
 
+A token in the Chuggy account may write R2: an app's file store is a bucket
+there, and the backup bucket is not.
+
 THE CASES, each on a copy of the layer and cluster/aks/postgres-backup,
 after the tree, each refused with the finding named or passing as given:
 
 - Workers R2 Storage Write added to `company_claude_sessions`: refused;
+- `hosting_api`, which holds Workers R2 Storage Write through
+  `local.hosting_api`, moved into the company account: refused;
 - `kratos_courier`'s group made `com.cloudflare.api.account/Workers R2 Data
   Catalog Write`: refused;
 - its `resources` moved above `permission_groups`, its group made Workers R2
@@ -586,6 +591,10 @@ KRATOS_HEAD = '''resource "cloudflare_account_token" "kratos_courier" {
 
 
 COMPANY = f"{LAYER}/company.tf"
+HOSTING = f"{LAYER}/hosting-api.tf"
+HOSTING_HEAD = '''resource "cloudflare_account_token" "hosting_api" {
+  account_id = local.account_id
+'''
 BACKUP_TF = f"{LAYER}/postgres-backup.tf"
 ADMIT = f"{LAYER}/admit-operators.sh"
 RESTORE = f"{BACKUP}/restore.yaml"
@@ -620,6 +629,11 @@ CASES = [
      '    "com.cloudflare.api.account" = [\n',
      '    "com.cloudflare.api.account" = [\n      "Workers R2 Storage Write",\n',
      "company_claude_sessions holds 'Workers R2 Storage Write'"),
+    ("hosting_api moved into the company account", HOSTING,
+     HOSTING_HEAD, HOSTING_HEAD.replace(
+         "  account_id = local.account_id\n",
+         "  provider   = cloudflare.company\n  account_id = local.company_account_id\n"),
+     "hosting_api holds 'Workers R2 Storage Write', in local.hosting_api"),
     ("kratos_courier's group made Workers R2 Data Catalog Write", COMPANY,
      KRATOS_GROUP, group("com.cloudflare.api.account/Workers R2 Data Catalog Write"),
      "kratos_courier holds 'com.cloudflare.api.account/Workers R2 Data Catalog Write'"),
