@@ -2860,13 +2860,14 @@ deploys off fabric's merges. `tests/aks-chug.py` holds the layer to this.
 
 `cluster/aks/spicedb/` runs SpiceDB v1.57.2, from `authzed/spicedb` by its
 digest, against the database `spicedb` on the Azure server, in the
-namespace `spicedb`. **It is the access authority, and Keto its shadow.**
-Five of chuggy's processes are given `<prefix>ACCESS_AUTHORITY=spicedb`,
-`<prefix>ACCESS_SHADOW=keto`, an endpoint and a key file by their AKS
-patches in `cluster/aks/flux/chuggy.yaml`, and keep gtr's Keto URLs, which
-the shadow is composed with: `KETO_READ_URL` and `KETO_WRITE_URL` in the API
-and the access plane, whose SpiceDB side writes, and `KETO_READ_URL` in the
-other three. Going back to Keto is a revert of that file.
+namespace `spicedb`. **It is the access authority, and nothing shadows it.**
+Five of chuggy's processes are given `<prefix>ACCESS_AUTHORITY=spicedb`, an
+endpoint and a key file by their AKS patches in
+`cluster/aks/flux/chuggy.yaml`, and no `<prefix>ACCESS_SHADOW`, so none
+writes or asks Keto. They keep gtr's Keto URLs, which go unread. Keto has
+not been written since, so going back to it is not a revert: recovery is on
+SpiceDB, its database restored from ["Postgres backup"](#restoring) and its
+schema written again by the `spicedb-schema` CronJob, below.
 
 | Process | Prefix | Calls | With the key in |
 |---|---|---|---|
@@ -2889,12 +2890,9 @@ admin page. Until kasofsk/chug.gy reads them, the site asks Keto as
 egress stay.
 
 Checks, listings, claims, erasure, and the API's and the access plane's
-readiness are SpiceDB's. Each write goes to SpiceDB, then to Keto, and each
-check asks Keto beside SpiceDB without handing a caller Keto's answer; each
-disagreement and fault is logged on stderr as one JSON line. The key is a
-file of a read-only volume at `/var/run/chuggy/spicedb/key`, read once at
-start. No `SPICEDB_TIMEOUT_MS` or `KETO_TIMEOUT_MS` is set, so each call is
-bounded by chuggy's default. The release writes the schema before it
+readiness are SpiceDB's, and so is every write. The key is a file of a
+read-only volume at `/var/run/chuggy/spicedb/key`, read once at start. No
+`SPICEDB_TIMEOUT_MS` is set, so each call is bounded by chuggy's default. The release writes the schema before it
 migrates, below.
 
 **What an outage costs:**
@@ -2903,22 +2901,9 @@ migrates, below.
   and writes fail.
 - `spicedb-read` down: the scheduler's, the pool plane's and the worker
   plane's checks fail, and they stay ready.
-- Keto down: a write costs up to the timeout, because it awaits its shadow
-  once SpiceDB has taken it, and the shadow's failure is logged and not
-  raised. No check waits on Keto.
 - SpiceDB down when a release is published: its migration Job fails and the
   release does not roll. It runs again when the Job is deleted, or with the
   next release.
-
-**To count disagreements**, ask Loki:
-
-    {namespace="chuggy"} |= "accessShadow" | json | observed="Disagreed"
-
-A process writes a line for a kind of observation the first time it sees it
-and each time its `count` doubles, so a pod's latest `count` of a kind is its
-total there within a factor of two. At a pod's stop it writes one
-`"accessShadow":"Closed"` line, whose `totals` are each kind's exact count
-in that pod.
 
 **Two deployments, two replicas each**, because a reader needs nothing a
 writer holds:
@@ -2989,23 +2974,18 @@ lacks, and its dry run would advise exactly that apply, so neither is
 deployed.
 
 **To grant by hand**, run `provision:project-access` or
-`provision:access-defaults` in the API's or the access plane's pod, the only
-labels both `spicedb` and `keto-write` admit, with SpiceDB the authority,
-Keto its shadow, the writer's endpoint and key, and Keto's URLs:
+`provision:access-defaults` in the API's or the access plane's pod, the
+only Deployments `spicedb` admits, with SpiceDB the authority and the
+writer's endpoint and key:
 
     kubectl -n chuggy exec deployment/chuggy-api -c api -- env \
       CHUG_PROVISION_ACCESS_AUTHORITY=spicedb \
-      CHUG_PROVISION_ACCESS_SHADOW=keto \
       CHUG_PROVISION_SPICEDB_ENDPOINT=spicedb.spicedb.svc.cluster.local:50051 \
       CHUG_PROVISION_SPICEDB_KEY_FILE=/var/run/chuggy/spicedb/key \
-      CHUG_PROVISION_KETO_READ_URL=http://keto-read.ory.svc.cluster.local:4466 \
-      CHUG_PROVISION_KETO_WRITE_URL=http://keto-write.ory.svc.cluster.local:4467 \
       CHUG_PROVISION_ACTION=... \
       node --experimental-strip-types src/roots/provisionProjectAccess.ts
 
-with the command's own variables in place of `CHUG_PROVISION_ACTION=...`. A
-run that writes Keto alone grants nothing, since checks are SpiceDB's, and a
-good run logs no `Faulted` line.
+with the command's own variables in place of `CHUG_PROVISION_ACTION=...`.
 
 **To run a CronJob**, run one at a time: a CronJob's `concurrencyPolicy`
 does not govern a Job made by hand, so first see that no provision pod is
