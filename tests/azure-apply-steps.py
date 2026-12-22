@@ -20,11 +20,22 @@ the settings from.
 THE CASES:
 
 - plan.sh: init with `-lockfile=readonly` and the backend file, plan with
-  `-input=false`, `-lock-timeout`, the variables file and `-out` under
-  $WORK_DIR, each from $SOURCE_DIR/infra/azure, the plan under `timeout
+  `-input=false`, the lock its MODE asks, the variables file and `-out` under
+  $WORK_DIR, each from $SOURCE_DIR/$ROOT, the plan under `timeout
   --foreground --signal=INT`; a plan exiting 0 is nothing to change, 2
   something, and 1, 124 or 137 a failure that leaves apply.sh nothing; the
-  plan's JSON in $WORK_DIR/plan.json and not in what was printed;
+  plan's JSON in $WORK_DIR/plan.json and not in what was printed; `apply` mode
+  waits for the lease and `plan` takes none; infra/cloudflare is planned as
+  infra/azure is; and another MODE, or a ROOT that is not infra/ and one
+  directory, runs no Terraform;
+- record.py, run by this Python against an Entra and a Logs Ingestion API on
+  loopback: one record of drift.tf's columns, by the rule, with the token Entra
+  gave for the ingestion scope in exchange for the pod's; the differences
+  counted; a 429, a 503 and a dropped connection sent again, five times in all,
+  and a 400 once; nothing read or sent in `apply` mode; nothing sent of an input
+  it refuses; and no part of the plan printed or sent. CHECKS holds every check
+  drift.tf's alert on a silent one waits for, and may hold more, so that a new
+  check is sent before it is waited for;
 - Terraform's environment: the ARM_ names from the pod's and the Task's, the
   switches, its data, HOME and TMPDIR under $WORK_DIR, no ARM_OIDC_TOKEN, and
   the checkout as it was; a missing or empty one of the four starts nothing;
@@ -60,6 +71,7 @@ read-only root filesystem.
 """
 
 import contextlib
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -70,9 +82,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -181,6 +196,8 @@ class Run:
             "WORK_DIR": str(self.work),
             "TOOLS_DIR": str(self.tools),
             "PROVIDERS_DIR": str(self.providers),
+            "ROOT": "infra/azure",
+            "MODE": "apply",
             "AZURE_FEDERATED_TOKEN_FILE": str(self.token),
             **POD,
         }
@@ -276,6 +293,34 @@ for name, config in (("plan-1", {"plan": 1}), ("timeout-124", {"timeout": 124}),
     before = len(failed.calls())
     status, printed = failed.run("apply.sh", MODE="apply")
     check(status != 0 and len(failed.calls()) == before, f"{name}: apply.sh after it: {status} {printed}")
+
+# plan.sh in plan mode takes no lease, and is otherwise the apply's plan.
+unlocked = Run("plan-mode", plan=2)
+status, printed = unlocked.run("plan.sh", MODE="plan")
+check(status == 0 and terraform_commands(unlocked) == ["init", "plan", "show"],
+      f"plan.sh in plan mode: exit {status}, ran {terraform_commands(unlocked)}: {printed}")
+check([a.replace(str(unlocked.work), "") for a in unlocked.calls("terraform")[1]["argv"]] == [
+    "-lock=false" if a == "-lock-timeout=5m" else a.replace(str(plan.work), "") for a in planned["argv"]
+], f"plan in plan mode: {unlocked.calls('terraform')[1]['argv']}")
+
+# Another root, and modes and roots that are none.
+other = Run("plan-cloudflare", plan=0)
+(other.source / "infra/cloudflare").mkdir()
+status, printed = other.run("plan.sh", MODE="plan", ROOT="infra/cloudflare")
+check(status == 0 and {c["cwd"] for c in other.calls("terraform")} == {str(other.source / "infra/cloudflare")},
+      f"plan.sh of infra/cloudflare: exit {status}: {[c['cwd'] for c in other.calls('terraform')]}: {printed}")
+refusing = Run("plan-refused", plan=2)
+(refusing.infra / "modules").mkdir()
+(refusing.source / "infra/.hidden").mkdir()
+for variable, values in (
+    ("MODE", (None, "", "Plan", "destroy", "plan apply")),
+    ("ROOT", (None, "", "infra", "infra/", "infra/.", "infra/..", "infra/.hidden", "infra/azure/", "infra/azure/modules",
+              "infra/../infra/azure", "/infra/azure", "./infra/azure", "cluster/aks")),
+):
+    for value in values:
+        status, printed = refusing.run("plan.sh", **{variable: value})
+        check(status != 0 and not refusing.calls() and f"plan.sh: {variable} " in printed,
+              f"plan.sh with {variable} {value!r}: {status} {refusing.calls()}: {printed}")
 
 # apply.sh: plan mode, nothing to change, and modes it does not know.
 plan.log.write_text("")
@@ -561,6 +606,191 @@ if redirects:
 proxies = [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
 check(all(h.proxies == {} for h in proxies), "approvals: the opener takes a proxy from the environment")
 check(opener.addheaders == [], f"approvals: the opener adds default headers {[k for k, _ in opener.addheaders]}")
+
+# record.py, against an Entra and a Logs Ingestion API of this check's.
+DRIFT_TF = (ROOT / "infra/azure/drift.tf").read_text()
+declared = re.search(r"drift_columns = \{(.*?)\n  \}", DRIFT_TF, re.S)
+COLUMNS = dict(re.findall(r'^\s*(\w+)\s*=\s*"(\w+)"', declared.group(1), re.M)) if declared else {}
+check(bool(COLUMNS), "infra/azure/drift.tf declares no drift_columns")
+STREAMS = re.findall(r'stream_name\s*=\s*"([^"]+)"', DRIFT_TF)
+check(len(STREAMS) == 1, f"infra/azure/drift.tf declares the streams {STREAMS}, not one")
+waited = re.findall(r"datatable\(Check: string\) (\[[^\]]*\])", DRIFT_TF)
+check(len(waited) == 1, f"infra/azure/drift.tf lists its checks {len(waited)} times, not once")
+listed = re.search(r"^CHECKS = (\{.*\})$", (STEPS / "record.py").read_text(), re.M)
+check(listed is not None, "record.py has no CHECKS on one line")
+if listed and waited:
+    unsent = set(json.loads(waited[0])) - set(re.findall(r'"([^"]+)"', listed.group(1)))
+    check(not unsent, f"drift.tf's alert waits for {sorted(unsent)}, which record.py refuses to send")
+
+RULE = "dcr-00000000000000000000000000000001"
+DRIFT_COMMIT = "d" * 40
+ISSUED = "ISSUED-ACCESS-TOKEN"
+
+
+class Azure(BaseHTTPRequestHandler):
+    """Entra's token endpoint, and the Logs Ingestion API answering `answers`
+    in turn and then 204; `drop` closes the connection with no answer."""
+
+    tokens, sends, answers = [], [], []
+
+    def log_message(self, *arguments):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        status, answer = 204, b""
+        if self.path == f"/{POD['AZURE_TENANT_ID']}/oauth2/v2.0/token":
+            Azure.tokens.append(dict(urllib.parse.parse_qsl(body)))
+            status, answer = 200, json.dumps({"access_token": ISSUED}).encode()
+        else:
+            Azure.sends.append((self.path, dict(self.headers), body))
+            if Azure.answers:
+                status = Azure.answers.pop(0)
+        if status == "drop":
+            self.close_connection = True
+            return
+        self.send_response(status)
+        if status in (429, 503):
+            self.send_header("Retry-After", "0")
+        if status != 204:
+            self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Azure)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+AZURE = f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def resource(*actions):
+    return {"address": f"a.{PLAN_SECRET}", "change": {"actions": list(actions), "before": {"p": PLAN_SECRET}, "after": None}}
+
+
+def output(*actions):
+    return {"actions": list(actions), "before": PLAN_SECRET, "after": PLAN_SECRET}
+
+
+UNCHANGED = [resource("no-op"), resource("no-op"), resource("read")]
+DRIFTED = {
+    "resource_changes": [*UNCHANGED, resource("update"), resource("delete", "create"), resource("create")],
+    "output_changes": {"same": output("no-op"), "moved": output("update")},
+}
+QUIET = {"resource_changes": UNCHANGED, "output_changes": {"same": output("no-op")}}
+
+
+def recorded(name, changes="some", plan=DRIFTED, answers=(), **env):
+    """Run record.py over what plan.sh would have left. (exit, printed)."""
+    base = WORK / f"record-{name}"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True)
+    (base / "token").write_text(TOKEN)
+    if changes is not None:
+        (base / "changes").write_text(changes)
+    if plan is not None:
+        (base / "plan.json").write_text(plan if isinstance(plan, str) else json.dumps(plan))
+    environ = {
+        "MODE": "plan", "CHECK": "infra/azure", "COMMIT": DRIFT_COMMIT, "WORK_DIR": str(base),
+        "LOGS_INGESTION_ENDPOINT": AZURE, "DRIFT_RULE_ID": RULE, "AZURE_AUTHORITY_HOST": f"{AZURE}/",
+        "AZURE_FEDERATED_TOKEN_FILE": str(base / "token"), "AZURE_CLIENT_ID": POD["AZURE_CLIENT_ID"],
+        "AZURE_TENANT_ID": POD["AZURE_TENANT_ID"], "no_proxy": "127.0.0.1",
+    }
+    Azure.tokens.clear()
+    Azure.sends.clear()
+    Azure.answers[:] = answers
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(STEPS / "record.py")], cwd=base, capture_output=True, text=True,
+        env={k: v for k, v in dict(environ, **env).items() if v is not None},
+    )
+    printed = result.stdout + result.stderr
+    for secret in (PLAN_SECRET, TOKEN, ISSUED):
+        check(secret not in printed, f"record.py, {name}: printed {secret}: {printed}")
+    check(PLAN_SECRET not in json.dumps([Azure.tokens, Azure.sends]), f"record.py, {name}: sent the plan's {PLAN_SECRET}")
+    return result.returncode, printed
+
+
+def sends(name, differences, times=1, root="infra/azure", **case):
+    """One record sent, the same `times` times, of what was found."""
+    status, printed = recorded(name, CHECK=root, **case)
+    check(status == 0 and printed == f"record: sent {root} at {DRIFT_COMMIT}: {differences} differences\n",
+          f"record.py, {name}: exit {status}, printed {printed!r}")
+    check(len(Azure.sends) == times and len({body for _, _, body in Azure.sends}) == 1,
+          f"record.py, {name}: sent {[body for _, _, body in Azure.sends]}, not one record {times} times")
+    check(Azure.tokens == [{
+        "grant_type": "client_credentials", "client_id": POD["AZURE_CLIENT_ID"],
+        "scope": "https://monitor.azure.com//.default",
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion": TOKEN,
+    }], f"record.py, {name}: asked Entra {Azure.tokens}")
+    for path, headers, body in Azure.sends:
+        check(path == f"/dataCollectionRules/{RULE}/streams/{STREAMS[0]}?api-version=2023-01-01",
+              f"record.py, {name}: sent to {path}")
+        check((headers.get("Authorization"), headers.get("Content-Type")) == (f"Bearer {ISSUED}", "application/json"),
+              f"record.py, {name}: sent with {headers}")
+        records = json.loads(body)
+        check(len(records) == 1 and set(records[0]) == set(COLUMNS), f"record.py, {name}: sent {body}, not one of {COLUMNS}")
+        sent = dict(records[0])
+        arrived = datetime.datetime.fromisoformat(sent.pop("TimeGenerated", "1970-01-01T00:00:00+00:00"))
+        check(abs((datetime.datetime.now(datetime.timezone.utc) - arrived).total_seconds()) < 300,
+              f"record.py, {name}: generated at {arrived}")
+        check(sent == {"Check": root, "Commit": DRIFT_COMMIT, "Differences": differences}, f"record.py, {name}: sent {body}")
+
+
+sends("drifted", 4)
+sends("none", 0, changes="none\n", plan=QUIET)
+sends("no-ops-and-reads", 1, plan=QUIET)
+sends("cloudflare", 4, root="infra/cloudflare")
+sends("no-output-changes", 3, plan={"resource_changes": DRIFTED["resource_changes"]})
+sends("no-resource-changes", 1, plan={"output_changes": DRIFTED["output_changes"]})
+sends("429", 4, times=2, answers=[429])
+sends("503-503", 4, times=3, answers=[503, 503])
+sends("dropped", 4, times=2, answers=["drop"])
+for name, answers, times in (("400", [400], 1), ("503-throughout", [503] * 5, 5)):
+    status, printed = recorded(name, answers=answers)
+    check(status == 1 and len(Azure.sends) == times and "record: sent" not in printed,
+          f"record.py, {name}: exit {status}, sent {len(Azure.sends)} times, not {times}: {printed}")
+
+status, printed = recorded("apply-mode", changes=None, plan=None, MODE="apply", CHECK=None, COMMIT=None, WORK_DIR=None)
+check(status == 0 and printed == "record: MODE is apply, so nothing is recorded\n" and not Azure.tokens + Azure.sends,
+      f"record.py in apply mode, given nothing: exit {status}, sent {Azure.sends}: {printed}")
+status, printed = recorded("apply-mode-drifted", MODE="apply")
+check(status == 0 and not Azure.tokens + Azure.sends, f"record.py in apply mode: exit {status}, sent {Azure.sends}: {printed}")
+
+for name, case in {
+    "no-mode": {"MODE": None},
+    "another-mode": {"MODE": "Plan"},
+    "no-check": {"CHECK": None},
+    "another-check": {"CHECK": "infra/identity"},
+    "no-commit": {"COMMIT": None},
+    "short-commit": {"COMMIT": "d" * 39},
+    "long-commit": {"COMMIT": "d" * 41},
+    "uppercase-commit": {"COMMIT": "D" * 40},
+    "commit-newline": {"COMMIT": "d" * 40 + "\n"},
+    "no-changes": {"changes": None},
+    "empty-changes": {"changes": ""},
+    "other-changes": {"changes": PLAN_SECRET},
+    "no-plan": {"plan": None},
+    "no-plan-none": {"changes": "none", "plan": None},
+    "not-json": {"plan": f'{{"v": {PLAN_SECRET}'},
+    "not-an-object": {"plan": [PLAN_SECRET]},
+    "resources-not-a-list": {"plan": dict(DRIFTED, resource_changes={PLAN_SECRET: PLAN_SECRET})},
+    "resources-null": {"plan": dict(DRIFTED, resource_changes=None)},
+    "outputs-not-an-object": {"plan": dict(DRIFTED, output_changes=[PLAN_SECRET])},
+    "resource-not-an-object": {"plan": dict(DRIFTED, resource_changes=[PLAN_SECRET])},
+    "actions-not-a-list": {"plan": dict(DRIFTED, output_changes={PLAN_SECRET: {"actions": PLAN_SECRET}})},
+    "no-rule": {"DRIFT_RULE_ID": None},
+    "empty-rule": {"DRIFT_RULE_ID": ""},
+    "no-endpoint": {"LOGS_INGESTION_ENDPOINT": None},
+}.items():
+    status, printed = recorded(name, **case)
+    check(status == 1 and not Azure.sends and printed.startswith("record: nothing is recorded: "),
+          f"record.py, {name}: exit {status}, sent {Azure.sends}: {printed}")
+
+spec = importlib.util.spec_from_file_location("record", STEPS / "record.py")
+record = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(record)
+for given, wait in (("0", 0), ("7", 7), ("3600", 60), ("-1", 0), (None, 8), ("Wed, 21 Oct 2026 07:28:00 GMT", 8)):
+    check(record.backoff(given, 3) == wait, f"record.py waits {record.backoff(given, 3)} for Retry-After {given!r}, not {wait}")
+server.shutdown()
 
 # Read, not run.
 for path in sorted(STEPS.rglob("*")):

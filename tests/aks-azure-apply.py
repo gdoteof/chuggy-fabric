@@ -37,12 +37,12 @@ repository and branch ../cluster/aks/bootstrap.yaml's `fabric` reads, keeps
 /infra/azure/ and /cluster/aks/settings.py and nothing else, and no
 Kustomization reads it.
 
-THE RUN IS EIGHT STEPS IN ONE POD, AND THE GUARD A GATE. The Task
-`apply-azure` runs fetch, terraform, plan, approvals, guard, apply, render and
-settings, in that order, each by `command:` naming its script in
+THE RUN IS NINE STEPS IN ONE POD, AND THE GUARD A GATE. The Task
+`apply-azure` runs fetch, terraform, plan, record, approvals, guard, apply,
+render and settings, in that order, each by `command:` naming its script in
 `apply-scripts`, never by `script:`, with no `onError` and no relative
 `workingDir`. Every image is named by digest: `fetch` publish-release's fetch
-image, `settings` the triggers' alpine/k8s, and the six between them the
+image, `settings` the triggers' alpine/k8s, and the seven between them the
 Python image. Every step has the one security context publish-release's steps
 have.
 
@@ -53,10 +53,15 @@ the param, BEARER under the Task's one volume of REPORT_SECRET, which projects
 is mounted by `approvals` alone, and ANSWER on the 512Mi memory volume.
 `guard`'s last two arguments are that ANSWER and the param commit.
 
-AZURE'S TOKEN REACHES PLAN AND APPLY, THE API'S REACHES SETTINGS, THE
+WHAT THE PLAN FOUND IS RECORDED. `record` is given exactly MODE and COMMIT
+from the params, CHECK, which is the ROOT `plan` is given, WORK_DIR, and the
+endpoint and rule the settings name, and mounts the scripts and the memory
+volume alone, both read-only.
+
+AZURE'S TOKEN REACHES PLAN, RECORD AND APPLY, THE API'S REACHES SETTINGS, THE
 BEARER APPROVALS. The Task is
 labelled for the webhook, and `skip-containers` names `prepare` and every
-`step-<name>` but `step-plan` and `step-apply`. No volume of the layer's
+`step-<name>` but `step-plan`, `step-record` and `step-apply`. No volume of the layer's
 Tasks projects a service account token but the one `settings` alone mounts,
 at the path kubectl reads in a pod, beside `kube-root-ca.crt`'s `ca.crt` and
 the namespace. The Task carries `safe-to-evict: "false"`.
@@ -64,9 +69,9 @@ the namespace. The Task carries `safe-to-evict: "false"`.
 WHAT HOLDS A SECRET IS IN MEMORY. Every SOURCE_DIR and WORK_DIR a step is
 given lies on a `medium: Memory` volume of 512Mi that step mounts; `fetch`
 writes to SOURCE_DIR; and plan and apply are given ARM_SUBSCRIPTION_ID as
-`${SUBSCRIPTION_ID}`, apply MODE from the param.
+`${SUBSCRIPTION_ID}`, and plan, record and apply MODE from the param.
 
-THE SCRIPTS ARE THE TREE'S. `apply-scripts` carries exactly the eleven files the
+THE SCRIPTS ARE THE TREE'S. `apply-scripts` carries exactly the twelve files the
 steps run, each as the tree has it, unhashed and unsubstituted. The Task's
 volume puts environment.sh beside plan.sh and apply.sh, and settings.py in
 the parent of guard.py's and render.sh's directory, where they find it.
@@ -116,6 +121,13 @@ every week, at `+00:00` on a weekday. For each, every UTC day from its
 opening less the run file's pipeline timeout to its close is a day LINE's
 NOT_ON names: a run started before the window opens has ended by then, and
 none starts inside it.
+
+`plan-trigger` STARTS ONE IN PLAN MODE EACH NIGHT. The CronJob runs
+plan-trigger.sh as `build-trigger`, once at 04:00 UTC with no retry, in one
+container given exactly PLAN_TRIGGER_ENV, with `trigger-scripts` carrying the
+script as the tree has it and the run file at RUN_MANIFEST. It starts late by
+no more than its deadline, and a run started then ends before a maintenance
+window opens that day. What it starts is tests/plan-trigger.py's.
 
 ADMISSION HOLDS EVERY RUN THERE TO THE FILE. `apply-azure-runs-the-run-file`
 matches the PipelineRuns created in `chuggy-apply`, of anyone, and holds
@@ -363,12 +375,27 @@ for document in declared + everything:
 # --- the run ----------------------------------------------------------------
 
 TASK = "apply-azure"
-STEPS = ["fetch", "terraform", "plan", "approvals", "guard", "apply", "render", "settings"]
-WITH_AZURE = {"plan", "apply"}
+STEPS = ["fetch", "terraform", "plan", "record", "approvals", "guard", "apply", "render", "settings"]
+WITH_AZURE = {"plan", "record", "apply"}
+WITH_TERRAFORM = {"plan", "apply"}
+PLANNED = "infra/azure"
+RECORD_ENV = {
+    "MODE": "$(params.mode)",
+    "CHECK": PLANNED,
+    "COMMIT": "$(params.commit)",
+    "WORK_DIR": "/apply/work",
+    "LOGS_INGESTION_ENDPOINT": "${LOGS_INGESTION_ENDPOINT}",
+    "DRIFT_RULE_ID": "${DRIFT_RULE_ID}",
+}
+RECORD_MOUNTS = [
+    {"name": "scripts", "mountPath": "/scripts", "readOnly": True},
+    {"name": "apply", "mountPath": "/apply", "readOnly": True},
+]
 STEP_SCRIPTS = {
     "fetch": "fetch.sh",
     "terraform": "fetch-terraform.py",
     "plan": "plan.sh",
+    "record": "record.py",
     "approvals": "approvals.py",
     "guard": "guard.py",
     "apply": "apply.sh",
@@ -381,6 +408,7 @@ SCRIPT_FILES = {
     "report.sh": "cluster/build-system/report.sh",
     "fetch-terraform.py": "cluster/aks/azure-apply/fetch-terraform.py",
     "plan.sh": "cluster/aks/azure-apply/plan.sh",
+    "record.py": "cluster/aks/azure-apply/record.py",
     "approvals.py": "cluster/aks/azure-apply/approvals.py",
     "guard.py": "cluster/aks/azure-apply/guard.py",
     "apply.sh": "cluster/aks/azure-apply/apply.sh",
@@ -518,7 +546,7 @@ else:
         image = str(step.get("image", ""))
         if not DIGEST.search(image):
             refuse(f"{where} runs {image}, not an image by digest")
-        if name in {"terraform", "plan", "approvals", "guard", "apply", "render"}:
+        if name in {"terraform", "plan", "record", "approvals", "guard", "apply", "render"}:
             python_images.add(image)
             if not image.startswith(PYTHON):
                 refuse(f"{where} runs {image}, not {PYTHON}")
@@ -545,10 +573,17 @@ else:
                 volume = volume_under(step, str(env[variable]), volumes) or {}
                 if (volume.get("emptyDir") or {}) != MEMORY:
                     refuse(f"{where} has {variable} at {env[variable]}, not on a memory volume of 512Mi")
-        if name in WITH_AZURE and env.get("ARM_SUBSCRIPTION_ID") != "${SUBSCRIPTION_ID}":
+        if name in WITH_TERRAFORM and env.get("ARM_SUBSCRIPTION_ID") != "${SUBSCRIPTION_ID}":
             refuse(f"{where} is not given ARM_SUBSCRIPTION_ID as ${{SUBSCRIPTION_ID}}")
-        if name == "apply" and env.get("MODE") != "$(params.mode)":
+        if name in WITH_AZURE and env.get("MODE") != "$(params.mode)":
             refuse(f"{where} is not given MODE from the param")
+        if name == "plan" and env.get("ROOT") != PLANNED:
+            refuse(f"{where} plans {env.get('ROOT')}, not {PLANNED}")
+        if name == "record":
+            if env != RECORD_ENV or len(step.get("env") or []) != len(RECORD_ENV):
+                refuse(f"{where} is given {step.get('env')}, not {RECORD_ENV}")
+            if step.get("volumeMounts") != RECORD_MOUNTS:
+                refuse(f"{where} mounts {step.get('volumeMounts')}, not {RECORD_MOUNTS}")
         if name == "fetch":
             sources = {env_of(s).get("SOURCE_DIR") for s in steps if "SOURCE_DIR" in env_of(s)}
             if (env.get("URL"), env.get("COMMIT")) != ("$(params.url)", "$(params.commit)") or sources != {env.get("DIRECTORY")}:
@@ -742,6 +777,71 @@ if runs_binding is None or runs_binding.get("roleRef") != {
 } or [(s.get("kind"), s.get("namespace"), s.get("name")) for s in runs_binding.get("subjects") or []] != [TRIGGER]:
     refuse(f"layer {LAYER} does not bind {TRIGGER} alone to Role {NAMESPACE}/build-trigger-runs")
 
+# --- the nightly plan -------------------------------------------------------
+
+PLAN_TRIGGER = "plan-trigger"
+PLAN_TRIGGER_ENV = {
+    "HOME": "/tmp",
+    "SOURCES_NAMESPACE": "flux-system",
+    "SOURCE": SOURCE,
+    "RUNS_NAMESPACE": NAMESPACE,
+    "RUN_MANIFEST": f"/runs/{RUN_FILE.name}",
+    "KEEP_RUNS": "7",
+}
+PLAN_TRIGGER_SCRIPT = AKS / "build-system" / "plan-trigger.sh"
+PLAN_TRIGGER_AT = "0 4 * * *"
+# Minutes into the day the nightly run may last start.
+nightly_latest = None
+
+nightly = next((d for d in build_system if key(d) == ("CronJob", "chuggy-triggers", PLAN_TRIGGER)), None)
+if nightly is None:
+    refuse(f"the build-system layer renders no CronJob chuggy-triggers/{PLAN_TRIGGER}")
+else:
+    where = f"CronJob {PLAN_TRIGGER}"
+    spec = nightly.get("spec") or {}
+    job = (spec.get("jobTemplate") or {}).get("spec") or {}
+    template = job.get("template") or {}
+    pod = template.get("spec") or {}
+    if (spec.get("schedule"), spec.get("timeZone")) != (PLAN_TRIGGER_AT, "Etc/UTC") or spec.get("suspend"):
+        refuse(f"{where} runs at {spec.get('schedule')} {spec.get('timeZone')}, suspended {spec.get('suspend')}, "
+               f"not at {PLAN_TRIGGER_AT} Etc/UTC")
+    if spec.get("concurrencyPolicy") != "Forbid":
+        refuse(f"{where} has the concurrencyPolicy {spec.get('concurrencyPolicy')}, not Forbid")
+    if not isinstance(spec.get("startingDeadlineSeconds"), int):
+        refuse(f"{where} has no startingDeadlineSeconds, so a night may start at any hour")
+    else:
+        nightly_latest = 4 * 60 + -(-spec["startingDeadlineSeconds"] // 60)
+    if job.get("backoffLimit") != 0 or pod.get("restartPolicy") != "Never":
+        refuse(f"{where} is retried: backoffLimit {job.get('backoffLimit')}, restartPolicy {pod.get('restartPolicy')}")
+    if ((template.get("metadata") or {}).get("labels") or {}).get("app") != PLAN_TRIGGER:
+        refuse(f"{where}'s pods are not labelled app: {PLAN_TRIGGER}")
+    if pod.get("serviceAccountName") != TRIGGER[2]:
+        refuse(f"{where} runs as {pod.get('serviceAccountName')}, not {TRIGGER[2]}")
+    containers = pod.get("containers") or []
+    if len(containers) != 1 or pod.get("initContainers"):
+        refuse(f"{where}'s pod is not one container")
+    else:
+        container = containers[0]
+        if container.get("command") != ["/bin/sh", f"/scripts/{PLAN_TRIGGER_SCRIPT.name}"] or "args" in container:
+            refuse(f"{where} runs {container.get('command')} {container.get('args')}, not {PLAN_TRIGGER_SCRIPT.name}")
+        if env_of(container) != PLAN_TRIGGER_ENV or len(container.get("env") or []) != len(PLAN_TRIGGER_ENV):
+            refuse(f"{where} is given {container.get('env')}, not {PLAN_TRIGGER_ENV}")
+        volumes = {v.get("name"): v for v in pod.get("volumes") or []}
+
+        def carried_at(path):
+            """The text the container reads at `path` from a ConfigMap."""
+            volume = volume_under(container, path, volumes) or {}
+            name = (volume.get("configMap") or {}).get("name")
+            found = next((d for d in build_system if key(d) == ("ConfigMap", "chuggy-triggers", name)), None) or {}
+            return (found.get("data") or {}).get(posixpath.basename(path))
+
+        for path, file in (
+            (f"/scripts/{PLAN_TRIGGER_SCRIPT.name}", PLAN_TRIGGER_SCRIPT),
+            (PLAN_TRIGGER_ENV["RUN_MANIFEST"], RUN_FILE),
+        ):
+            if not file.is_file() or carried_at(path) != file.read_text():
+                refuse(f"{where} does not read {file.relative_to(ROOT)} at {path}, as the tree has it")
+
 # --- the maintenance windows ------------------------------------------------
 
 AKS_TF = ROOT / "infra" / "azure" / "aks.tf"
@@ -784,6 +884,8 @@ for name, body in blocks:
         continue
     opens = WEEKDAYS.index(attributes["day_of_week"]) * DAY + int(start.group(1)) * 60 + int(start.group(2))
     closes = opens + int(attributes["duration"]) * 60
+    if nightly_latest is not None and nightly_latest + longest > opens % DAY:
+        refuse(f"a run {PLAN_TRIGGER} starts at its deadline may go on past {attributes['start_time']} UTC, when {name} opens")
     days = [WEEKDAYS[day % 7] for day in range((opens - longest) // DAY, closes // DAY + 1)]
     if not set(days) <= not_on:
         refuse(
@@ -1112,4 +1214,4 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it, in apply mode, when build-trigger does, and never in a maintenance window")
+print(f"AKS azure-apply: {NAMESPACE} holds {ACCOUNT} alone, which may patch {SETTINGS_CONFIGMAP} and nothing else, and runs {TASK} as the run file starts it, in apply mode, when build-trigger does, and never in a maintenance window; and plan-trigger plans it each night")
