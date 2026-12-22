@@ -187,3 +187,80 @@ output "chug_client_id" {
   description = "The client ID the orchestrator at chug.chug.gy signs in with."
   value       = azurerm_user_assigned_identity.chug.client_id
 }
+
+# The orchestrator's project files: the screenshots and logs a ticket
+# carries, each named by its sha256, in one private container. Clients
+# outside the cluster put and get them directly, by URLs the server signs for
+# minutes with a user delegation key: chug on a person's machine, the
+# runners, and the browser showing the console. So, unlike the cluster's own
+# account (storage.tf), its public endpoint admits any address. It still
+# takes no shared key and serves nothing anonymously: every request carries
+# such a signature or an Entra token.
+resource "azurerm_storage_account" "chug" {
+  name                     = "${replace(local.name, "-", "")}chug"
+  resource_group_name      = azurerm_resource_group.main.name
+  location                 = var.location
+  account_kind             = "StorageV2"
+  account_tier             = "Standard"
+  account_replication_type = "ZRS"
+  tags                     = merge(local.tags, { app = "chug" })
+
+  min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
+  shared_access_key_enabled       = false
+  default_to_oauth_authentication = true
+  allow_nested_items_to_be_public = false
+  public_network_access_enabled   = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "azurerm_storage_container" "chug_files" {
+  name                  = "files"
+  storage_account_id    = azurerm_storage_account.chug.id
+  container_access_type = "private"
+}
+
+# The server reaches the account at a private endpoint in the cluster's blob
+# zone (private-endpoints.tf). That zone is linked to the network and answers
+# for every blob.core.windows.net name inside it, so an account without a
+# record there does not resolve from the cluster at all.
+resource "azurerm_private_endpoint" "chug_files" {
+  name                = "${local.name}-chug-files"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = var.location
+  subnet_id           = azurerm_subnet.endpoints.id
+  tags                = merge(local.tags, { app = "chug" })
+
+  private_service_connection {
+    name                           = "chug-files"
+    private_connection_resource_id = azurerm_storage_account.chug.id
+    subresource_names              = ["blob"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "chug-files"
+    private_dns_zone_ids = [azurerm_private_dns_zone.endpoint["blob"].id]
+  }
+}
+
+# Storage Blob Data Contributor on the files container alone, which reads a
+# file's size and writes and reads its bytes; and Storage Blob Delegator on
+# the account, which only asks for the user delegation keys the server signs
+# its URLs with. A URL can grant no more than the identity holds.
+resource "azurerm_role_assignment" "chug_files" {
+  scope                = azurerm_storage_container.chug_files.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.chug.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "chug_files_delegator" {
+  scope                = azurerm_storage_account.chug.id
+  role_definition_name = "Storage Blob Delegator"
+  principal_id         = azurerm_user_assigned_identity.chug.principal_id
+  principal_type       = "ServicePrincipal"
+}

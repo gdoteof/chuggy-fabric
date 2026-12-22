@@ -2779,6 +2779,21 @@ which the server signs in as and which runs its migrations at each start.
 reads, into `postgres-setup` alone. `postgres_backup` reads it as it reads
 every database, so the daily backup dumps it.
 
+**Its project files.** The screenshots and logs a ticket carries, each
+named by its sha256, are kept in the container `files` of the storage account
+`chuggyproductionchug` (`infra/azure/chug.tf`), apart from the cluster's own
+account. Its clients put and get them directly, by URLs the server signs for
+minutes with a user delegation key: `chug` on a person's machine, the
+runners, and the browser showing the console, none of them in the cluster. So
+its public endpoint admits any address, but it takes no shared key and serves
+nothing anonymously: every request carries such a signature or an Entra
+token. The server reaches it at a private endpoint in the cluster's blob
+zone, signing in as `chuggy-production-chug`, which holds Storage Blob Data
+Contributor on the container and Storage Blob Delegator on the account, and
+nothing else there. The server keeps its files there once its configuration
+names the container (`files` of kind `AzureBlob`); until then they are on its
+disk.
+
 **Its registry and its build.** The orchestrator uses the cluster, Flux,
 Tekton, the Postgres server and the Key Vault, and is not bound by
 app.chug.gy: so it is built apart from [the build
