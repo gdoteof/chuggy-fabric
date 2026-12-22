@@ -1,5 +1,6 @@
 # What cluster/aks/door/ declares: the door, Ory Oathkeeper, and in `ory` the
-# Job that publishes its public keys at Hydra. Nothing routes to the door yet.
+# Job that publishes its public keys at Hydra. Traefik asks it of every
+# request at next.chug.gy, by the `chug` layer's Middleware.
 #
 # NO `dependsOn`. Its pods wait on the Secret the `secrets` layer writes once
 # this layer has made the namespace, and the Job on the one it writes into

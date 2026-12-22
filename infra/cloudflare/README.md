@@ -135,9 +135,10 @@ it has run; a whole plan also reads through `terraform-chug-gy-dns` (below).
 ## The company account's DNS
 
 The company administrator holds no DNS right, so the records declared here
-in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy` for the
-orchestrator) are written with a token made once in that account's
-dashboard and governed here since (`company.tf`), `terraform-chug-gy-dns`:
+in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy` and
+`next.chug.gy`, both the orchestrator's, the second through the door) are
+written with a token made once in that account's dashboard and governed here
+since (`company.tf`), `terraform-chug-gy-dns`:
 DNS Write on chug.gy alone, from the operators' addresses and not the
 cluster's egress address, since nothing in the cluster uses it, expiring
 2027-12-22 04:59 UTC. It was imported, so its value is in no state. It is

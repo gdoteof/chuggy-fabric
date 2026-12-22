@@ -1,5 +1,6 @@
 # The orchestrator, chuggy-ai/chuggy's server, at `chug.chug.gy`: the `chug`
-# app, not the older chuggy.
+# app, not the older chuggy. ./next.yaml serves it at `next.chug.gy` too,
+# through the door.
 #
 # ITS IMAGE IS chug/server AT ONE COMMIT, written here: the image the
 # `chug-build` layer pushes (../chug-build/), named by its commit's tag. A new

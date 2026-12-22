@@ -24,7 +24,16 @@ liveness probe /health/alive and readiness /health/ready, on the
 configuration's API port. The namespace's one Service is ClusterIP on that
 port alone; no container declares, and no Service anywhere reaches, the
 proxy port; nothing in any layer routes to the door: no Ingress or route in
-`door`, and none anywhere, nor a Middleware, naming it.
+`door`, and none anywhere naming it, nor any Middleware but the one below.
+
+THE ROUTE. The Middleware `door` in `chug` is a forwardAuth to the door's
+/decisions, on its API port, that trusts no forwarded header of a client's
+and passes on the Authorization and Cookie the door answers with, and nothing
+more or less. An Ingress serves next.chug.gy, and every one in any layer that
+does, by name, by wildcard or by naming no host, serves it alone and names
+that Middleware alone; no other names it, chug.chug.gy's among them, and no
+other kind of route, nor a chart's values, names the host. What the Ingress
+reaches is tests/aks-chug.py's.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
 resolve `--config`, and its rules the same ConfigMap's file its
@@ -83,8 +92,8 @@ EACH CHECK IS SHOWN FAILING. Every check below is run over the render, which
 it must pass, and over one broken copy of it, which it must refuse; each run
 is given a broken copy too.
 
-WHAT THIS CANNOT SEE: what Traefik sends the door, which the route's ticket
-holds; that the vault's set is what this assumes; Hydra itself, Kratos
+WHAT THIS CANNOT SEE: what Traefik sends the door and does with its answer;
+that the vault's set is what this assumes; Hydra itself, Kratos
 itself and the identity service itself; and what the CNI does with the
 policies, which only the cluster shows.
 """
@@ -135,6 +144,14 @@ KUBE_DNS = {
     "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
 }
 POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
+MIDDLEWARE = ("Middleware", "chug", "door")
+FORWARD_AUTH = {
+    "address": "http://door.door.svc.cluster.local:4456/decisions",
+    "trustForwardHeader": False,
+    "authResponseHeaders": ["Authorization", "Cookie"],
+}
+MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
+REFERENCE = "chug-door@kubernetescrd"
 ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
 
 failures = []
@@ -509,9 +526,46 @@ def check_serving(view):
     for document in view.everything:
         if document.get("kind") not in ROUTES:
             continue
+        if (document["kind"], document["metadata"].get("namespace"), document["metadata"]["name"]) == MIDDLEWARE:
+            continue
         text = json.dumps(document.get("spec"))
         if document["metadata"].get("namespace") == NAMESPACE or re.search(r"door\.door|\"door\"", text):
             out.append(f"{name(document)} routes to the door")
+    return out
+
+
+def covers(host):
+    """Whether an Ingress rule's host takes requests for HOST."""
+    return not host or host == HOST or (host.startswith("*.") and HOST.split(".", 1)[1] == host[2:])
+
+
+def check_route(view):
+    out = []
+    middleware = view.one(*MIDDLEWARE)
+    if middleware.get("apiVersion") != "traefik.io/v1alpha1" or middleware.get("spec") != {"forwardAuth": FORWARD_AUTH}:
+        out.append(f"{name(middleware)} is {middleware.get('apiVersion')} {middleware.get('spec')}, not a forwardAuth of {FORWARD_AUTH}")
+    service, port, _ = service_at(view, FORWARD_AUTH["address"])
+    api = dig(configuration(view)[0], "serve", "api", "port")
+    if (service["metadata"]["namespace"], port) != (NAMESPACE, api):
+        out.append(f"{name(middleware)} asks {name(service)} on {port}, not the door's API port {api}")
+    serving = 0
+    for ingress in view.of("Ingress"):
+        spec = ingress.get("spec") or {}
+        hosts = [r.get("host") for r in spec.get("rules") or []] + ([None] if "defaultBackend" in spec else [])
+        asked = dig(ingress, "metadata", "annotations", MIDDLEWARES)
+        if any(covers(h) for h in hosts):
+            serving += 1
+            if hosts != [HOST]:
+                out.append(f"{name(ingress)} serves {hosts}, and {HOST} is served alone")
+            if asked != REFERENCE:
+                out.append(f"{name(ingress)} serves {HOST} through {asked}, not {REFERENCE} alone")
+        elif REFERENCE in str(asked):
+            out.append(f"{name(ingress)} puts {hosts} to the door, whose rules are {HOST}'s alone")
+    if not serving:
+        out.append(f"no Ingress serves {HOST}")
+    for document in view.everything:
+        if document.get("kind") in (ROUTES | {"HelmRelease"}) - {"Ingress"} and HOST in json.dumps(document.get("spec")):
+            out.append(f"{name(document)} names {HOST}, which an Ingress alone serves")
     return out
 
 
@@ -798,6 +852,23 @@ def set_env(deployment, variable, value):
                 entry["value"] = value
 
 
+def next_annotations(view):
+    return view.one("Ingress", "chug", "chug-next")["metadata"]["annotations"]
+
+
+def forward_auth(view):
+    return view.one(*MIDDLEWARE)["spec"]["forwardAuth"]
+
+
+def add_ingress(namespace, host, service):
+    """An Ingress of no annotation, in the `chug` layer's render."""
+    backend = {"service": {"name": service, "port": {"name": "http"}}}
+    return lambda view: view.rendered["chug"].append({
+        "apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": {"name": "other", "namespace": namespace},
+        "spec": {"rules": [{"host": host, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": backend}]}}]},
+    })
+
+
 def public_template_text(view):
     return public_template(view)[1]["target"]["template"]["data"]
 
@@ -815,6 +886,36 @@ CHECKS = [
      lambda v: v.one("Service", NAMESPACE, DEPLOYMENT)["spec"]["ports"].append({"name": "proxy", "port": 4455, "targetPort": 4455})),
     ("what the door serves", check_serving, "an Ingress to the door",
      lambda v: v.rendered[LAYER].append({"kind": "Ingress", "metadata": {"name": "door", "namespace": NAMESPACE}, "spec": {}})),
+    ("what the door serves", check_serving, "an Ingress in chug with the door as its backend",
+     add_ingress("chug", "other.chug.gy", "door")),
+    ("what the door serves", check_serving, "a second Middleware naming the door",
+     lambda v: v.rendered["chug"].append(dict(copy.deepcopy(v.one(*MIDDLEWARE)), metadata={"name": "door-too", "namespace": "chug"}))),
+    ("the route", check_route, "no Middleware",
+     lambda v: v.rendered["chug"].remove(v.one(*MIDDLEWARE))),
+    ("the route", check_route, "the annotation missing",
+     lambda v: next_annotations(v).pop(MIDDLEWARES)),
+    ("the route", check_route, "the annotation's key misspelt",
+     lambda v: next_annotations(v).update({MIDDLEWARES[:-1]: next_annotations(v).pop(MIDDLEWARES)})),
+    ("the route", check_route, "the annotation's Middleware misspelt",
+     lambda v: next_annotations(v).update({MIDDLEWARES: "door@kubernetescrd"})),
+    ("the route", check_route, "trustForwardHeader: true",
+     lambda v: forward_auth(v).update(trustForwardHeader=True)),
+    ("the route", check_route, "Authorization not passed on",
+     lambda v: forward_auth(v).update(authResponseHeaders=["Cookie"])),
+    ("the route", check_route, "Cookie not passed on",
+     lambda v: forward_auth(v).update(authResponseHeaders=["Authorization"])),
+    ("the route", check_route, "the door asked at another path",
+     lambda v: forward_auth(v).update(address="http://door.door.svc.cluster.local:4456/health/alive")),
+    ("the route", check_route, "a second Ingress serving next.chug.gy, without the Middleware",
+     add_ingress("chuggy", HOST, "chuggy-api")),
+    ("the route", check_route, "a wildcard Ingress serving next.chug.gy, without the Middleware",
+     add_ingress("chuggy", "*.chug.gy", "chuggy-api")),
+    ("the route", check_route, "next.chug.gy served by no Ingress",
+     lambda v: v.rendered["chug"].remove(v.one("Ingress", "chug", "chug-next"))),
+    ("the route", check_route, "chug.chug.gy put to the door",
+     lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: REFERENCE})),
+    ("the route", check_route, "an IngressRoute for next.chug.gy",
+     lambda v: v.rendered["chug"].append({"kind": "IngressRoute", "metadata": {"name": "next", "namespace": "chug"}, "spec": {"routes": [{"match": f"Host(`{HOST}`)"}]}})),
     ("the configuration", check_configuration, "a bearer authenticator",
      edit_config(lambda c: c["authenticators"].update(bearer_token={"enabled": True}))),
     ("the configuration", check_configuration, "a hydrator",
