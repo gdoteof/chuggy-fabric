@@ -46,8 +46,9 @@ and infra/azure/builders.tf:
 - `build-two-platform-image` builds `build-amd64` and `build-arm64` with
   `build-half`, each of its own platform, and names no daemon elsewhere;
 - every build Pipeline builds each image it builds as a half of each
-  platform, of `build-half` or its copy `build-half-chuggy-hosting`, so no
-  image is built that the Arm core pool cannot run;
+  platform, of `build-half` or its copies `build-half-chuggy-hosting` and
+  `build-half-identity`, so no image is built that the Arm core pool cannot
+  run;
 - every build run places its pods on the amd64 builder pool, and its
   Pipeline's arm64 halves, and nothing else, on the arm64 one, with no API
   token;
@@ -356,9 +357,9 @@ elif argv[:1] == ["inspect"]:
 
 AKS_PIPELINE = "build-two-platform-image"
 AKS_TASK = "build-half"
-# The Tasks a build Pipeline's halves are of: build-half, and its copy that
-# fetches chuggy-ai/chuggy-hosting with a key.
-AKS_HALVES = {AKS_TASK, "build-half-chuggy-hosting"}
+# The Tasks a build Pipeline's halves are of: build-half, and its copies that
+# fetch chuggy-ai/chuggy-hosting and chuggy-ai/identity, each with its key.
+AKS_HALVES = {AKS_TASK, "build-half-chuggy-hosting", "build-half-identity"}
 BUILDER = {"chuggy.dev/node-role": "builder", "kubernetes.io/os": "linux"}
 TOLERATION = {"key": "chuggy.dev/node-role", "operator": "Equal", "value": "builder", "effect": "NoSchedule"}
 

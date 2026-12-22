@@ -27,8 +27,9 @@ case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
 Terraform's server administrator, lands in `postgres-setup`, where the Jobs
 that make databases read it, and in no other; `postgres-backup-password`, the
 role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
-other; `chuggy-hosting-source-identity`, the deploy key a build fetches
-chuggy-ai/chuggy-hosting with, in `chuggy-build`, and in no other; and
+other; `chuggy-hosting-source-identity` and `identity-source-identity`, the
+deploy keys builds fetch chuggy-ai/chuggy-hosting and chuggy-ai/identity
+with, in `chuggy-build`, and in no other; and
 `chug-source-identity`, the one the orchestrator's own build fetches
 chuggy-ai/chuggy with, in `chug-build`, and in no other; and
 `chug-server-config`, the orchestrator's configuration, in `chug`, and in no
@@ -94,9 +95,9 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
 # and the role the backup dumps as, there, where a Job makes it, and where the
 # backup reads it, cluster/aks/postgres-backup/; and the deploy keys on
-# chuggy-ai/chuggy-hosting and on chuggy-ai/chuggy, the orchestrator's, each
-# into the one namespace whose build fetches it, `chuggy-build` and the
-# orchestrator's own `chug-build`; the orchestrator's configuration, into
+# chuggy-ai/chuggy-hosting, chuggy-ai/identity and chuggy-ai/chuggy, the
+# orchestrator's, each into the one namespace whose build fetches it,
+# `chuggy-build` for the first two and the orchestrator's own `chug-build`; the orchestrator's configuration, into
 # the one namespace whose server mounts it; and the orchestrator's
 # database password, into the one namespace whose Job gives it to the role:
 # the server reads it from the vault itself.
@@ -104,6 +105,7 @@ CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
     "chuggy-hosting-source-identity": {"chuggy-build"},
+    "identity-source-identity": {"chuggy-build"},
     "chug-database-password": {"postgres-setup"},
     "chug-source-identity": {"chug-build"},
     "chug-server-config": {"chug"},

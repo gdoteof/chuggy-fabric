@@ -11,7 +11,7 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
 - Nothing is per repository here: a repository a run works on is bound from the
   console, and every credential an act needs is minted from a GitHub App key by
   the pod performing it. The `github-repository-transition` check refuses a pod
-  carrying a per-repository token. There are four exceptions. Two are the
+  carrying a per-repository token. There are five exceptions. Two are the
   host-minted release tokens, each `contents: write` for one hour:
   `chuggy-contract-publish-token` (kasofsk/chuggy), mounted in the release
   step of the `publish-worker-contract` Task, and
@@ -22,10 +22,12 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
   exposure. The check names no suffix of those Secrets and covers only
   `chuggy` and `chuggy-work`, so it does not see them;
   `tests/contract-publish-token.py` and `tests/runner-release-token.py` hold
-  them to their repository, namespace and App. The third is
-  `chuggy-hosting-source`, a read-only deploy key on chuggy-ai/chuggy-hosting,
-  mounted only in the `fetch` step of the `build-half-chuggy-hosting` Task;
-  `tests/aks-build-system.py` holds it there. The fourth is `chug-source`, a
+  them to their repository, namespace and App. The third and fourth are
+  read-only deploy keys, each on one repository and mounted only in the
+  `fetch` step of its own Task: `chuggy-hosting-source`, on
+  chuggy-ai/chuggy-hosting, in `build-half-chuggy-hosting`, and
+  `identity-source`, on chuggy-ai/identity, in `build-half-identity`;
+  `tests/aks-build-system.py` holds each there. The fifth is `chug-source`, a
   read-only deploy key on chuggy-ai/chuggy, mounted only in the `fetch` step
   of the `build-chug` Task in `chug-build`; `tests/aks-chug-build.py` holds it
   there.
