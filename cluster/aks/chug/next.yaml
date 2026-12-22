@@ -1,0 +1,47 @@
+# The orchestrator at `next.chug.gy`, through the door: the same Service as
+# the Ingress `chug` serves at `chug.chug.gy` (./chug.yaml), where Traefik
+# puts every request first to the door, Ory Oathkeeper (../door/door.yaml).
+# The door's refusal or redirect to sign-in is what the client is answered.
+#
+# NOT SERVED HERE YET: a command-line sign-in and a runner's token are 401 at
+# the door, and use `chug.chug.gy` (README.md, "The door").
+#
+# tests/aks-door.py holds this file, and tests/aks-chug.py what the layer's
+# Ingresses serve.
+---
+# The door decides by the X-Forwarded-Method, -Host and -Uri Traefik sets, so
+# a client's own must not reach it. The server is given the
+# Authorization and Cookie the door answers with in place of the client's: on
+# every route the door signs, its token, and no session cookie.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: door
+  namespace: chug
+spec:
+  forwardAuth:
+    address: http://door.door.svc.cluster.local:4456/decisions
+    trustForwardHeader: false
+    authResponseHeaders: [Authorization, Cookie]
+---
+# Without the middleware annotation this Ingress would serve next.chug.gy
+# without asking the door.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: chug-next
+  namespace: chug
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: chug-door@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: next.chug.gy
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: chug
+                port: { name: http }

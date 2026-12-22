@@ -1,15 +1,15 @@
-# The door: Ory Oathkeeper, which Traefik is to ask, request by request,
+# The door: Ory Oathkeeper, which Traefik asks, request by request,
 # whether a browser may reach a product. It asks Kratos who the browser is by
 # its session cookie, asks the identity service whether that person may enter
 # the tenant the URL names, and signs the answer into a token for the product
 # (./config.yaml, ./rules.json). Its one product is the orchestrator at
 # https://next.chug.gy.
 #
-# NOTHING IS ROUTED HERE YET. No Ingress, no Middleware and no DNS record
-# names it; the route through Traefik's forwardAuth to /decisions is a change
-# of its own. Only the API port, 4456, where /decisions is, is served: the
-# Service names it alone, and the policy admits Traefik to it alone. The proxy
-# port, 4455, is opened by `serve` and reached by nothing.
+# ASKED, AND NOT ROUTED TO. One Middleware names it, Traefik's forwardAuth to
+# /decisions, which the Ingress for next.chug.gy carries (../chug/next.yaml);
+# no Ingress has it as a backend. Only the API port, 4456, where /decisions
+# is, is served: the Service names it alone, and the policy admits Traefik to
+# it alone. The proxy port, 4455, is opened by `serve` and reached by nothing.
 #
 # ITS KEY is the vault's `door-keys-jwks`, mounted from the Secret `door-keys`
 # (../secrets/door.yaml), which no other namespace receives; ./publish.yaml

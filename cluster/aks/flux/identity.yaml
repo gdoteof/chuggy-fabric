@@ -1,6 +1,6 @@
 # What cluster/aks/identity/ declares: the identity service, which decides
-# which tenant a person may enter. Nothing routes to it and nothing calls it
-# yet.
+# which tenant a person may enter. Nothing routes to it, and the door alone
+# calls it.
 #
 # NO `dependsOn`. Its pods wait on their two Secrets, which the `secrets`
 # layer writes once this layer has made the namespace, and on the database

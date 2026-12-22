@@ -1487,8 +1487,9 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/identity/           the identity service, let in by the door
                                     alone
     cluster/aks/door/               the door, Ory Oathkeeper, and the Job
-                                    that publishes its key; nothing routed
-                                    to it yet ([The door](#the-door))
+                                    that publishes its key; asked of every
+                                    request at next.chug.gy
+                                    ([The door](#the-door))
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -2790,10 +2791,11 @@ pull its worker image through `registry.chug.gy` and take the job.
 ### The orchestrator at chug.chug.gy
 
 chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
-the machine it runs on now, served at `chug.chug.gy`. It is the `chug` app:
-not the `chuggy` layer's control plane, and sharing nothing with it. To keep
-the two apart, everything of the orchestrator's is named `chug` and kept in
-files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
+the machine it runs on now, served at `chug.chug.gy`, and at `next.chug.gy`
+through [the door](#the-door). It is the `chug` app: not the `chuggy` layer's
+control plane, and sharing nothing with it. To keep the two apart, everything
+of the orchestrator's is named `chug` and kept in files of that name:
+`infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
 `cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/` and
 `cluster/aks/chug/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
@@ -2820,8 +2822,8 @@ by `import`; Terraform never makes or changes one, and ignores every
 attribute of each, since a write through Resource Manager without a value is
 no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
-to declare `chug.chug.gy`'s record, and which nothing in the cluster reads,
-its build's deploy key, `chug-source-identity`, which External Secrets
+to declare the records of its two hosts, and which nothing in the cluster
+reads, its build's deploy key, `chug-source-identity`, which External Secrets
 reads into `chug-build` and the server does not, and its configuration,
 `chug-server-config`, below.
 
@@ -2887,9 +2889,12 @@ one ReadWriteOnce disk, the claim `chug-data` (8Gi, zone-redundant and
 retained), at `/var/lib/chuggy`. An init container runs `migrate` before
 the server's `serve`, both from the same image and configuration. It runs as
 the service account `chug`, annotated with `CHUG_CLIENT_ID`, with no API
-token. Its Ingress serves `chug.chug.gy` through Traefik and the company
-account's tunnel; its egress is DNS, Postgres and the Key Vault at their
-private addresses, and HTTPS at public ones, never the metadata addresses.
+token. Two Ingresses serve it through Traefik and the company account's
+tunnel: `chug` at `chug.chug.gy`, and `chug-next` at `next.chug.gy`, every
+request of which Traefik first asks [the door](#the-door) about
+(`cluster/aks/chug/next.yaml`). Its egress is DNS, Postgres and the Key
+Vault at their private addresses, and HTTPS at public ones, never the
+metadata addresses.
 
 Its configuration, the whole `server.json`, is the vault secret
 `chug-server-config`, as text, which External Secrets copies into the
@@ -3303,7 +3308,11 @@ serve.
 Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
 front of https://next.chug.gy: two pods over two zones, read-only, with no
 API token, answering Traefik's forward-auth on its API port, 4456, alone.
-Nothing is routed to it yet, and nothing serves its proxy port.
+Traefik asks it of every request at that host, by the Middleware `door` in
+`chug` (`cluster/aks/chug/next.yaml`), and routes what it lets through to
+[the orchestrator](#the-orchestrator-at-chugchuggy), the same server
+`chug.chug.gy` reaches without it. Nothing routes to the door itself, and
+nothing serves its proxy port.
 
 Every request but a file under `/files/` must carry a Kratos session
 cookie, which the door checks with Kratos by GET whatever the caller's
@@ -3312,9 +3321,9 @@ request of that tenant, from that origin, and passes on the claims the
 service answers with as a token, which the product is given in place of
 the cookie. Without a session, a browser is sent to sign in at
 https://id.chug.gy and is returned to https://next.chug.gy; anything else is
-401, a bearer token too: the command line's sign-in and a runner's machine
-token come later. A refusal is 403; a URL no rule matches, 404. Its rules
-are `cluster/aks/door/rules.json`.
+401, a bearer token too. So a command-line sign-in and a runner's token are
+not served through `next.chug.gy` yet, and use `chug.chug.gy`. A refusal is
+403; a URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
 
 **What a product must check** of the token, on every request, before it
 reads a claim:
@@ -3356,9 +3365,9 @@ written to disk:
 4. Five minutes after it does, no token by the old key is alive: take the
    old key out, `rewrite '{keys: [.keys[-1]]}'`, and raise the round again.
 
-`tests/aks-door.py` holds all of this to the render, and runs the rules in
-Oathkeeper itself, the template in helm and the Job's script against a
-stand-in Hydra.
+`tests/aks-door.py` holds all of this, its route included, to the render,
+and runs the rules in Oathkeeper itself, the template in helm and the Job's
+script against a stand-in Hydra.
 
 ### Postgres backup
 

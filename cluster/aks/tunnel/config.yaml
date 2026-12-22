@@ -80,6 +80,9 @@ ingress:
   # (infra/cloudflare/chug.tf).
   - hostname: chug.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # the same server through the door (../chug/next.yaml), its DNS beside it.
+  - hostname: next.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
   # gtr's names, at the switch.
   - hostname: chuggy-pool.vteng.io
     service: http://traefik.kube-system.svc.cluster.local:80
