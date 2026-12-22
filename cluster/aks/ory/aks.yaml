@@ -1,7 +1,7 @@
 # What AKS changes in gtr's Ory: two replicas of each server, one in each of
 # two zones, the requests and limits gdoteof/chuggy-fabric#614 measured on
-# gtr over 2026-11-25 to 2026-12-09, the priority they are placed by, and the
-# hosts.
+# gtr over 2026-11-25 to 2026-12-09, the priority they are placed by, the
+# hosts, and how long Hydra lets a used refresh token be used again.
 #
 # THE HOSTS ARE chug.gy's, SAID IN THE ENVIRONMENT. Hydra is auth.chug.gy,
 # Kratos and the UI are id.chug.gy, and the console they return to is
@@ -75,6 +75,11 @@ spec:
             - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy"]' }
             # gtr's two sets, and the door's, which ../door/publish.yaml puts.
             - { name: WEBFINGER_JWKS_BROADCAST_KEYS, value: '["hydra.openid.id-token", "hydra.jwt.access-token", "chuggy.door"]' }
+            # A refresh token is replaced when it is used, and a second use
+            # revokes the whole sign-in. Within this time it does not, so two
+            # honest refreshes at once, two runs of the `chug` command line,
+            # both answer. It holds for every client.
+            - { name: OAUTH2_GRANT_REFRESH_TOKEN_ROTATION_GRACE_PERIOD, value: '30s' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
