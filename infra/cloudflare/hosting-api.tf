@@ -8,8 +8,9 @@
 #
 # Its value goes from here into the Key Vault, which the secrets layer maps
 # into chuggy-hosting-api; nobody reads it on the way. Rotating it is the
-# README's `-replace`, then the ClusterExternalSecret `chuggy-hosting-api`'s
-# force-sync, then a restart of the API, which reads it at start.
+# README's `-replace`, then the force-sync of the ExternalSecret the
+# ClusterExternalSecret `chuggy-hosting-api` makes, as the README's rotation
+# does, then a restart of the API, which reads it at start.
 locals {
   hosting_api = [
     "Workers Scripts Write",
