@@ -31,7 +31,8 @@
 #                               from outside its directory.
 #   cluster/aks/flux/azure-apply.yaml
 #                               the Flux Kustomization that applies the layer.
-#   cluster/aks/build-system/run-trigger.sh, cluster/aks/build-system/triggers.sh
+#   cluster/aks/build-system/run-trigger.sh, cluster/aks/build-system/triggers.sh,
+#   cluster/aks/build-system/plan-trigger.sh
 #                               what starts a run, from `trigger-scripts`.
 #   cluster/aks/build-system/runs/build-triggers
 #                               only where its lines naming
@@ -110,6 +111,7 @@ while IFS= read -r path; do
       cluster/build-system/fetch.sh | cluster/build-system/report.sh | \
       cluster/aks/flux/azure-apply.yaml | \
       cluster/aks/build-system/run-trigger.sh | cluster/aks/build-system/triggers.sh | \
+      cluster/aks/build-system/plan-trigger.sh | \
       .chug/*)
       printf '%s\n' "$path" >>"$work/applies"
       ;;

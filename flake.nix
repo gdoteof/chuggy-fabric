@@ -127,6 +127,7 @@
       releaseTrigger = import ./tests/release-trigger.nix { inherit pkgs; };
       imageTrigger = import ./tests/image-trigger.nix { inherit pkgs; };
       runTrigger = import ./tests/run-trigger.nix { inherit pkgs; };
+      planTrigger = import ./tests/plan-trigger.nix { inherit pkgs; };
       releasePublish = import ./tests/release-publish.nix { inherit pkgs; };
       admitWorker = import ./tests/admit-worker.nix { inherit pkgs; };
       workerAdmit = import ./tests/worker-admit.nix { inherit pkgs; };
@@ -543,10 +544,10 @@
         # what it refuses, its two lists pinned, and no value printed.
         azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
 
-        # And the scripts the applier's steps run: the plan, its apply under
-        # one interrupt, the settings rendered and applied after it, the
-        # workload identity Terraform is given, and its binary fetched by a
-        # pinned hash.
+        # And the scripts the applier's steps run: the plan, the record of what
+        # a plan-mode one found, its apply under one interrupt, the settings
+        # rendered and applied after it, the workload identity Terraform is
+        # given, and its binary fetched by a pinned hash.
         azure-apply-steps = import ./tests/azure-apply-steps.nix { inherit pkgs; };
 
         # And the plan a ticket changing it is shown for approval: made by
@@ -688,6 +689,11 @@
         # nothing starts on a day the line names, and that a line setting
         # none is decided as before.
         run-trigger = runTrigger;
+
+        # And what starts the nightly plan of infra/azure, plan-trigger.sh: a
+        # run in plan mode at what the source holds, none while an apply is
+        # going, and only finished plan-mode runs expired.
+        plan-trigger = planTrigger;
 
         # And what a run publishes: the overlay over this repository's own two
         # release directories, what it may change and must, and the version
