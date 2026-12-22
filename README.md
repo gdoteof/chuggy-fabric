@@ -1451,7 +1451,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/platform/           Traefik, the disk classes and the
                                     priority classes
     cluster/aks/tunnel/             cloudflared
-    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI
+    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI, and
+                                    the chug CLI's client at Hydra
     cluster/aks/postgres-setup/     the Jobs making databases on the Azure
                                     Postgres, and nothing else
     cluster/aks/monitoring/         gtr's Prometheus, Grafana, Loki and
@@ -2646,9 +2647,9 @@ account's zone, each a proxied CNAME to that account's tunnel, by its UUID,
 not its name (["Ingress"](#ingress) says why), and the script writes
 vteng.io alone (`cutover/README.md`, "Switch").
 
-**Hydra's clients** are made on this cluster's Hydra, whose database is new,
-by an operator, each secret going into the vault without being printed
-(the `vault` function is [Bootstrap](#bootstrap)'s):
+**Hydra's clients**, but `chug`, are made on this cluster's Hydra, whose
+database is new, by an operator, each secret going into the vault without
+being printed (the `vault` function is [Bootstrap](#bootstrap)'s):
 
     hydra() { kubectl -n ory exec -i deploy/hydra -c hydra -- hydra "$@" \
       --endpoint http://127.0.0.1:4445; }
@@ -2679,26 +2680,31 @@ by an operator, each secret going into the vault without being printed
       --scope offline_access \
       --audience https://mcp.chug.gy/mcp --audience https://app.chug.gy/api \
       --redirect-uri https://claude.ai/api/mcp/auth_callback
-    hydra create oauth2-client --id chug --name chug \
-      --token-endpoint-auth-method none \
-      --grant-type authorization_code,refresh_token --response-type code \
-      --scope openid,offline_access \
-      --audience https://chug.chug.gy/door \
-      --redirect-uri http://127.0.0.1
 
-`chug` is the orchestrator's command line, signing in through the door. It is
-new on AKS, registered by hand on 2026-12-22, and gtr has no client of that
-id. Hydra lets a loopback redirect take any port. It has no `--skip-consent`,
-because any program on the person's computer can use a public client's id.
+`chug`, the orchestrator's command line signing in through the door, is
+declared and not made by hand: `cluster/aks/ory/chug-client.json` is the
+client, and an edit there is how it changes. The CronJob `hydra-client-chug`
+in `ory` puts it to Hydra's admin API every ten minutes, creating it where it
+is missing and replacing it whole, under the same id, where it exists. It is
+a CronJob because a client lives in Hydra's database: a Job that has finished
+does not run again when that database is made anew or restored without the
+client, and this puts it back. It calls the API and not the `hydra` command,
+whose `create` fails on a client that exists and whose `update` fails on one
+that does not. gtr has no client of that id. Hydra lets a loopback redirect
+take any port but matches its path exactly, so the redirect is
+`http://127.0.0.1/`, with its slash. It does not skip consent, because any
+program on the person's computer can use a public client's id.
+`tests/aks-hydra-client.py` holds every field.
 
 A machine's client is made with Hydra's admin API, `POST /admin/clients`, and
-not the command above, because `hydra create oauth2-client --file` ignores a
+not the command, because `hydra create oauth2-client --file` ignores a
 `client_id` in the file. Its `client_id` is the machine's id from the identity
 service, its grant is `client_credentials`, and it authenticates by
 `private_key_jwt` with ES256, registered with the machine's public key.
 
-Each of the others is gtr's client of the same id, argued in
-["Monitoring"](#monitoring) and the sections after it, with its hosts moved.
+Each of those made by the commands above is gtr's client of the same id,
+argued in ["Monitoring"](#monitoring) and the sections after it, with its
+hosts moved.
 Those are for a Hydra whose database is new. The cutover restores gtr's
 database instead, whose clients `cutover/hydra-clients.py` moves to chug.gy,
 and copies gtr's client secrets into the vault (`cutover/README.md`, "Data").
@@ -3338,10 +3344,10 @@ file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
 tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
 `/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`.
 
-The chug CLI signs in at Hydra as the public client `chug`, which the
-identity service's operators register, asking for the audience `https://chug.chug.gy/door`, and
-sends its access token as `Authorization: Bearer`. The door verifies it by the keys at
-hydra-public's `/.well-known/jwks.json`, RS256, from `https://auth.chug.gy`,
+The chug CLI signs in at Hydra as the public client `chug`, declared in
+`cluster/aks/ory/chug-client.json`, asking for the audience
+`https://chug.chug.gy/door`, and sends its access token as
+`Authorization: Bearer`. The door verifies it by the keys at hydra-public's `/.well-known/jwks.json`, RS256, from `https://auth.chug.gy`,
 for `https://chug.chug.gy/door`, and unexpired; an ID token, another
 client's, one expired, and the door's own sent back, whose audience is the
 product's, are 401. Hydra grants that audience to a client registered for

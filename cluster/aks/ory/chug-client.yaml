@@ -1,0 +1,67 @@
+# The chug CLI's OAuth2 client at Hydra, `chug`, declared: ./chug-client.json
+# is the client and ./declare-client.py makes Hydra hold it, creating it where
+# it is missing and replacing it where it exists, under the same id.
+#
+# A CRONJOB AND NOT A JOB. A client lives in Hydra's database, which can be
+# made again while the cluster stands. A Job that has finished does not run
+# again for that; this puts the client back within ten minutes, and undoes a
+# change made by hand as soon.
+#
+# THIS CLIENT ALONE. A runner's or a machine's is registered as it is made,
+# through the identity service, and is not declared.
+#
+# IN `ory`, because Hydra's admin port admits `ory`'s own pods
+# (cluster/apps/ory-network-policy.yaml). It holds no credential: that port
+# asks for none, and a public client has none.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hydra-client-chug
+  namespace: ory
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  # Three failed runs are kept, each long enough for the chart's
+  # `KubeJobFailed` to announce it, and none for good.
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 1800
+      template:
+        metadata:
+          labels: { app: hydra-client-chug }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: declare
+              image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+              command:
+                - python3
+                - -I
+                - /opt/hydra-client/declare-client.py
+                - /opt/hydra-client/chug-client.json
+                - http://hydra-admin.ory.svc.cluster.local:4445
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: client, mountPath: /opt/hydra-client, readOnly: true }
+          volumes:
+            - name: client
+              configMap: { name: hydra-client-chug }
