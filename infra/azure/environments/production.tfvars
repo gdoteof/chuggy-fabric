@@ -36,3 +36,7 @@ postgres_version    = "18"
 postgres_sku        = "GP_Standard_D2ds_v5"
 postgres_storage_mb = 32768
 postgres_zone       = "1"
+
+# Both drift checks have sent a record, so a check silent for a day is one
+# that failed (README.md, "Drift").
+drift_missing_alert = true
