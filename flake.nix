@@ -621,11 +621,11 @@
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
         # And the door, Ory Oathkeeper, in front of https://next.chug.gy: its
-        # rules run in Oathkeeper itself against stand-ins for Kratos and the
-        # identity service, its key's public half made by the template and
-        # published by the Job's script against a stand-in Hydra, its pods
-        # reaching Kratos and the identity service alone, and that host
-        # served by no Ingress that does not ask it.
+        # rules run in Oathkeeper itself against stand-ins for Hydra's public
+        # keys, Kratos and the identity service, its key's public half made by
+        # the template and published by the Job's script against a stand-in
+        # Hydra, its pods reaching Hydra, Kratos and the identity service
+        # alone, and that host served by no Ingress that does not ask it.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
         # And the read-only registry front members' runners pull through:
