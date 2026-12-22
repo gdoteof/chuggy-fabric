@@ -4,12 +4,13 @@ The Cloudflare API tokens chuggy's workloads use, each scoped to what it does.
 The Chuggy account's are declared here, so a plan shows what a token may do
 before it exists, and each one's credential goes from Cloudflare into
 infra/azure's Key Vault in the same apply, and nobody reads it on the way. The
-company account's three were made before they were governed here, so each is
+company account's `claude-sessions`, `kratos-courier` and
+`terraform-chug-gy-dns` were made before they were governed here, so each is
 imported (below), and the table says where each one's credential is.
 
 | Token | May | From | Into the Key Vault as |
 |---|---|---|---|
-| `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups` | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
+| `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups`, in the company account | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Account Analytics Read, on the account; no zone and no R2 | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
 | `claude-sessions` | the account's Workers, D1, KV, DNS and zones, and no R2 | the operators' addresses alone | nowhere: made in the dashboard, held by Claude sessions on an operator's machine, and governed here since |
 | `kratos-courier` | Email Sending Write on the company account | the operators' addresses and the cluster's egress address alone | `kratos-courier-smtp-token`: made through the company account's token administrator, and governed here since |
@@ -18,13 +19,18 @@ imported (below), and the table says where each one's credential is.
 | `chuggy-reader`, one in each account here | the Read of each kind a plan here refreshes through an administrator, and nothing that writes: now Account API Tokens Read | the cluster's egress address alone | `cloudflare-token-readers`, one JSON object of all of them, read by the nightly plan |
 | `chuggy-cutover` | Zone Read, DNS Write, Dynamic URL Redirects Write and Analytics Read on vteng.io alone, in the second account; expires 2027-01-31 04:59 UTC | the operators' addresses alone | `cloudflare-token-cutover`, `cutover/cloudflare.py`'s `CLOUDFLARE_API_TOKEN` |
 
-No token here may change an R2 bucket's settings, so none can lift the
-backup bucket's lock; checked for Workers Admin, Workers Editor, Workers
-Scripts Write and Account Settings Write with probe tokens. The token
-administrator could make one that may, and a plan here would show it. In the
-company account, where the backup bucket moves, no token holds a group named
-`Workers R2 ... Write` but Workers R2 Storage Bucket Item Write, which is a
-bucket's objects alone; `tests/cloudflare-tokens.py` holds that.
+No token in the company account, which holds the backup bucket, may hold a
+group named `Workers R2 ... Write` but Workers R2 Storage Bucket Item Write,
+which is a bucket's objects alone, so none can lift the bucket's lock.
+`tests/cloudflare-tokens.py` refuses one declared here, and every plan lists
+the account's tokens, those made outside Terraform included, and refuses to
+go on while one does, naming it. The remedy is to narrow or delete it, through
+the company administrator, or here if it is declared here; `-target`, which
+skips the check, is for an apply that cannot wait. That no other group reaches
+a bucket's settings rests on the groups' names and descriptions and on the API
+reference, which names no permission for a lock or a lifecycle; none was
+probed by writing. The Chuggy account's tokens hold no R2 either, while its
+`chuggy-postgres-backups` holds the backups made before the move.
 
 A token restricted to the egress address is of no use anywhere else: R2
 refuses it, S3 API included. The egress address is infra/azure's
@@ -44,7 +50,7 @@ its hour:
       --name cloudflare-token-admin-company --query value --output tsv) \
     TF_VAR_company_dns_token=$(az keyvault secret show --vault-name chuggy-production-kv \
       --name cloudflare-token-company-dns --query value --output tsv) \
-      terraform apply -replace=cloudflare_account_token.postgres_backup \
+      terraform apply -replace=cloudflare_account_token.postgres_backups \
       -var-file=environments/production.tfvars
     kubectl --context chuggy-production annotate --overwrite \
       clusterexternalsecret postgres-backup-r2 force-sync="$(date +%s)"
@@ -103,8 +109,8 @@ ID's form are checked here; an ID of the wrong zone shows when
 
 ## The company account
 
-The company account holds chug.gy, its tunnel, chuggy's mail, and the R2
-bucket the Postgres backups move into. Its administrator, made once in the
+The company account holds chug.gy, its tunnel, chuggy's mail, and the
+Postgres backup's R2 bucket. Its administrator, made once in the
 dashboard and held in the Key Vault as `cloudflare-token-admin-company`, is
 bounded as the others are: Account API Tokens Write on that account alone,
 from the operators' addresses and the cluster's egress address, and it
@@ -112,11 +118,11 @@ expires 2027-12-20. It is given to Terraform as `TF_VAR_company_token_admin`
 (the `company` provider), and it too sees the one account it administers, so
 that account is named in no file here.
 
-The three it imports, `claude-sessions`, `kratos-courier` and
+The tokens it imports, `claude-sessions`, `kratos-courier` and
 `terraform-chug-gy-dns`, predate this Terraform, and `company.tf` imports
 each by its ID; once imported, each is updated in place and keeps its value.
-A token the administrator makes outside Terraform is in no plan here, so no
-plan shows what it may do.
+A token made outside Terraform, while still in no plan here, is listed by
+every plan, which refuses to go on while it writes R2 (above).
 
 `admit-operators.sh` sets the three administrators' filters, so a plan that
 reads through them alone, the targeted one below among them, works again once

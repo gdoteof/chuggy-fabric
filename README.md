@@ -3170,14 +3170,11 @@ contents as well, below.
 
 **Retention is 30 daily copies**, enforced by Cloudflare and not by anything
 in the cluster. The lifecycle rule (`r2/lifecycle.json`) deletes a copy at 30
-days, and the lock keeps it until then. Both are set once, from this tree,
-with an account token able to administer the bucket:
-
-    npx wrangler r2 bucket create chuggy-postgres-backups
-    npx wrangler r2 bucket lock set chuggy-postgres-backups \
-      --file cluster/aks/postgres-backup/r2/lock.json
-    npx wrangler r2 bucket lifecycle set chuggy-postgres-backups \
-      --file cluster/aks/postgres-backup/r2/lifecycle.json
+days, and the lock keeps it until then. The bucket is in the company
+Cloudflare account, in eastern North America, where no token may change a
+bucket's settings; `infra/cloudflare/backup-bucket.sh make` makes it with both
+rules, from this tree, through a token of its own that lasts an hour
+([The backup bucket](infra/cloudflare/README.md#the-backup-bucket)).
 
 The credential is the token `chuggy-postgres-backup`, which
 [`infra/cloudflare`](infra/cloudflare/README.md) makes: Object Read & Write on
@@ -3243,9 +3240,9 @@ script empties once it has decrypted. It is in no Secret and on no disk.
 **Restoring for real**, into a new server, is the same steps run by hand from
 a machine that holds a key and an R2 credential that can read. The backup's
 own works only from the cluster: make one with Object Read on
-`chuggy-postgres-backups`, in `infra/cloudflare` while Azure stands, or in
-Cloudflare's dashboard when it does not, since the token administrator is in
-its Key Vault. A copy is
+`chuggy-postgres-backups` in the company account, in `infra/cloudflare` while
+Azure stands, or in that account's dashboard when it does not, since the token
+administrator is in its Key Vault. A copy is
 chosen by when R2 received it and by its contents, never by its name alone,
 since the credential could have planted one:
 
@@ -3255,7 +3252,9 @@ since the credential could have planted one:
    as the pods run: an older one prints `unix` for the time, and `sort` then
    orders the copies by the names the credential chose. Take the newest whose name
    is the UTC second a backup run began, at most four hours before R2 received
-   it. Where a day holds more than one copy, or a copy no `upload` log
+   it. A copy made before the bucket moved to the company account was received
+   when it was copied, so this rule passes none of them, and one of those is
+   taken by its name. Where a day holds more than one copy, or a copy no `upload` log
    (`kubectl -n postgres-backup logs job/<backup job> -c upload`) names, the
    token may have been stolen: revoke it before going on.
 2. Download it, and extract it with

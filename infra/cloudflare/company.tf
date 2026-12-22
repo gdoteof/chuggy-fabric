@@ -1,8 +1,17 @@
 # The company account's tokens: chug.gy, its tunnel, chuggy's mail, and the
-# R2 bucket the Postgres backups move into (README.md, "The company account").
+# Postgres backup's R2 bucket (README.md, "The company account").
 # Its token administrator sees that one account alone, so the account is named
-# in no file here, neither its ID nor its name. Its tokens were made before
-# they were governed here, so each is imported by its ID.
+# in no file here, neither its ID nor its name. The tokens it imports were made
+# before they were governed here, so each is imported by its ID.
+#
+# IT HOLDS THE POSTGRES BACKUP'S BUCKET, AND NO TOKEN IN IT WRITES R2 BUT BY
+# OBJECT. Workers R2 Storage Write is every bucket's settings, the backup
+# bucket's lock among them, so a token holding it could lift the lock and let
+# the backups be deleted; any other `Workers R2 ... Write` is no more a
+# token's here. tests/cloudflare-tokens.py refuses one declared here, and
+# every plan lists the account's tokens, those made outside Terraform
+# included, into company_r2_writers; a precondition on postgres-backup.tf's
+# token refuses the plan while it names any.
 
 data "cloudflare_accounts" "company" {
   provider = cloudflare.company
@@ -13,12 +22,29 @@ data "cloudflare_account_api_token_permission_groups_list" "company" {
   account_id = local.company_account_id
 }
 
+data "cloudflare_account_tokens" "company" {
+  provider   = cloudflare.company
+  account_id = local.company_account_id
+}
+
 locals {
   company_account_id = one(data.cloudflare_accounts.company.result[*].id)
   company_permission_groups = merge([
     for group in data.cloudflare_account_api_token_permission_groups_list.company.result :
     { for scope in group.scopes : "${scope}/${group.name}" => group.id }
   ]...)
+
+  # The company account's tokens that may write R2 beyond a bucket's objects,
+  # by name.
+  company_r2_writers = sort([
+    for token in data.cloudflare_account_tokens.company.result : token.name
+    if anytrue([
+      for policy in token.policies : policy.effect == "allow" && anytrue([
+        for group in policy.permission_groups :
+        startswith(group.name, "Workers R2 ") && endswith(group.name, " Write") && group.name != "Workers R2 Storage Bucket Item Write"
+      ])
+    ])
+  ])
 
   # In the order the provider reads them on import, by ascending group ID, so
   # that a plan shows only what changes.
