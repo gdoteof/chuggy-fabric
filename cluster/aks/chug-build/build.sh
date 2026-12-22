@@ -10,8 +10,8 @@
 # nodes are Arm, and a node of another architecture would build under
 # emulation or build the wrong platform.
 #
-# THE DOCKERFILE IS THE REPOSITORY'S, at its root, given AZURE=yes, with which
-# chuggy-ai/chuggy's Dockerfile installs the server's Azure Key Vault support.
+# THE DOCKERFILE IS THE REPOSITORY'S, at its root, given no build argument:
+# the server reads Key Vault over fetch, with no SDK to install.
 #
 # NO CACHE IS IMPORTED OR EXPORTED. BuildKit's state is this pod's emptyDir,
 # so a build starts from nothing a previous build wrote.
@@ -33,7 +33,6 @@ buildctl-daemonless.sh build \
   --frontend=dockerfile.v0 \
   --opt filename=Dockerfile \
   --opt platform=linux/arm64 \
-  --opt build-arg:AZURE=yes \
   --local "context=$SOURCE" \
   --local "dockerfile=$SOURCE" \
   --output "type=oci,dest=$WORK/image.tar" \

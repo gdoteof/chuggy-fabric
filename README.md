@@ -2813,10 +2813,10 @@ Its build is the `chug-build` layer, `cluster/aks/chug-build/`, in the
 namespace `chug-build`, whose egress is `chuggy-build`'s: one Task,
 `build-chug`, run as `builder`. It fetches chuggy-ai/chuggy over SSH on 443
 with the deploy key `chug-source`, mounted in its `fetch` step alone, builds
-the repository's root `Dockerfile` with `AZURE=yes`, which installs the
-server's Azure Key Vault support, for linux/arm64 alone on the arm64 builder
-pool, and pushes `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>` directly,
-with no staging and no publish. The steps that fetch and build hold no
+the repository's root `Dockerfile` with no build argument, for linux/arm64
+alone on the arm64 builder pool, and pushes
+`${REGISTRY_LOGIN_SERVER}/chug/server:<commit>` directly, with no staging
+and no publish. The steps that fetch and build hold no
 Azure token. It reuses the build system's `fetch.sh`, `acr-login.sh` and
 `image.sh` as they are, and has no trigger, no admission policy and no
 report.
