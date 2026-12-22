@@ -1,0 +1,10 @@
+{
+  "client_id": "chug",
+  "client_name": "chug",
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "openid offline_access",
+  "audience": ["https://chug.chug.gy/door"],
+  "redirect_uris": ["http://127.0.0.1/"]
+}
