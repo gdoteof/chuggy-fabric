@@ -117,7 +117,9 @@ required onto one node, which is all one disk attaches to. Nothing
 claims ReadWriteMany. Hydra and Kratos are told every value gtr's files give
 them that names a host, made chug.gy's, by the variable Ory reads for its
 path, a list with AKS's own after gtr's (AKS_ONLY below), and Kratos's
-session cookie is chug.gy's. No Ingress on AKS names a vteng.io host.
+session cookie is chug.gy's. Hydra lets a refresh token be used again for 30s,
+so two refreshes at once do not end a sign-in. No Ingress on AKS names a
+vteng.io host.
 
 THE CORE POOL KEEPS chuggy AND ORY AHEAD OF WHAT WATCHES THEM. The four on
 one disk are ranked alike by gtr's own `chuggy-durable`; every other
@@ -1212,6 +1214,14 @@ for deployment, config in (("hydra", "hydra.yaml"), ("kratos", "kratos.yaml")):
             wanted = aks(value)
         if told != wanted:
             refuse(f"Deployment ory/{deployment} is told {variable}={told!r}, not {wanted!r}")
+hydra_environment = {
+    e["name"]: e.get("value")
+    for c in dig(one("Deployment", "ory", "hydra"), "spec", "template", "spec", "containers") or []
+    if c["name"] == "hydra"
+    for e in c.get("env") or []
+}
+if hydra_environment.get("OAUTH2_GRANT_REFRESH_TOKEN_ROTATION_GRACE_PERIOD") != "30s":
+    refuse("Hydra does not let a refresh token be used again for 30s, so two refreshes at once end the sign-in")
 kratos_environment = {
     e["name"]: e.get("value")
     for c in dig(one("Deployment", "ory", "kratos"), "spec", "template", "spec", "containers") or []

@@ -2679,10 +2679,27 @@ by an operator, each secret going into the vault without being printed
       --scope offline_access \
       --audience https://mcp.chug.gy/mcp --audience https://app.chug.gy/api \
       --redirect-uri https://claude.ai/api/mcp/auth_callback
+    hydra create oauth2-client --id chug --name chug \
+      --token-endpoint-auth-method none \
+      --grant-type authorization_code,refresh_token --response-type code \
+      --scope openid,offline_access \
+      --audience https://chug.chug.gy/door \
+      --redirect-uri http://127.0.0.1
 
-Each is gtr's client of the same id, argued in
+`chug` is the orchestrator's command line, signing in through the door. It is
+new on AKS, registered by hand on 2026-12-22, and gtr has no client of that
+id. Hydra lets a loopback redirect take any port. It has no `--skip-consent`,
+because any program on the person's computer can use a public client's id.
+
+A machine's client is made with Hydra's admin API, `POST /admin/clients`, and
+not the command above, because `hydra create oauth2-client --file` ignores a
+`client_id` in the file. Its `client_id` is the machine's id from the identity
+service, its grant is `client_credentials`, and it authenticates by
+`private_key_jwt` with ES256, registered with the machine's public key.
+
+Each of the others is gtr's client of the same id, argued in
 ["Monitoring"](#monitoring) and the sections after it, with its hosts moved.
-They are for a Hydra whose database is new. The cutover restores gtr's
+Those are for a Hydra whose database is new. The cutover restores gtr's
 database instead, whose clients `cutover/hydra-clients.py` moves to chug.gy,
 and copies gtr's client secrets into the vault (`cutover/README.md`, "Data").
 The site here names `https://auth.chug.gy` as its issuer
