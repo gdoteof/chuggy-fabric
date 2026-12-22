@@ -147,3 +147,8 @@ output "azure_applier_client_id" {
   description = "The client ID the run that applies infra/azure after a merge signs in with. The identity is the account layer's, not this one's."
   value       = local.azure_applier_client_id
 }
+
+output "cloudflare_planner_client_id" {
+  description = "The client ID the nightly plan of infra/cloudflare signs in as. The identity is the account layer's, not this one's."
+  value       = local.cloudflare_planner_client_id
+}

@@ -70,6 +70,10 @@
         "sensitive": false,
         "value": "value-of-azure_applier_client_id"
       },
+      "cloudflare_planner_client_id": {
+        "sensitive": false,
+        "value": "value-of-cloudflare_planner_client_id"
+      },
       "chug_builder_client_id": {
         "sensitive": false,
         "value": "value-of-chug_builder_client_id"

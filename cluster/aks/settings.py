@@ -45,6 +45,7 @@ SETTINGS = {
     "POSTGRES_BACKUP_RULE_ID": "postgres_backup_rule_id",
     "DRIFT_RULE_ID": "drift_rule_id",
     "AZURE_APPLIER_CLIENT_ID": "azure_applier_client_id",
+    "CLOUDFLARE_PLANNER_CLIENT_ID": "cloudflare_planner_client_id",
     "CHUG_BUILDER_CLIENT_ID": "chug_builder_client_id",
     "CHUG_CLIENT_ID": "chug_client_id",
 }
