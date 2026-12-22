@@ -43,6 +43,7 @@ SETTINGS = {
     "REGISTRY_FRONT_CLIENT_ID": "registry_front_client_id",
     "POSTGRES_BACKUP_CLIENT_ID": "postgres_backup_client_id",
     "POSTGRES_BACKUP_RULE_ID": "postgres_backup_rule_id",
+    "DRIFT_RULE_ID": "drift_rule_id",
     "AZURE_APPLIER_CLIENT_ID": "azure_applier_client_id",
 }
 

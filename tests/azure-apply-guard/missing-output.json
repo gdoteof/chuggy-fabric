@@ -69,6 +69,10 @@
       "azure_applier_client_id": {
         "sensitive": false,
         "value": "value-of-azure_applier_client_id"
+      },
+      "drift_rule_id": {
+        "sensitive": false,
+        "value": "value-of-drift_rule_id"
       }
     },
     "root_module": {}
