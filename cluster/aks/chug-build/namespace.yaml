@@ -81,3 +81,14 @@ spec:
             except: [10.42.0.0/16, 10.43.0.0/16]
       ports:
         - { protocol: TCP, port: 443 }
+    # HTTP to public addresses alone: the Dockerfile's apt-get reaches
+    # Debian's mirrors over port 80, as its base image has no CA certificates
+    # until that step installs them. apt checks every index and package
+    # against Debian's signatures, so plain HTTP carries nothing it trusts
+    # unchecked. No private address is reached on 80.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+      ports:
+        - { protocol: TCP, port: 80 }
