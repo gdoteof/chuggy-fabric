@@ -11,7 +11,8 @@ cluster/aks/secrets/chug.yaml and infra/azure/chug.tf.
 ITS LAYERS, IN ORDER. `chug-migrate` waits on `chug`, `chug-effects` on
 `chug-migrate` and `chug-api` on `chug-effects`; each of the three waits for
 what it applies, for 30, 20 and 15 minutes, and tries again after one. `chug`
-does not wait: its claim binds only when a pod of a later layer mounts it. Only the
+does not wait: its claim binds only when a pod of a later layer mounts it. Each
+applies its directory of the newest release, `chug-release`'s. Only the
 Job's layer is `force`d. `chug-effects` alone is patched, in its
 replicas, to 0 or 1.
 
@@ -212,8 +213,8 @@ def check_order(view):
         if spec.get("dependsOn") != [{"name": before}]:
             out.append(f"the layer {layer} waits on {spec.get('dependsOn')}, not {before} alone")
         held = {
-            "path": f"./cluster/aks/{layer}",
-            "sourceRef": {"kind": "GitRepository", "name": "fabric"},
+            "path": f"./{layer}",
+            "sourceRef": {"kind": "OCIRepository", "name": "chug-release"},
             "prune": True,
             "wait": True,
             "timeout": timeout,
@@ -532,6 +533,11 @@ BROKEN = [
     ("a pod with no security context", check_workloads, lambda v: v.pod("chug-api").pop("securityContext")),
     ("a second Deployment beside the effects", check_documents,
      lambda v: v.rendered["chug-effects"].append(dict(copy.deepcopy(v.workload("chug-api"))))),
+    ("a layer that applies this repository's", check_order,
+     lambda v: v.flux["chug-api"].update(
+         sourceRef={"kind": "GitRepository", "name": "fabric"}, path="./cluster/aks/chug-api")),
+    ("a layer that applies another's directory", check_order,
+     lambda v: v.flux["chug-api"].update(path="./chug-effects")),
     ("the effects not waiting on the migrations", check_order,
      lambda v: v.flux["chug-effects"].update(dependsOn=[{"name": "chug"}])),
     ("the API not waiting on the effects", check_order, lambda v: v.flux["chug-api"].pop("dependsOn")),

@@ -2911,7 +2911,7 @@ artifact with a directory for each of `chug-migrate`, `chug-effects` and
 image just built by its digest (`cluster/aks/chug-build/release.sh`). Its
 version is the clock, `<seconds>.0.0`, and a build whose version would not be
 the highest there fails. The `OCIRepository` `chug-release` in `flux-system`,
-which the `chug` layer applies, takes the highest. No layer reads it yet.
+which the `chug` layer applies, takes the highest, and the three layers apply it.
 `tests/aks-chug-release.py` runs the script over this repository.
 
 A person starts each build: write the commit's full hash for `@chug-commit@`
@@ -2989,10 +2989,23 @@ So a migration must leave the release before it working.
 To copy a database in, suspend all four layers first, or Flux starts what was
 stopped: `flux suspend kustomization chug-api chug-effects chug-migrate chug`.
 
-Its image is `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>`, a commit the
-`chug-build` layer has pushed, the same one in each of the three layers: a new
-server is a change there, merged, until the layers read the release its build
-pushes.
+**Deploying it.** The three layers apply the newest release `chug-build`
+pushed, so a build that ends is deployed within minutes, with no merge here.
+They keep what this repository sets on the layers themselves, such as the
+replicas of `chug-effects`. A change to a manifest under
+`cluster/aks/chug-migrate/`, `chug-effects/` or `chug-api/` is carried by the
+next build and does nothing before it, and the image commit written there
+runs nowhere. The annotation `chug.chug.gy/commit` on each workload is the
+commit it runs:
+
+    kubectl -n flux-system get ocirepository chug-release
+    kubectl -n chug get deployment -o yaml | grep chug.chug.gy/commit
+
+To take a release back, delete its version from the registry, and the source
+falls back to the one before. That fails across a migration, which the image
+before does not have: fix forward there. Or hold what runs with `flux suspend
+source oci chug-release`.
+
 `tests/aks-chug.py` holds the layers to this.
 
 ### SpiceDB

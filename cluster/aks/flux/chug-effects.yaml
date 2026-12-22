@@ -1,4 +1,5 @@
-# What cluster/aks/chug-effects/ declares: the orchestrator's effects process,
+# What the newest release (../chug/release.yaml) carries of
+# cluster/aks/chug-effects/: the orchestrator's effects process,
 # once the migrations of its image are done.
 #
 # REPLICAS ARE SET HERE, 0 OR 1. At 0 this process does not deliver, finalize
@@ -16,10 +17,10 @@ spec:
     - name: chug-migrate
   interval: 5m
   retryInterval: 1m
-  path: ./cluster/aks/chug-effects
+  path: ./chug-effects
   sourceRef:
-    kind: GitRepository
-    name: fabric
+    kind: OCIRepository
+    name: chug-release
   prune: true
   wait: true
   timeout: 20m
