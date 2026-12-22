@@ -48,8 +48,9 @@ from a Dockerfile whose base is named by digest. Hydra, Kratos, Keto, the self-s
 replicas required one per zone, each of Ory's four servers with a disruption
 budget. Grafana, one replica on a disk only one node attaches, is replaced by
 Recreate. Ory's generated configuration is gtr's, byte for byte, but for the
-welcome page, gtr's with the console's host made app.chug.gy, and every pod
-in `ory` runs as `default`, which mounts no token, and does not ask for one.
+welcome page, gtr's with the console's host made app.chug.gy, and the chug
+CLI's client, AKS's alone (tests/aks-hydra-client.py). Every pod in `ory` runs
+as `default`, which mounts no token, and does not ask for one.
 
 THE HOSTING API IS LET NOTHING IN. It alone holds the hosting Cloudflare
 account's key, so `chuggy-hosting` runs exactly one pod workload, the
@@ -652,7 +653,8 @@ gtr_ory = {
     if d.get("kind") == "ConfigMap" and d["metadata"].get("namespace") == "ory"
 }
 for document in documents.get("ory", []):
-    if document.get("kind") == "ConfigMap":
+    # The chug CLI's client is AKS's alone, and tests/aks-hydra-client.py's.
+    if document.get("kind") == "ConfigMap" and not document["metadata"]["name"].startswith("hydra-client-chug-"):
         gtr_data = dict(gtr_ory.get(document["metadata"]["name"]) or {})
         if document["metadata"]["name"].startswith("ory-ui-views-"):
             # Named for its content, which differs from gtr's by the page below.

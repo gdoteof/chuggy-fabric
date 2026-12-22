@@ -633,6 +633,11 @@
         # alone, and that host served by no Ingress that does not ask it.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
+        # And the chug CLI's client at Hydra: every field as declared, put by
+        # a CronJob to Hydra's admin port, which admits it, its script run
+        # against a stand-in Hydra.
+        aks-hydra-client = import ./tests/aks-hydra-client.nix { inherit pkgs; };
+
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories
         # runners pull, writing nowhere; and its credential helper, run.
