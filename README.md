@@ -3576,10 +3576,11 @@ write.
 
 A Tekton run applies `infra/azure` after a merge: `build-trigger` starts a
 run in apply mode after every merge that changes `infra/azure/` or
-`cluster/aks/settings.py`, a person may start one in either mode, `apply` or
-`plan`, which applies nothing, and admission refuses any run but those. The
-layer `azure-apply` holds the run and everything it stands in, and is a layer
-of its own, so a fault in it stops it alone and suspending it is one object:
+`cluster/aks/settings.py`, `plan-trigger` starts one each night in `plan`
+mode, which applies nothing, a person may start one in either, and admission
+refuses any run but those. The layer `azure-apply` holds the run and everything
+it stands in, and is a layer of its own, so a fault in it stops it alone and
+suspending it is one object:
 
 - the namespace `chuggy-apply`, which enforces `restricted`, and in it the
   service account `azure-applier`, annotated with `AZURE_APPLIER_CLIENT_ID`
@@ -3654,26 +3655,28 @@ shape; a change that weakens the guard is a change to that test.
 The run is the Pipeline `apply-azure` (`cluster/aks/azure-apply/run.yaml`):
 the Task of that name, once and never retried, then a report to chuggy of how
 it ended, as the action `<mode>-azure` at the fabric commit it ran. The Task
-is eight steps in one pod as `azure-applier`, and a step that fails stops every
+is nine steps in one pod as `azure-applier`, and a step that fails stops every
 step after it, which is what makes the guard a gate: `fetch` checks the commit
 out, `terraform` downloads Terraform by its pinned hash, `plan` plans,
-`approvals` asks chuggy what was approved and always succeeds, `guard` reads
-the plan and the answer, `apply` applies it in `apply` mode and does nothing
-in `plan` mode, and `render` and `settings` write `azure-settings` from the
-outputs where something was applied. Azure's token reaches `plan` and `apply`
-alone, the API's `settings` alone, and the reporter's bearer `approvals`
-alone. A plan-mode run asks of `apply-azure` too, so it previews the apply's
-verdict. The checkout and the plan, which hold the
-Postgres administrator's password, are on a memory volume and never on a
-node's disk. The pod runs on the `core` pool, which the guard refuses to
-change, and the autoscaler does not take its node while it runs.
+`record` sends what a plan-mode plan found to the drift table
+([Drift](#drift)) and nothing in `apply` mode, `approvals` asks chuggy what was
+approved and always succeeds, `guard` reads the plan and the answer, `apply`
+applies it in `apply` mode and does nothing in `plan` mode, and `render` and
+`settings` write `azure-settings` from the outputs where something was applied.
+Azure's token reaches `plan`, `record` and `apply` alone, the API's `settings`
+alone, and the reporter's bearer `approvals` alone. A plan-mode run asks of
+`apply-azure` too, so it previews the apply's verdict. The checkout and the
+plan, which hold the Postgres administrator's password, are on a memory volume
+and never on a node's disk. The pod runs on the `core` pool, which the guard
+refuses to change, and the autoscaler does not take its node while it runs.
 
 THE MEMORY LIMITS ARE ESTIMATES, to be read off the first runs: Terraform's
 own use on arm64 is unmeasured, taken as 1Gi for `apply` and for `plan`. The
 providers are no secret and are not in memory: `init` unpacks them, about
 650 MB, into Terraform's plugin cache on the disk volume `providers`, which
 `plan` writes and `apply` reads, and links each from the data directory. The
-steps' requests together stay under 1Gi, the room a `core` node has.
+steps' requests together come to 1Gi, all of which the scheduler reserves for
+the pod though its steps run one at a time.
 
 **The trigger.** The line `apply-azure` of `runs/build-triggers` reads
 `fabric-azure` each minute and compares its digest, which moves only when a
@@ -3681,11 +3684,21 @@ file the source keeps does, with the annotation `fabric.chuggy.dev/azure-inputs`
 of the newest apply-mode run in `chuggy-apply`; where they differ it starts a
 run from `runs/apply-azure-run.yaml` at the commit the source holds, once the
 layer `azure-apply` has applied that commit, so the run uses that commit's
-Task and scripts. A plan-mode run, which a person starts, is not the
-trigger's: it neither waits for one nor deletes it. A change to
+Task and scripts. A plan-mode run, a person's or the nightly one, is not this
+line's: it neither waits for one nor deletes it. A change to
 `cluster/aks/azure-apply/` alone starts nothing, and on a Sunday (UTC)
 nothing is started at all. A run that failed is never retried by the
 trigger.
+
+**The nightly plan.** The CronJob `plan-trigger` in `chuggy-triggers` runs
+`cluster/aks/build-system/plan-trigger.sh` at 04:00 UTC, as `build-trigger`.
+It starts a plan-mode run from the same run file at what `fabric-azure` then
+holds, whose `record` step sends one record to the drift table. While an
+apply-mode run has not finished it starts nothing, and says so in its log. It
+keeps the newest seven plan-mode runs, a person's among them, and deletes the
+finished ones beyond those. Nothing is retried: a night with no record is
+what the alert on a silent check is for ([Drift](#drift)).
+`tests/plan-trigger.py` runs the script as the CronJob does.
 
 **What holds a run against a drain.** An apply whose pod is evicted part way
 stops without releasing the state's lease, and may leave in Azure a resource
@@ -3693,9 +3706,10 @@ the state does not name. The Task carries
 `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, so the autoscaler
 does not take its node. AKS schedules its upgrades, of Kubernetes' patches and
 of the node image, in two windows `infra/azure/aks.tf` declares, each Sunday
-09:00 to 13:00 UTC; the line sets `NOT_ON=Sunday`, so no run starts on a
+09:00 to 13:00 UTC; the line sets `NOT_ON=Sunday`, so no apply starts on a
 Sunday, and one started at the last minute of Saturday has ended by its
 pipeline timeout of 3h30m, at 03:30 on Sunday, before either window opens.
+The nightly plan, started by 05:00, has ended by 08:30.
 `tests/aks-azure-apply.py` holds every day from a window's opening less that
 timeout to its close to the days the line names. There is no
 PodDisruptionBudget: a drain honours one only for its timeout, 30 minutes
@@ -3715,9 +3729,9 @@ retry: the next minute the trigger starts another, which applies whatever
 the source then holds. Where the guard refused, a person applies the change
 by hand from main, and then deletes the run, so that the next run plans
 nothing and its success is what chuggy counts as applied. A lease a stopped
-apply left held fails the next run after five minutes, the `-lock-timeout`
-of `plan.sh` and `apply.sh`; a person breaks it with
-`terraform force-unlock <lock id>` once no run is going. A plan-mode run
+apply left held fails the next apply-mode run after five minutes, the
+`-lock-timeout` of `plan.sh` in apply mode and `apply.sh`; a person breaks it
+with `terraform force-unlock <lock id>` once no run is going. A plan-mode run
 shows what a retry would apply.
 
 A person starts a run the same way, from a checkout of main, with the three
@@ -3735,20 +3749,22 @@ values `fabric-azure` holds and the mode, `plan` or `apply`:
         cluster/aks/azure-apply/runs/apply-azure-run.yaml |
       kubectl create -f -
 
-Start a plan-mode run only when no apply-mode run is going or due: its plan
-holds the state's lease, so an apply-mode run that meets it fails after five
-minutes and, under `NO_RETRY`, waits for a person. How a run ended is the action `apply-azure`,
-or `plan-azure` in plan mode, on that commit in chuggy, and in the cluster:
+A plan-mode run plans with `-lock=false`, so it neither waits for an apply nor
+fails one; started while an apply is going, it may record a difference that
+apply was making. It records `infra/azure`, as the nightly one does. How a run
+ended is the action `apply-azure`, or `plan-azure` in plan mode, on that commit
+in chuggy, and in the cluster:
 
     kubectl -n chuggy-apply get pipelinerun <run>
     kubectl -n chuggy-apply get pods -l tekton.dev/pipelineRun=<run>,tekton.dev/pipelineTask=apply
     kubectl -n chuggy-apply logs <pod> -c step-plan
+    kubectl -n chuggy-apply logs <pod> -c step-record
     kubectl -n chuggy-apply logs <pod> -c step-guard
     kubectl -n chuggy-apply logs <pod> -c step-apply
 
-Delete the run once it is read, `kubectl -n chuggy-apply delete pipelinerun
-<run>`: the trigger expires its own apply-mode runs, and never a plan-mode
-one.
+Delete an apply-mode run once it is read, `kubectl -n chuggy-apply delete
+pipelinerun <run>`. The line `apply-azure` expires apply-mode runs beyond the
+newest ten, and `plan-trigger` every plan-mode run but the newest seven.
 
 ADMISSION HOLDS EVERY RUN IN `chuggy-apply` TO THE RUN FILE, IN PLAN OR APPLY
 MODE, AT WHAT WAS MERGED (`cluster/aks/azure-apply/admission.yaml`). A
@@ -3827,7 +3843,8 @@ the other change.
 A hand change to what Terraform governs, in Azure or in Cloudflare, is found
 the next morning, not undone unread by the next apply. Each night one check
 plans each root, `infra/azure` and `infra/cloudflare`, against `main`, and
-neither applies anything.
+neither applies anything. `infra/azure`'s is the nightly plan-mode run above,
+whose step `record` (`cluster/aks/azure-apply/record.py`) sends its record.
 
 Each check sends one record to the table `Drift_CL`: `Check`, the root it
 planned; `Commit`, the fabric commit it read; and `Differences`, how many

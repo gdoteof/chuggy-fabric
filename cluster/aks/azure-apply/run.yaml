@@ -1,12 +1,18 @@
-# What a run of infra/azure is: the Task `apply-azure`, eight steps in one pod
+# What a run of infra/azure is: the Task `apply-azure`, nine steps in one pod
 # as `azure-applier`, and the Pipeline that runs it once and reports how it
 # ended as the action `plan-azure` or `apply-azure` at the fabric's commit.
 # runs/apply-azure-run.yaml is what `build-trigger` starts one from, in apply
-# mode, and a person in either mode.
+# mode, the CronJob `plan-trigger` each night, in plan mode, and a person in
+# either.
 #
 # THE GUARD IS A GATE BECAUSE NO STEP SETS `onError`. A step that fails stops
 # every step after it, so a plan guard.py refuses is never applied, and an
 # apply that failed renders and applies no settings.
+#
+# WHAT A PLAN-MODE PLAN FOUND IS SENT BEFORE THE GUARD. `record` sends the
+# drift table how many resources and outputs differ (record.py), and nothing in
+# apply mode. It is ahead of `guard` so that a plan the guard refuses is still
+# recorded: a hand change is often one.
 #
 # WHAT HOLDS A SECRET STAYS IN MEMORY. The checkout and the work directory are
 # one `medium: Memory` volume: the saved plan, its JSON, the outputs and the
@@ -15,12 +21,13 @@
 # is no secret, and is on disk.
 #
 # EACH CREDENTIAL REACHES ITS STEPS ALONE. Azure's token is injected into every
-# container but those `skip-containers` names, which leaves `step-plan` and
-# `step-apply`: Tekton's `prepare` is the pod's one init container while no
-# step has a `script:` or a relative `workingDir`. The pod mounts no API token;
-# `settings` mounts the one it applies `azure-settings` with. The bearer of the
-# reporter `fabric-azure` reaches `approvals` alone, which asks chuggy with it
-# what was approved at the commit (approvals.py), and always succeeds.
+# container but those `skip-containers` names, which leaves `step-plan`,
+# `step-record` and `step-apply`: Tekton's `prepare` is the pod's one init
+# container while no step has a `script:` or a relative `workingDir`. The pod
+# mounts no API token; `settings` mounts the one it applies `azure-settings`
+# with. The bearer of the reporter `fabric-azure` reaches `approvals` alone,
+# which asks chuggy with it what was approved at the commit (approvals.py), and
+# always succeeds.
 #
 # THE LIMITS ARE ESTIMATES (README.md, "Applying `infra/azure` after a
 # merge"). `init` unpacks the providers onto the disk volume `providers`, which
@@ -53,6 +60,7 @@ spec:
           - { key: fetch-terraform.py, path: azure-apply/fetch-terraform.py }
           - { key: environment.sh, path: azure-apply/environment.sh }
           - { key: plan.sh, path: azure-apply/plan.sh }
+          - { key: record.py, path: azure-apply/record.py }
           - { key: approvals.py, path: azure-apply/approvals.py }
           - { key: guard.py, path: azure-apply/guard.py }
           - { key: apply.sh, path: azure-apply/apply.sh }
@@ -138,6 +146,8 @@ spec:
       imagePullPolicy: IfNotPresent
       command: [/bin/sh, /scripts/azure-apply/plan.sh]
       env:
+        - { name: ROOT, value: infra/azure }
+        - { name: MODE, value: $(params.mode) }
         - { name: SOURCE_DIR, value: /apply/source }
         - { name: WORK_DIR, value: /apply/work }
         - { name: TOOLS_DIR, value: /tools }
@@ -163,6 +173,32 @@ spec:
         - { name: apply, mountPath: /apply }
         - { name: tools, mountPath: /tools, readOnly: true }
         - { name: providers, mountPath: /providers }
+    - name: record
+      image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+      imagePullPolicy: IfNotPresent
+      command: [python3, -I, -B, /scripts/azure-apply/record.py]
+      env:
+        - { name: MODE, value: $(params.mode) }
+        - { name: CHECK, value: infra/azure }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: WORK_DIR, value: /apply/work }
+        - { name: LOGS_INGESTION_ENDPOINT, value: "${LOGS_INGESTION_ENDPOINT}" }
+        - { name: DRIFT_RULE_ID, value: "${DRIFT_RULE_ID}" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 25m, memory: 16Mi }
+        limits: { memory: 512Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: apply, mountPath: /apply, readOnly: true }
     - name: approvals
       image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
       imagePullPolicy: IfNotPresent

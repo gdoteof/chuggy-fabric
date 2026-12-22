@@ -5,8 +5,9 @@
 # run itself, the Task and Pipeline `apply-azure` (run.yaml), and the
 # admission that holds every run there to runs/apply-azure-run.yaml, in plan
 # or apply mode (admission.yaml). `build-trigger` starts one in apply mode
-# after a merge that changes what the source keeps, and a person may, in either
-# mode, from the same file.
+# after a merge that changes what the source keeps, the CronJob `plan-trigger`
+# one in plan mode each night, whose `record` step sends what it found to the
+# drift table, and a person may, in either mode, all from the same file.
 #
 # A FILE THAT IS NOT IN `resources` IS NOT APPLIED. guard.py and the scripts
 # beside it are what the run's steps run, from `apply-scripts` below, and
@@ -34,6 +35,7 @@ configMapGenerator:
       - ../../build-system/report.sh
       - fetch-terraform.py
       - plan.sh
+      - record.py
       - approvals.py
       - guard.py
       - apply.sh

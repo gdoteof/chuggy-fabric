@@ -11,8 +11,8 @@
 # before another starts; WAIT_FOR_LAYER, so the run uses the Task and scripts
 # of its own commit; NOT_ON, because Sunday (UTC) is the day of the maintenance
 # windows in infra/azure/aks.tf, when AKS may drain the node a run is on. Its
-# IMAGE is the run's `mode`: a run in the other mode, `plan`, is one a person
-# starts, and not the trigger's. Its run file is the azure-apply layer's, and
+# IMAGE is the run's `mode`: a run in the other mode, `plan`, a person's or the
+# nightly one, is not this line's. Its run file is the azure-apply layer's, and
 # so are its grants in `chuggy-apply` and the admission that holds the run to
 # that file.
 release trigger.sh PIPELINE=build-chuggy-release RUN_MANIFEST=/runs/build-chuggy-release-run.yaml

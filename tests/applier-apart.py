@@ -97,6 +97,7 @@ WHAT_APPLIES = APPLIER + [
     "cluster/aks/flux/azure-apply.yaml",
     "cluster/aks/build-system/run-trigger.sh",
     "cluster/aks/build-system/triggers.sh",
+    "cluster/aks/build-system/plan-trigger.sh",
     ".chug/configurations/chuggy-fabric.json",
     ".chug/tasks/ci.sh",
     ".chug/prompts/review.md",

@@ -1,32 +1,59 @@
 #!/bin/sh
-# Plan infra/azure at the merged commit, for guard.py to read and apply.sh to
-# apply.
+# Plan ROOT at the merged commit: infra/azure for record.py and guard.py to
+# read and apply.sh to apply, or another root under infra/ to be read alone.
 #
-# The plan goes to $WORK_DIR/production.tfplan and its JSON, which guard.py
-# reads, to $WORK_DIR/plan.json; whether it changes anything goes to
-# $WORK_DIR/changes, `none` or `some`, written last, so a run that stopped
+# ROOT is `infra/<one segment>`, the directory of the checkout to plan. MODE is
+# `apply`, a plan apply.sh will apply, or `plan`, one nothing applies. Anything
+# else in either is refused before Terraform runs.
+#
+# The plan goes to $WORK_DIR/production.tfplan and its JSON, which record.py
+# and guard.py read, to $WORK_DIR/plan.json; whether it changes anything goes
+# to $WORK_DIR/changes, `none` or `some`, written last, so a run that stopped
 # before it leaves apply.sh nothing to apply. The plan as Terraform prints it
 # goes to the log, where Terraform masks sensitive values. Neither file is
-# printed: both hold the Postgres administrator's password in clear.
+# printed: both hold in clear what the root's state holds, infra/azure's
+# Postgres administrator's password and infra/cloudflare's token values.
+#
+# A PLAN-MODE PLAN TAKES NO LEASE. An apply that meets a held lease fails after
+# its `-lock-timeout`, and is not retried, so a plan nothing applies must not
+# hold one. It writes no state, so it needs none; but planned while an apply is
+# going it may read that apply's part-written state, and find a difference the
+# apply is about to make.
 #
 # Exit 0 for a plan that changes nothing and for one that changes something,
 # and non-zero for anything else.
 #
 # The plan is bounded at thirty minutes by one interrupt, on which Terraform
-# stops and releases the state's lease, and killed five minutes after that.
+# stops and releases any lease it holds, and killed five minutes after that.
 # `--foreground` keeps it to one: without it GNU `timeout` signals the child
 # and then its whole group, and a second interrupt makes Terraform exit at once,
 # leaving the lease held.
 set -eu
 
+refuse() {
+  echo "plan.sh: $*" >&2
+  exit 1
+}
+
+case ${MODE:-} in
+  apply) lock=-lock-timeout=5m ;;
+  plan) lock=-lock=false ;;
+  *) refuse "MODE '${MODE:-}' is neither plan nor apply" ;;
+esac
+case ${ROOT:-} in
+  infra/ | infra/.* | infra/*/*) refuse "ROOT '$ROOT' is not infra/<one directory>" ;;
+  infra/*) ;;
+  *) refuse "ROOT '${ROOT:-}' is not infra/<one directory>" ;;
+esac
+
 . "$(dirname "$0")/environment.sh"
 
-cd "$SOURCE_DIR/infra/azure"
+cd "$SOURCE_DIR/$ROOT"
 terraform init -input=false -lockfile=readonly -backend-config=environments/production.backend.hcl
 
 status=0
 timeout --foreground --signal=INT --kill-after=5m 30m \
-  terraform plan -input=false -lock-timeout=5m -detailed-exitcode \
+  terraform plan -input=false "$lock" -detailed-exitcode \
   -var-file=environments/production.tfvars -out="$WORK_DIR/production.tfplan" ||
   status=$?
 case $status in

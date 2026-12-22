@@ -23,14 +23,14 @@
 # host address, 169.254.169.254 and 168.63.129.16, through which a pod would
 # act as its node. Nothing may reach a pod here.
 #
-# `build-trigger` STARTS A PLAN HERE, and is granted what run-trigger.sh does
-# with runs: list, create and delete PipelineRuns, and nothing else. Here,
-# beside the namespace, and not in `build-system`, whose apply must not fail
-# for want of this layer's namespace. Every other binding anywhere grants no
-# more than a read here but Tekton's and the token minter's, each held to
-# what it writes (tests/aks-azure-apply.py): writing a run, the Task, the
-# Pipeline or `apply-scripts`, or a token for `azure-applier`, is acting as
-# the applier. What `create` creates is admission's (admission.yaml).
+# `build-trigger` STARTS A RUN HERE, and is granted what run-trigger.sh and
+# plan-trigger.sh do with runs: list, create and delete PipelineRuns, and
+# nothing else. Here, beside the namespace, and not in `build-system`, whose
+# apply must not fail for want of this layer's namespace. Every other binding
+# anywhere grants no more than a read here but Tekton's and the token minter's,
+# each held to what it writes (tests/aks-azure-apply.py): writing a run, the
+# Task, the Pipeline or `apply-scripts`, or a token for `azure-applier`, is
+# acting as the applier. What `create` creates is admission's (admission.yaml).
 ---
 apiVersion: v1
 kind: Namespace

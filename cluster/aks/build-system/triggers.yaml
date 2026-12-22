@@ -1,5 +1,6 @@
 # The triggers: each minute, which builds start in `chuggy-build`, and which
-# publishes of what they built start in `chuggy-publish`.
+# publishes of what they built start in `chuggy-publish`; and each night, a
+# plan of infra/azure in `chuggy-apply`.
 #
 # A NAMESPACE OF ITS OWN, `chuggy-triggers`, BECAUSE THE TRIGGERS ARE THE ONE
 # PART THAT READS THE API SERVER, as gtr's release-trigger.yaml argues for its
@@ -9,7 +10,8 @@
 #   and the Kustomization `azure-apply`, which a line waits for; and lists,
 #   creates and deletes runs in `chuggy-build`. It runs runs/build-triggers:
 #   gtr's trigger.sh for chuggy's release, run-trigger.sh for every other
-#   build and for the apply of infra/azure. Its grant on runs in `chuggy-apply`
+#   build and for the apply of infra/azure. The nightly CronJob `plan-trigger`
+#   runs as it too. Its grant on runs in `chuggy-apply`
 #   is the azure-apply layer's, beside that namespace, and so is the
 #   admission that holds a run there: a Role here would fail this layer's
 #   apply on a cluster without that namespace.
@@ -245,6 +247,84 @@ spec:
                 - { name: RUNS_NAMESPACE, value: chuggy-build }
                 - { name: RETRY_DELAY_SECONDS, value: "300" }
                 - { name: KEEP_RUNS, value: "10" }
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: runs, mountPath: /runs, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap:
+                name: trigger-scripts
+            - name: runs
+              configMap:
+                name: trigger-runs
+            - name: tmp
+              emptyDir: {}
+---
+# The night's plan-mode run of infra/azure (plan-trigger.sh), whose step
+# `record` sends what differs to the drift table (README.md, "Drift"). It is
+# `build-trigger`'s account that starts it, whose grants in `chuggy-apply` and
+# on `fabric-azure` are what the script does.
+#
+# AT 04:00 UTC, so that a run, capped at 3h30m, ends before AKS's Sunday
+# windows open at 09:00 (infra/azure/aks.tf), one started at the end of
+# `startingDeadlineSeconds` among them. It runs on Sundays too: a drain it does
+# meet costs one record, since a plan changes nothing.
+#
+# NO RETRY. A second pod could start a second run, and a night with no record is
+# what the alert on a silent check is for (infra/azure/drift.tf).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: plan-trigger
+  namespace: chuggy-triggers
+  labels: { app: plan-trigger }
+spec:
+  schedule: "0 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: plan-trigger }
+        spec:
+          serviceAccountName: build-trigger
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: trigger
+              image: alpine/k8s:1.33.1@sha256:7f8133af0dd210cb5b168f889c5bc77dd65ecc935f3e3cb72d1b98ff96bfed40
+              imagePullPolicy: IfNotPresent
+              command: [/bin/sh, /scripts/plan-trigger.sh]
+              env:
+                # kubectl keeps a discovery cache under it.
+                - { name: HOME, value: /tmp }
+                - { name: SOURCES_NAMESPACE, value: flux-system }
+                - { name: SOURCE, value: fabric-azure }
+                - { name: RUNS_NAMESPACE, value: chuggy-apply }
+                - { name: RUN_MANIFEST, value: /runs/apply-azure-run.yaml }
+                - { name: KEEP_RUNS, value: "7" }
               resources:
                 requests: { cpu: 25m, memory: 64Mi }
                 limits: { memory: 256Mi }
