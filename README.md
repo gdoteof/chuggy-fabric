@@ -3349,7 +3349,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:1e933def98f9d2be5c1de0530768c9c7bb8de748` by that tag and
+at `identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3362,13 +3362,18 @@ Vault](#secrets-from-the-key-vault)).
 
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
 lets through at `https://identity.chug.gy`, a tenant's machines
-(`cluster/aks/identity/route.yaml`), which the deployed image does not serve
-and answers 404. The door's pods and Traefik's are let in, on 8080, and a
-NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
+(`cluster/aks/identity/route.yaml`), which it adds, lists, rekeys and ends. It
+keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
+let in, on 8080, and a NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
 `/check`, `/healthz` and `/readyz`, on the same port, are reached by no
-route. Out, it reaches the resolver and Postgres on 5432
-outside the cluster's pod and service ranges, and nothing else.
-`tests/aks-identity.py` and `tests/aks-door.py` hold this.
+route. Out, it reaches the resolver, Postgres on 5432 outside the cluster's
+pod and service ranges, and Hydra's pods, on 4444 for the keys the door's
+token is verified by and on 4445, the admin port, for the machines' clients,
+and nothing else. The admin port authenticates nobody, and admits these pods
+by a policy AKS alone has, `cluster/aks/ory/identity-network-policy.yaml`.
+Each process holds at most twelve database connections, so a rollout, two
+pods and one more, holds at most thirty-six.
+`tests/aks-identity.py` and `tests/aks-door.py` hold who reaches what.
 
 An operator runs its commands in a running pod, as `identity_app_login`,
 with the pod's own configuration. Each prints its outcome as one line of

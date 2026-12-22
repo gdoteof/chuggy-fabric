@@ -5,7 +5,9 @@
 # nothing would report that as a failure.
 #
 # One policy and not three. Ingress only, and the same set of pods either way,
-# so there is one question here and one object to answer it.
+# so there is one question here and one object to answer it. AKS applies this
+# file too, and adds cluster/aks/ory/identity-network-policy.yaml, which admits
+# the identity service, a workload gtr does not run, to Hydra's admin port.
 #
 # NO EGRESS RULE. Naming Egress would mean enumerating DNS, PostgreSQL, the
 # edge, GitHub, which Kratos calls to sign a person in, and the access plane's
@@ -31,8 +33,8 @@
 # this, and nothing in this file would report it.
 #
 # The other two are bounded by who may exec in `ory`, which is nobody outside
-# the operator today. The chuggy API and the access plane are the callers
-# admitted from outside `ory`, so exec in the API's pod, or a pod made in
+# the operator today. The chuggy API and the access plane are the callers this
+# policy admits from outside `ory`, so exec in the API's pod, or a pod made in
 # `chuggy` with its labels, reaches hydra-admin and keto-write as well, and the
 # same done with the access plane's reaches keto-write and kratos-admin. Both
 # are `edit` in `chuggy`, which the paragraph on the stores below shows already

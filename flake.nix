@@ -217,7 +217,7 @@
 
         # Who may reach Hydra's and Kratos's admin ports, which register any
         # client and create any identity: `ory`, the API on Hydra's alone and
-        # the access plane on Kratos's alone.
+        # the access plane on Kratos's alone. On gtr; `aks-identity` holds AKS's.
         ory-admin = import ./tests/ory-admin.nix { inherit pkgs; };
 
         # Hydra's janitor against the server: its image, the ConfigMap whose
@@ -628,8 +628,9 @@
 
         # And the identity service: migrated as its database's owner, served
         # as its app login with nothing of the owner's, two replicas, the
-        # door's pods and Traefik's alone let in, and /v1/tenants alone
-        # routed.
+        # door's pods and Traefik's alone let in, /v1/tenants alone routed,
+        # configured as the door and Hydra are, and reaching Hydra's two ports;
+        # and whom each admin port in `ory` admits from outside it.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
         # And the door, Ory Oathkeeper, in front of https://next.chug.gy and

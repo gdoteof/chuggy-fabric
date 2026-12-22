@@ -28,7 +28,9 @@
 #
 # The pod network is bounded, but not here: ory-network-policy.yaml admits 4445
 # from the `ory` namespace and the chuggy API alone, and carries the argument
-# for what that does and does not cover. The two Services below are not part of
+# for what that does and does not cover. On AKS,
+# cluster/aks/ory/identity-network-policy.yaml admits the identity service's
+# pods as well. The two Services below are not part of
 # that mechanism -- `hydra-public` and `hydra-admin` are separate objects so
 # that an Ingress cannot name the admin port by fat-fingering a number.
 #
@@ -176,8 +178,9 @@ spec:
       port: 4444
       targetPort: public
 ---
-# Admin. In-cluster callers only -- the consent app and Kratos. See the header
-# for what does and does not bound that.
+# Admin. In-cluster callers only -- the consent app, Kratos, the chuggy API and,
+# on AKS, the identity service and the jobs in `ory` that declare a client and
+# publish the door's keys. See the header for what does and does not bound that.
 apiVersion: v1
 kind: Service
 metadata:
