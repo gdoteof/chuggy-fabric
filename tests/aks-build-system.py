@@ -57,6 +57,10 @@ EGRESS IS PLATFORM.YAML'S, ADAPTED. No NetworkPolicy of the layer's
 namespaces admits 169.254.0.0/16, where the node's metadata service hands any
 pod the node's identities, or 168.63.129.16, Azure's host endpoint.
 
+EVERY BUILD PULLS DOCKER HUB THROUGH THE MIRROR. Each step that starts
+BuildKit gives it buildkitd.toml from the scripts it mounts, whose one mirror
+of docker.io is mirror.gcr.io.
+
 THE TRIGGERS AND THE ADMITS RUN ON ONE CLUSTER AT A TIME. AKS's two triggers
 and two admits are suspended together, and every CronJob gtr's
 cluster/build-system renders runs, or the reverse: the cutover's switch stops
@@ -87,6 +91,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -375,6 +380,28 @@ for namespace in ACCOUNT:
             held = mounted & ({"registry"} | secret_volumes) - allowed
             if held:
                 refuse(f"step {step} of Task {namespace}/{name} runs code and mounts {sorted(held)}")
+
+# --- Every build pulls Docker Hub through the mirror ------------------------
+
+builders = 0
+for name, task in of("Task", BUILD).items():
+    configmaps = {v["name"]: v["configMap"].get("name") for v in task["spec"].get("volumes", []) if "configMap" in v}
+    for step in task["spec"]["steps"]:
+        flags = next((e.get("value", "") for e in step.get("env", []) if e["name"] == "BUILDKITD_FLAGS"), None)
+        if flags is None:
+            if "build-half.sh" in " ".join(step.get("command", [])):
+                refuse(f"step {step['name']} of Task {name} starts BuildKit with no BUILDKITD_FLAGS")
+            continue
+        builders += 1
+        if "--config /scripts/buildkitd.toml" not in flags:
+            refuse(f"step {step['name']} of Task {name} starts BuildKit with {flags!r}, and not with /scripts/buildkitd.toml")
+        scripts = next((configmaps.get(m["name"]) for m in step.get("volumeMounts", []) if m["mountPath"] == "/scripts"), None)
+        held = (of("ConfigMap", BUILD).get(scripts) or {}).get("data", {}).get("buildkitd.toml")
+        mirrors = tomllib.loads(held or "").get("registry", {}).get("docker.io", {}).get("mirrors")
+        if mirrors != ["mirror.gcr.io"]:
+            refuse(f"step {step['name']} of Task {name} has docker.io's mirrors as {mirrors}, not mirror.gcr.io")
+if not builders:
+    refuse("no step starts BuildKit")
 
 # --- Each key reaches no other step by another road -------------------------
 

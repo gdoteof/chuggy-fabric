@@ -131,7 +131,7 @@ spec:
       command: [/bin/sh, /scripts/build-half.sh]
       env:
         - { name: XDG_RUNTIME_DIR, value: /home/user/.local/tmp }
-        - { name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox }
+        - { name: BUILDKITD_FLAGS, value: --oci-worker-no-process-sandbox --config /scripts/buildkitd.toml }
         # Where buildctl makes its client configuration directory. It holds
         # no credential: this step pushes nothing.
         - { name: DOCKER_CONFIG, value: /tmp/.docker }

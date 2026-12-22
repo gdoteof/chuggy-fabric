@@ -21,6 +21,9 @@ ONE PLATFORM, linux/arm64. The build script builds that platform alone, on
 aarch64 alone, and gives the Dockerfile no build argument; the push and the tag are of arm64; the run places its pod on
 the arm64 builder pool and tolerates its taint.
 
+DOCKER HUB THROUGH THE MIRROR. `build` gives BuildKit the shared
+buildkitd.toml, which the scripts it mounts hold.
+
 ITS OWN IDENTITY AND GRANT, AND NOTHING OF app.chug.gy. The login signs in to
 REGISTRY_LOGIN_SERVER, and the push and the tag write `chug/server` there and
 nothing else; `builder` is annotated with
@@ -165,6 +168,12 @@ if "--opt platform=linux/arm64" not in build or "amd64" in build or 'machine" = 
     refuse("build.sh does not build linux/arm64 alone, on aarch64 alone")
 if "build-arg:" in build:
     refuse("build.sh gives the Dockerfile a build argument")
+
+if "--config /scripts/buildkitd.toml" not in (env.get("build", {}).get("BUILDKITD_FLAGS") or ""):
+    refuse("build does not start BuildKit with /scripts/buildkitd.toml")
+shared = (ROOT / "cluster" / "aks" / "build-system" / "buildkitd.toml").read_text()
+if ((scripts or {}).get("data") or {}).get("buildkitd.toml") != shared:
+    refuse("chug-build-scripts does not hold the build system's buildkitd.toml")
 
 # --- the accounts -----------------------------------------------------------
 

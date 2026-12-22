@@ -168,6 +168,7 @@ configMapGenerator:
       - ../../build-system/report.sh
       - acr-login.sh
       - build-half.sh
+      - buildkitd.toml
       - image.sh
       - handoff.sh
     options:

@@ -26,6 +26,7 @@ configMapGenerator:
       - ../../build-system/fetch.sh
       - ../build-system/acr-login.sh
       - ../build-system/image.sh
+      - ../build-system/buildkitd.toml
       - build.sh
       - tag.sh
     options:
