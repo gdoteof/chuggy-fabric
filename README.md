@@ -3297,9 +3297,10 @@ pod, which touches neither the server nor the bucket, and checks it:
   is working;
 - it decrypts with the key sent in, and age refuses a copy with a byte
   changed after encryption; this says nothing of who encrypted it;
-- the roles restore, and then each database, with its owners and grants, in
-  one transaction that stops at the first error, less Azure's own extensions
-  `azure` and `pgaadauth`, which Azure installs in `postgres` and a server
+- the roles restore with every membership the copy grants, and its options,
+  and then each database, with its owners and grants, in one transaction
+  that stops at the first error, less Azure's own extensions `azure` and
+  `pgaadauth`, which Azure installs in `postgres` and a server
   elsewhere does not have: the rehearsal names them as it leaves them out,
   and nothing of chuggy's or Ory's uses them;
 - every table the copy carries data for is there, and the copy holds at
@@ -3353,9 +3354,14 @@ since the credential could have planted one:
    lost one: the roles and databases are chuggy's, Ory's and SpiceDB's, and the newest
    tickets and users are the ones last seen. A copy that disagrees is set
    aside, and the one received before it taken through these steps instead.
-4. Load the roles with `psql --file globals.sql`. Then, for each name in
-   `databases`, run `createdb <name>` (not for `postgres`, which every server
-   has) and `pg_restore --dbname <name> <name>.dump`. On a server outside
+4. Load the roles with `psql --file globals.sql`, as the new server's
+   administrator. It prints each refusal and goes on past it; outside Azure,
+   the tablespace at `/mnt/pg_tmp`, a directory only Azure's server has, is
+   one. Then list the role grants the copy holds that the new server lacks,
+   line by line and with their grantors, as the rehearsal compares them:
+   `grep -E '^GRANT ("([^"]|"")+"|[a-z_][a-z0-9_$]*) TO ' globals.sql | grep -vxFf <(pg_dumpall --globals-only --no-role-passwords | grep -E '^GRANT ("([^"]|"")+"|[a-z_][a-z0-9_$]*) TO ')`.
+   Grant each by hand before going on. Then, for each name in `databases`, run `createdb <name>` (not
+   for `postgres`, which every server has) and `pg_restore --dbname <name> <name>.dump`. On a server outside
    Azure, leave Azure's extensions out of `postgres` as the rehearsal does:
    `pg_restore --list postgres.dump | grep -Ev ' (EXTENSION -|COMMENT - EXTENSION) (azure|pgaadauth) ' >postgres.list`,
    then restore it with `--use-list postgres.list`.

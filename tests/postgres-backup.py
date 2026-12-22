@@ -39,7 +39,11 @@ security with policies for two other roles, and rows. `postgres` holds
 extensions named as Azure's own are, `azure` and `pgaadauth`, from
 $SOURCE_POSTGRES, the source server's binaries, which also have a third,
 `not_azure`; the scratch server the restore starts is the PostgreSQL on PATH,
-which has none of them.
+which has none of them. `admin`, a CREATEROLE login and no superuser, makes
+`chug_owner` and grants it to itself `WITH INHERIT FALSE, SET TRUE`, as
+production's administrator does each owner, so the source holds a grant with
+two grantors: the bootstrap superuser's, with ADMIN OPTION, made as the role
+was, and `admin`'s own. Every rehearsal restores both.
 
 THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID
@@ -82,6 +86,13 @@ THE CASES:
   a time to come fails it at the restore as well, when the download lets it by;
 - an extension the scratch server lacks that is not one of Azure's two fails
   the rehearsal, naming it;
+- a copy whose every membership is granted by a role it creates that is no
+  superuser and holds no ADMIN option, as Azure's superuser is on the scratch
+  server, restores with every membership, and the rehearsal holds; one
+  granting a role it never creates fails the rehearsal, naming the
+  membership. Each is the backup's copy decrypted with the suite's key, its
+  globals.sql changed, sealed again to the suite's recipient and put as the
+  newest;
 - a report the Logs Ingestion API answers 503, and then drops the connection
   on without an answer, is sent a third time and the run holds; one it
   refuses with 403 fails the run.
@@ -416,9 +427,16 @@ def start_server():
         GRANT pg_read_all_data TO {BACKUP};
         CREATE ROLE chuggy_owner;
         CREATE ROLE chuggy_api;
+        CREATE ROLE chuggy_api_login LOGIN;
+        GRANT chuggy_api TO chuggy_api_login;
         CREATE ROLE chuggy_scheduler;
         CREATE ROLE chuggy_finalizer;
         CREATE ROLE kratos;
+        CREATE ROLE admin LOGIN CREATEROLE NOSUPERUSER;
+        SET ROLE admin;
+        CREATE ROLE chug_owner;
+        GRANT chug_owner TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
+        RESET ROLE;
         CREATE DATABASE chuggy OWNER chuggy_owner;
         CREATE DATABASE kratos OWNER kratos;
         CREATE DATABASE azure_sys;
@@ -540,6 +558,30 @@ def table_of_contents(sealed, identity, database):
                               capture_output=True, text=True, check=True).stdout
     finally:
         path.unlink()
+
+
+def resealed(sealed, identity, recipient, change):
+    """The sealed copy with its globals.sql passed through `change`, sealed
+    again to `recipient`."""
+    tar = subprocess.run(["age", "--decrypt", "--identity", str(identity)],
+                         input=sealed, capture_output=True, check=True).stdout
+    changed = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(tar)) as source, tarfile.open(fileobj=changed, mode="w") as target:
+        for member in source.getmembers():
+            data = source.extractfile(member).read() if member.isfile() else None
+            if member.name == "./globals.sql":
+                data = change(data.decode()).encode()
+                member.size = len(data)
+            target.addfile(member, None if data is None else io.BytesIO(data))
+    return subprocess.run(["age", "--encrypt", "--recipient", recipient],
+                          input=changed.getvalue(), capture_output=True, check=True).stdout
+
+
+def replaced(text, pattern, replacement, at_least=1):
+    changed, count = re.subn(pattern, replacement, text, flags=re.M)
+    if count < at_least:
+        refuse(f"globals.sql has {count} lines matching {pattern!r}, not at least {at_least}:\n{text}")
+    return changed
 
 
 # --------------------------------------------------------------- Azure -----
@@ -933,6 +975,34 @@ def cases(endpoint):
         report(case, f"a newest copy three days old was not refused:\n{output}")
     bucket("deletefile", at(old))
     put(copy, sealed, taken)
+
+    # As production's copy does: every membership granted by a role the copy
+    # creates that is no superuser and holds no ADMIN option on what it
+    # grants, as Azure's superuser is on the scratch server.
+    def without_standing(text):
+        text = replaced(text, r"^(--\n-- Roles\n--\n)$",
+                        "\\1\nCREATE ROLE azure_superuser;\nALTER ROLE azure_superuser WITH NOSUPERUSER INHERIT "
+                        "NOCREATEROLE NOCREATEDB NOLOGIN NOREPLICATION NOBYPASSRLS;")
+        return replaced(text, rf"^(GRANT .* GRANTED BY ){BOOTSTRAP};$", r"\1azure_superuser;", at_least=2)
+
+    def granting_no_role(text):
+        return replaced(text, r"^(--\n-- PostgreSQL database cluster dump complete)$",
+                        "GRANT not_a_role TO chuggy_api;\n\n\\1")
+
+    for case, change in (
+        ("memberships granted without standing", without_standing),
+        ("a membership in no role", granting_no_role),
+    ):
+        when = time.time()
+        planted = stamped(when)
+        put(planted, resealed(sealed, identity, recipient, change), when)
+        ok, output, _ = run_pod(case, "postgres-restore", identity=identity)
+        if change is without_standing and (not ok or "and held" not in output):
+            report(case, f"memberships granted by a role without standing here were not restored:\n{output}")
+        if change is granting_no_role and (
+                ok or "membership GRANT not_a_role TO chuggy_api; is not restored" not in output):
+            report(case, f"a membership of a role the copy never creates did not fail the rehearsal:\n{output}")
+        bucket("deletefile", at(planted))
 
     # Each a run of its own, a second later than the last, so its copy is
     # named for a second of its own.
