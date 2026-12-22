@@ -107,6 +107,10 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
 # anywhere in the URI would let a real write carry it in another parameter
 # and go unaudited.
 #
+# The parameters around `dryRun` are counted because the API server reads a
+# query of more than 10,000 as empty: padded past that, a patch is persisted
+# while its URI still says `dryRun=All`. Flux sends three.
+#
 # A transformation takes only the operators Azure lists for one, and `not()`
 # is not among them, so each kind is a case that is false.
 #
@@ -133,7 +137,7 @@ resource "azurerm_monitor_data_collection_rule" "workspace" {
     transform_kql = <<-KQL
       source
       | where case(
-          Verb == "patch", iif(RequestUri matches regex @"^[^?]*\?(.*&)?dryRun=All(&|$)", false, true),
+          Verb == "patch", iif(RequestUri matches regex @"^[^?]*\?([^&]*&){0,20}dryRun=All(&[^&]*){0,20}$", false, true),
           Verb == "update", iif(RequestUri matches regex @"^/apis/coordination\.k8s\.io/v1/namespaces/[^/]+/leases/[^/?]+(\?|$)", false, true),
           true)
     KQL

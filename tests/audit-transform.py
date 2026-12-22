@@ -7,8 +7,9 @@ infra/azure/monitoring.tf's transformation decides which rows of
 AKSAuditAdmin are never stored. Its KQL is held to one shape, two patterns
 each under its verb, and the patterns are run here over sample rows: a dry-run
 patch and a lease's update are dropped. A write that only carries their text
-in another parameter is kept, and so is any other verb's `dryRun=All`, which
-the API server does not always honour. It does not run KQL.
+in another parameter is kept. So is a `dryRun=All` the API server may not
+honour: any other verb's, and one in a query padded past the parameters it
+reads. It does not run KQL.
 """
 
 import re
@@ -25,9 +26,13 @@ SHAPE = re.compile(
 LEASE = "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/cilium"
 SECRET = "/api/v1/namespaces/chuggy/secrets/key"
 
+# Enough parameters that the API server reads the whole query as empty.
+PADDING = "&" * 10000
+
 DROPPED = [
     ("patch", "/apis/scheduling.k8s.io/v1/priorityclasses/chuggy-logs"
               "?dryRun=All&fieldManager=kustomize-controller&force=true"),
+    ("patch", SECRET + "?dryRun=All"),
     ("patch", SECRET + "?fieldManager=x&dryRun=All"),
     ("update", LEASE),
     ("update", LEASE + "?timeout=5s"),
@@ -47,6 +52,9 @@ KEPT = [
     ("patch", SECRET + "?fieldManager=dryRun=All"),
     ("patch", SECRET + "?fieldManager=x?dryRun=All"),
     ("patch", SECRET + "?fieldManager=x%26dryRun=All"),
+    ("patch", SECRET + "?" + PADDING + "dryRun=All"),
+    ("patch", SECRET + "?dryRun=All" + PADDING),
+    ("patch", SECRET + "?" + PADDING + "dryRun=All" + PADDING),
     ("patch", SECRET + "?dryRun=Allx"),
     ("patch", SECRET + "?dryrun=all"),
     ("patch", SECRET + "?xdryRun=All"),
@@ -75,8 +83,8 @@ def main(root):
         pattern = {"patch": dry_run, "update": lease}.get(verb)
         return bool(pattern and pattern.search(uri))
 
-    return [f"kept, and should be dropped: {row}" for row in DROPPED if not dropped(*row)] + [
-        f"dropped, and should be kept: {row}" for row in KEPT if dropped(*row)]
+    return [f"kept, and should be dropped: {row!s:.200}" for row in DROPPED if not dropped(*row)] + [
+        f"dropped, and should be kept: {row!s:.200}" for row in KEPT if dropped(*row)]
 
 
 if __name__ == "__main__":
