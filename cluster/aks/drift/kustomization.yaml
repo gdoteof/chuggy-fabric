@@ -1,0 +1,29 @@
+# What the `drift` layer applies: the namespace the nightly plan of
+# infra/cloudflare stands in and who it is there (platform.yaml), and the
+# CronJob that plans and records what differs (plan.yaml).
+#
+# THE SCRIPTS ARE THE APPLIER'S AS THEY ARE. fetch.sh and the four from
+# ../azure-apply are the files a run of infra/azure runs, carried and not
+# copied, so the two drift checks cannot plan or count differently. head.sh and
+# readers.py are this layer's own: which commit is planned, and the Cloudflare
+# tokens it is planned with. apply.sh is not carried: nothing here applies.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform.yaml
+  - plan.yaml
+
+configMapGenerator:
+  - name: drift-scripts
+    namespace: drift
+    files:
+      - ../../build-system/fetch.sh
+      - head.sh
+      - readers.py
+      - ../azure-apply/fetch-terraform.py
+      - ../azure-apply/environment.sh
+      - ../azure-apply/plan.sh
+      - ../azure-apply/record.py
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

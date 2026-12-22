@@ -1451,7 +1451,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/platform/           Traefik, the disk classes and the
                                     priority classes
     cluster/aks/tunnel/             cloudflared
-    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI
+    cluster/aks/ory/                gtr's Hydra, Kratos, Keto and UI, and
+                                    the chug CLI's client at Hydra
     cluster/aks/postgres-setup/     the Jobs making databases on the Azure
                                     Postgres, and nothing else
     cluster/aks/monitoring/         gtr's Prometheus, Grafana, Loki and
@@ -1468,6 +1469,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/azure-apply/        the run that plans and applies
                                     `infra/azure` after a merge, where it
                                     stands, its guard and its steps' scripts
+    cluster/aks/drift/              the nightly plan of `infra/cloudflare`
+                                    ([Drift](#drift))
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/registry-public/    the read-only registry front members'
@@ -2646,9 +2649,9 @@ account's zone, each a proxied CNAME to that account's tunnel, by its UUID,
 not its name (["Ingress"](#ingress) says why), and the script writes
 vteng.io alone (`cutover/README.md`, "Switch").
 
-**Hydra's clients** are made on this cluster's Hydra, whose database is new,
-by an operator, each secret going into the vault without being printed
-(the `vault` function is [Bootstrap](#bootstrap)'s):
+**Hydra's clients**, but `chug`, are made on this cluster's Hydra, whose
+database is new, by an operator, each secret going into the vault without
+being printed (the `vault` function is [Bootstrap](#bootstrap)'s):
 
     hydra() { kubectl -n ory exec -i deploy/hydra -c hydra -- hydra "$@" \
       --endpoint http://127.0.0.1:4445; }
@@ -2679,26 +2682,31 @@ by an operator, each secret going into the vault without being printed
       --scope offline_access \
       --audience https://mcp.chug.gy/mcp --audience https://app.chug.gy/api \
       --redirect-uri https://claude.ai/api/mcp/auth_callback
-    hydra create oauth2-client --id chug --name chug \
-      --token-endpoint-auth-method none \
-      --grant-type authorization_code,refresh_token --response-type code \
-      --scope openid,offline_access \
-      --audience https://chug.chug.gy/door \
-      --redirect-uri http://127.0.0.1
 
-`chug` is the orchestrator's command line, signing in through the door. It is
-new on AKS, registered by hand on 2026-12-22, and gtr has no client of that
-id. Hydra lets a loopback redirect take any port. It has no `--skip-consent`,
-because any program on the person's computer can use a public client's id.
+`chug`, the orchestrator's command line signing in through the door, is
+declared and not made by hand: `cluster/aks/ory/chug-client.json` is the
+client, and an edit there is how it changes. The CronJob `hydra-client-chug`
+in `ory` puts it to Hydra's admin API every ten minutes, creating it where it
+is missing and replacing it whole, under the same id, where it exists. It is
+a CronJob because a client lives in Hydra's database: a Job that has finished
+does not run again when that database is made anew or restored without the
+client, and this puts it back. It calls the API and not the `hydra` command,
+whose `create` fails on a client that exists and whose `update` fails on one
+that does not. gtr has no client of that id. Hydra lets a loopback redirect
+take any port but matches its path exactly, so the redirect is
+`http://127.0.0.1/`, with its slash. It does not skip consent, because any
+program on the person's computer can use a public client's id.
+`tests/aks-hydra-client.py` holds every field.
 
 A machine's client is made with Hydra's admin API, `POST /admin/clients`, and
-not the command above, because `hydra create oauth2-client --file` ignores a
+not the command, because `hydra create oauth2-client --file` ignores a
 `client_id` in the file. Its `client_id` is the machine's id from the identity
 service, its grant is `client_credentials`, and it authenticates by
 `private_key_jwt` with ES256, registered with the machine's public key.
 
-Each of the others is gtr's client of the same id, argued in
-["Monitoring"](#monitoring) and the sections after it, with its hosts moved.
+Each of those made by the commands above is gtr's client of the same id,
+argued in ["Monitoring"](#monitoring) and the sections after it, with its
+hosts moved.
 Those are for a Hydra whose database is new. The cutover restores gtr's
 database instead, whose clients `cutover/hydra-clients.py` moves to chug.gy,
 and copies gtr's client secrets into the vault (`cutover/README.md`, "Data").
@@ -3338,10 +3346,10 @@ file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
 tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
 `/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`.
 
-The chug CLI signs in at Hydra as the public client `chug`, which the
-identity service's operators register, asking for the audience `https://chug.chug.gy/door`, and
-sends its access token as `Authorization: Bearer`. The door verifies it by the keys at
-hydra-public's `/.well-known/jwks.json`, RS256, from `https://auth.chug.gy`,
+The chug CLI signs in at Hydra as the public client `chug`, declared in
+`cluster/aks/ory/chug-client.json`, asking for the audience
+`https://chug.chug.gy/door`, and sends its access token as
+`Authorization: Bearer`. The door verifies it by the keys at hydra-public's `/.well-known/jwks.json`, RS256, from `https://auth.chug.gy`,
 for `https://chug.chug.gy/door`, and unexpired; an ID token, another
 client's, one expired, and the door's own sent back, whose audience is the
 product's, are 401. Hydra grants that audience to a client registered for
@@ -3882,6 +3890,37 @@ planned; `Commit`, the fabric commit it read; and `Differences`, how many
 resources and outputs differ, 0 for nothing to change. It sends it through the
 data collection rule `DRIFT_RULE_ID` (`infra/azure/drift.tf`). A plan's
 contents and values never leave the run.
+
+**`infra/cloudflare`'s is the layer `drift`** (`cluster/aks/drift/`): the
+CronJob `cloudflare-plan`, at 04:30 UTC, which runs the applier's own scripts,
+so the two checks cannot plan or count differently. It signs in to Azure as
+`cloudflare-planner`, which the account layer lets read the two states the plan
+reads, the Key Vault's secrets `infra/cloudflare` writes and the egress address,
+and send by the drift rule. It signs in to Cloudflare as the readers
+(`infra/cloudflare/README.md`, "The readers"), read from the Key Vault into the
+plan's environment, and never as an administrator or `terraform-chug-gy-dns`.
+
+What it reads holds writers. The state and those secrets hold every token
+`infra/cloudflare` makes, and two are admitted from the cluster's egress
+address: the backup's, which writes the backup bucket's objects, and the
+Hosting API's, which writes Workers, D1, KV, Queues and R2. So whatever runs as
+`cloudflare-planner` can write what those do. Whoever may create a pod, a Job
+or a token in `drift` can: the cluster's administrators, Flux and Tekton's
+controller, each of which reads those Secrets already
+(`cluster/aks/drift/platform.yaml`).
+
+An operator reads a night's run, or starts one, and deletes the one started
+once it is read:
+
+    kubectl -n drift get jobs
+    kubectl -n drift logs job/<job> -c plan
+    kubectl -n drift logs job/<job> -c record
+    kubectl -n drift create job --from=cronjob/cloudflare-plan cloudflare-plan-manual
+    kubectl -n drift delete job cloudflare-plan-manual
+
+**A further check is one more step of that run**, after `record`, as
+`cluster/aks/drift/plan.yaml`'s header says. It sends a record of its own under
+its own `Check`, and the same alerts read it.
 
 **The alert path is Azure Monitor's.** `chuggy-production-drift` mails the
 operators when a record has differences, naming the check and how many

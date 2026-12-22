@@ -567,6 +567,11 @@
         # only DNS and HTTPS, and the source a trigger will read.
         aks-azure-apply = import ./tests/aks-azure-apply.nix { inherit pkgs; };
 
+        # And the layer the nightly plan of infra/cloudflare stands in: one
+        # identity granted nothing in the cluster, one CronJob that plans as
+        # the readers and records what differs, and its two scripts, run.
+        aks-drift = import ./tests/aks-drift.nix { inherit pkgs; };
+
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
@@ -627,6 +632,11 @@
         # Hydra, its pods reaching Hydra, Kratos and the identity service
         # alone, and that host served by no Ingress that does not ask it.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
+
+        # And the chug CLI's client at Hydra: every field as declared, put by
+        # a CronJob to Hydra's admin port, which admits it, its script run
+        # against a stand-in Hydra.
+        aks-hydra-client = import ./tests/aks-hydra-client.nix { inherit pkgs; };
 
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories
