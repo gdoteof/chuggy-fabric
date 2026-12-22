@@ -5,8 +5,8 @@ and docker.
     backup-bucket.py <repository root> <bash> <work directory>
 
 The script is run from the tree under the given bash, with stand-ins for
-`curl`, `az`, `docker` and the container's `rclone`, written with this Python
-as their interpreter and first on PATH. They share one state: two accounts,
+`curl`, `az`, `docker`, `sleep` and the container's `rclone`, written with
+this Python as their interpreter and first on PATH. They share one state: two accounts,
 Chuggy (whose administrator sees a third account as well, so it is found by
 `account_name`) and the company's, each with its tokens, permission groups,
 buckets and objects.
@@ -22,9 +22,11 @@ refuses an image other than backup.yaml's rclone or a network other than
 the host's. THE FAKE RCLONE refuses to run without `--bind 0.0.0.0`, signs
 each remote in with its access key ID and secret key, which must be a
 token's ID and the SHA-256 of its value with Item Read or Write on that
-bucket, and lists, copies with `--immutable` and checks the objects, keeping
-the source's MD5 as metadata as rclone does for a multipart upload, so that
-only `check --download` compares bytes.
+bucket, refusing each token with 401 Unauthorized for its first sign-ins
+(two unless a case says otherwise), and lists, copies with `--immutable` and
+checks the objects, keeping the source's MD5 as metadata as rclone does for a
+multipart upload, so that only `check --download` compares bytes. THE FAKE
+SLEEP is logged and returns at once.
 
 THE CASES, each from a fresh state:
 
@@ -35,12 +37,14 @@ THE CASES, each from a fresh state:
 - `make` refused, its token deleted: a lock read back with the prefix
   `postgres/older/`; a lifecycle read back one rule short; a location `WNAM`.
 - `copy`: Item Read on the Chuggy account's bucket and Item Write on the
-  company's, both deleted; `check --one-way --download`; every rclone in
-  backup.yaml's image with `--bind 0.0.0.0`; the new bucket's `postgres/`
-  the old one's objects, and nothing else.
+  company's, both deleted; the fake R2 refusing each token for its first two
+  sign-ins, as R2 does a new one, and `copy` waiting, with a `sleep`, until
+  both buckets list before it copies; `check --one-way --download`; every
+  rclone in backup.yaml's image with `--bind 0.0.0.0`; the new bucket's
+  `postgres/` the old one's objects, and nothing else.
 - `copy` refused, its tokens deleted: a copy whose bytes differ but whose
   size and MD5 metadata do not; an object added to the old bucket after the
-  check.
+  check; R2 never honouring the tokens, so nothing is copied.
 - A DELETE refused once: every token deleted, exit 0. Every DELETE of the
   first token refused: the second deleted, exit 1, the first named with its
   ID and `tidy`.
@@ -416,7 +420,12 @@ class Remote:
         account = state["accounts"].get(account_id)
         if account is None or endpoint != f"https://{account_id}.r2.cloudflarestorage.com":
             raise SystemExit(f"fake rclone: no account at {endpoint}")
-        tokens = [t for t in account["tokens"] if t["id"] == get("ACCESS_KEY_ID")]
+        key_id = get("ACCESS_KEY_ID") or ""
+        signins = state.setdefault("signins", {})
+        signins[key_id] = signins.get(key_id, 0) + 1
+        if signins[key_id] <= state["knobs"].get("r2_lag", 2):
+            raise SystemExit(f"fake rclone: {name}: 401 Unauthorized")
+        tokens = [t for t in account["tokens"] if t["id"] == key_id]
         resource = f"com.cloudflare.edge.r2.bucket.{account_id}_default_{self.bucket}"
         groups = ["g-item-write"] if write else ["g-item-read", "g-item-write"]
         if (not tokens or sha(tokens[0]["value"]) != get("SECRET_ACCESS_KEY")
@@ -500,6 +509,9 @@ with State() as state:
     elif PROGRAM == "docker":
         run = docker(state)
         code = 0
+    elif PROGRAM == "sleep":
+        state["log"].append({"program": "sleep", "argv": sys.argv[1:]})
+        code = 0
     elif PROGRAM == "rclone":
         try:
             rclone(state)
@@ -538,7 +550,7 @@ def fresh(name):
     bin_ = case / "bin"
     bin_.mkdir()
     text = FAKE.replace("#!PYTHON", f"#!{sys.executable} -I", 1)
-    for program in ("curl", "az", "docker", "rclone"):
+    for program in ("curl", "az", "docker", "rclone", "sleep"):
         (bin_ / program).write_text(text)
         (bin_ / program).chmod(0o755)
     (case / "runtime").mkdir(mode=0o700)
@@ -692,6 +704,18 @@ check(all(d[d.index("--entrypoint") + 2] == IMAGE for d in dockers if "--entrypo
 check(all(r[:2] == ["--bind", "0.0.0.0"] for r in rclones), "copy: an rclone without --bind 0.0.0.0")
 check(any("check" in r and "--one-way" in r and "--download" in r for r in rclones),
       "copy: no check --one-way --download")
+
+
+def first(predicate):
+    return next((i for i, e in enumerate(after["log"]) if e["program"] == "rclone" and predicate(e["argv"])),
+                len(after["log"]))
+
+
+first_copy = first(lambda r: "copy" in r)
+for remote in ("old:", "new:"):
+    check(first(lambda r: "lsf" in r and any(x.startswith(remote) for x in r)) < first_copy,
+          f"copy: no lsf of {remote} before the first copy")
+check(any(e["program"] == "sleep" for e in after["log"]), "copy: it did not wait")
 old = after["accounts"][CHUGGY]["buckets"][BUCKET]["objects"]
 new = after["accounts"][COMPANY]["buckets"].get(BUCKET, {}).get("objects", {})
 check({k: v["data"] for k, v in new.items()} == {k: v["data"] for k, v in old.items() if k.startswith("postgres/")},
@@ -712,6 +736,13 @@ def copy_case(name, knobs):
     state["knobs"] = knobs
     return run(case, state, "copy")
 
+
+done, after = copy_case("copy-r2-never", {"r2_lag": 1000})
+expect("copy-r2-never", done, 1)
+check(len(after["made"]) == 2 and not ours(after), "copy-r2-never: its tokens are not deleted")
+check(not any(e["program"] == "rclone" and "copy" in e["argv"] for e in after["log"]),
+      "copy-r2-never: it copied")
+check("R2 did not honour" in done.stderr, f"copy-r2-never: not refused for R2\n{done.stderr}")
 
 done, after = copy_case("delete-refused-once", {"refuse_delete_once": True})
 expect("delete-refused-once", done, 0)
