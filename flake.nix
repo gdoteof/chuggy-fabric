@@ -567,6 +567,11 @@
         # only DNS and HTTPS, and the source a trigger will read.
         aks-azure-apply = import ./tests/aks-azure-apply.nix { inherit pkgs; };
 
+        # And the layer the nightly plan of infra/cloudflare stands in: one
+        # identity granted nothing in the cluster, one CronJob that plans as
+        # the readers and records what differs, and its two scripts, run.
+        aks-drift = import ./tests/aks-drift.nix { inherit pkgs; };
+
         # The AKS cluster's Flux entry point under cluster/aks/: every layer
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };

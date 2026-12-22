@@ -23,6 +23,7 @@ resources:
   - chuggy-migrate.yaml
   - chuggy.yaml
   - door.yaml
+  - drift.yaml
   - external-secrets.yaml
   - github-app-token-minter.yaml
   - headlamp.yaml

@@ -1468,6 +1468,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/azure-apply/        the run that plans and applies
                                     `infra/azure` after a merge, where it
                                     stands, its guard and its steps' scripts
+    cluster/aks/drift/              the nightly plan of `infra/cloudflare`
+                                    ([Drift](#drift))
     cluster/aks/postgres-backup/    the daily copy of the Azure Postgres in
                                     R2, and its restore
     cluster/aks/registry-public/    the read-only registry front members'
@@ -3882,6 +3884,37 @@ planned; `Commit`, the fabric commit it read; and `Differences`, how many
 resources and outputs differ, 0 for nothing to change. It sends it through the
 data collection rule `DRIFT_RULE_ID` (`infra/azure/drift.tf`). A plan's
 contents and values never leave the run.
+
+**`infra/cloudflare`'s is the layer `drift`** (`cluster/aks/drift/`): the
+CronJob `cloudflare-plan`, at 04:30 UTC, which runs the applier's own scripts,
+so the two checks cannot plan or count differently. It signs in to Azure as
+`cloudflare-planner`, which the account layer lets read the two states the plan
+reads, the Key Vault's secrets `infra/cloudflare` writes and the egress address,
+and send by the drift rule. It signs in to Cloudflare as the readers
+(`infra/cloudflare/README.md`, "The readers"), read from the Key Vault into the
+plan's environment, and never as an administrator or `terraform-chug-gy-dns`.
+
+What it reads holds writers. The state and those secrets hold every token
+`infra/cloudflare` makes, and two are admitted from the cluster's egress
+address: the backup's, which writes the backup bucket's objects, and the
+Hosting API's, which writes Workers, D1, KV, Queues and R2. So whatever runs as
+`cloudflare-planner` can write what those do. Whoever may create a pod, a Job
+or a token in `drift` can: the cluster's administrators, Flux and Tekton's
+controller, each of which reads those Secrets already
+(`cluster/aks/drift/platform.yaml`).
+
+An operator reads a night's run, or starts one, and deletes the one started
+once it is read:
+
+    kubectl -n drift get jobs
+    kubectl -n drift logs job/<job> -c plan
+    kubectl -n drift logs job/<job> -c record
+    kubectl -n drift create job --from=cronjob/cloudflare-plan cloudflare-plan-manual
+    kubectl -n drift delete job cloudflare-plan-manual
+
+**A further check is one more step of that run**, after `record`, as
+`cluster/aks/drift/plan.yaml`'s header says. It sends a record of its own under
+its own `Check`, and the same alerts read it.
 
 **The alert path is Azure Monitor's.** `chuggy-production-drift` mails the
 operators when a record has differences, naming the check and how many

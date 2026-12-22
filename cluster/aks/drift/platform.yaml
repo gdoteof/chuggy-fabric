@@ -1,0 +1,108 @@
+# Where the nightly plan of infra/cloudflare stands, and who it is there: the
+# namespace `drift`, and in it `cloudflare-planner`, the one identity a pod
+# there signs in to Azure as.
+#
+# WHAT THE IDENTITY REACHES is the account layer's to grant
+# (chuggy-ai/chuggy-azure), which federates it with
+# `system:serviceaccount:drift:cloudflare-planner`; nothing here can widen it.
+# It reads two blobs, the states `chuggy.tfstate` and
+# `fabric/cloudflare/production.tfstate`; it is Reader on the Key Vault and the
+# egress address; it reads the values of the six vault secrets
+# infra/cloudflare writes; and it sends records by the drift rule. It writes
+# nothing in Azure but those records.
+#
+# WHAT IT READS HOLDS WRITERS. That state and those secrets hold the value of
+# every token infra/cloudflare makes, and two of the tokens are admitted from
+# the egress address a pod here leaves by: `postgres_backups`, which writes the
+# backup bucket's objects (infra/cloudflare/postgres-backup.tf), and
+# `hosting_api`, which writes Workers scripts, D1, Workers KV, Queues and R2
+# storage (infra/cloudflare/hosting-api.tf). So whatever runs as
+# `cloudflare-planner` can write what those two write, though the plan itself
+# signs in to Cloudflare with the readers alone (plan.yaml). `cutover` and
+# `claude_sessions` are admitted from the operators' addresses alone, and the
+# tokens made elsewhere and imported have no value in the state.
+#
+# WHO MAY RUN AS IT is whoever may create a pod, a Job or a token here. No Role
+# or binding is in this namespace and none anywhere has a subject here
+# (tests/aks-drift.py), and no ClusterRoleBinding a layer renders grants a
+# write but those tests/aks-azure-apply.py admits. That leaves the cluster's
+# administrators, Flux and Tekton's controller, each of which reads the Secrets
+# those two tokens are in already.
+#
+# NEITHER ACCOUNT MOUNTS AN API TOKEN, and no pod here asks for one.
+#
+# WHERE A POD MAY GO is where the applier's may (../azure-apply/platform.yaml):
+# the cluster's DNS, and HTTPS at every public address, which is Entra, Azure
+# Resource Manager, the states' storage account, the ingestion endpoint,
+# HashiCorp's releases and registry, GitHub and Cloudflare; and HTTPS at the
+# private addresses outside the pod and service ranges, where the Key Vault's
+# private endpoint is. Never the instance metadata service or Azure's host
+# address, through which a pod would act as its node. Nothing may reach a pod
+# here.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: drift
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloudflare-planner
+  namespace: drift
+  annotations:
+    azure.workload.identity/client-id: "${CLOUDFLARE_PLANNER_CLIENT_ID}"
+    # As `azure-applier`'s, and for its reason (../azure-apply/platform.yaml):
+    # Terraform reads the token's file once in each process, so a token near
+    # its end when a process starts would fail it part-way.
+    azure.workload.identity/service-account-token-expiration: "86400"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: drift
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: drift
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: plan-egress
+  namespace: drift
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: batch.kubernetes.io/job-name, operator: Exists }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
