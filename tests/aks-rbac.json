@@ -8766,6 +8766,26 @@
       "kind": "RoleBinding",
       "metadata": {
         "name": "traefik-reads-secrets",
+        "namespace": "chug"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "traefik-reads-secrets"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "traefik",
+          "namespace": "kube-system"
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "traefik-reads-secrets",
         "namespace": "headlamp"
       },
       "roleRef": {

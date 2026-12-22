@@ -42,11 +42,17 @@ locals {
     # source (cluster/aks/chug-build/), through External Secrets
     # (cluster/aks/secrets/chug.yaml). The server never reads it.
     "chug-source-identity",
+    # The server's whole configuration, its server.json, as text: it holds the
+    # web client's secret inline and the tenant's identifiers, which this
+    # public repository does not. External Secrets copies it into the Secret
+    # the server mounts as a file (cluster/aks/secrets/chug.yaml), so the
+    # server does not read it from the vault.
+    "chug-server-config",
   ])
 
   # What the server reads by workload identity, as its configuration names
   # them (its `secrets` of kind AzureKeyVault), and no other.
-  chug_reads = setsubtract(local.chug_secrets, ["cloudflare-token-company-dns", "chug-source-identity"])
+  chug_reads = setsubtract(local.chug_secrets, ["cloudflare-token-company-dns", "chug-source-identity", "chug-server-config"])
 }
 
 # The identity the server signs in as, federated with the service account
@@ -97,10 +103,10 @@ resource "azurerm_role_assignment" "chug" {
   principal_type       = "ServicePrincipal"
 }
 
-# External Secrets reads two of these and no other, each by its own
+# External Secrets reads three of these and no other, each by its own
 # assignment: the database password, for the Job in `postgres-setup` that
-# gives it to the role, and the build's deploy key, for the fetch in
-# `chug-build`.
+# gives it to the role; the build's deploy key, for the fetch in
+# `chug-build`; and the server's configuration, for the server in `chug`.
 resource "azurerm_role_assignment" "external_secrets_chug" {
   scope                = azapi_resource.chug_secret["chug-database-password"].id
   role_definition_name = "Key Vault Secrets User"
@@ -110,6 +116,13 @@ resource "azurerm_role_assignment" "external_secrets_chug" {
 
 resource "azurerm_role_assignment" "external_secrets_chug_source" {
   scope                = azapi_resource.chug_secret["chug-source-identity"].id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "external_secrets_chug_server_config" {
+  scope                = azapi_resource.chug_secret["chug-server-config"].id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload["external-secrets"].principal_id
   principal_type       = "ServicePrincipal"

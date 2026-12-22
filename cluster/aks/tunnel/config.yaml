@@ -75,6 +75,11 @@ ingress:
     service: http://traefik.kube-system.svc.cluster.local:80
   - hostname: sirdocalot.chug.gy
     service: http://traefik.kube-system.svc.cluster.local:80
+  # the orchestrator, chuggy-ai/chuggy's server, the `chug` app (../chug/),
+  # which the company account's DNS routes to its tunnel
+  # (infra/cloudflare/chug.tf).
+  - hostname: chug.chug.gy
+    service: http://traefik.kube-system.svc.cluster.local:80
   # gtr's names, at the switch.
   - hostname: chuggy-pool.vteng.io
     service: http://traefik.kube-system.svc.cluster.local:80

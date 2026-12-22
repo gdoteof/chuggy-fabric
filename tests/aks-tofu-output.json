@@ -14,6 +14,11 @@
     "type": "string",
     "value": "66666666-6666-6666-6666-666666666666"
   },
+  "chug_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "77777777-7777-7777-7777-777777777777"
+  },
   "cluster_name": {
     "sensitive": false,
     "type": "string",

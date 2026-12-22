@@ -78,6 +78,10 @@
         "sensitive": false,
         "value": "value-of-chug_builder_client_id"
       },
+      "chug_client_id": {
+        "sensitive": false,
+        "value": "value-of-chug_client_id"
+      },
       "drift_rule_id": {
         "sensitive": false,
         "value": "value-of-drift_rule_id"
