@@ -52,11 +52,12 @@ its hour:
       --name cloudflare-token-company-dns --query value --output tsv) \
       terraform apply -replace=cloudflare_account_token.postgres_backups \
       -var-file=environments/production.tfvars
-    kubectl --context chuggy-production annotate --overwrite \
-      clusterexternalsecret postgres-backup-r2 force-sync="$(date +%s)"
+    kubectl --context chuggy-production -n postgres-backup annotate --overwrite \
+      externalsecret postgres-backup-r2 force-sync="$(date +%s)"
 
-The annotation goes on the ClusterExternalSecret, which copies it to the
-ExternalSecret it makes; one put on the ExternalSecret itself is removed. The
+The annotation goes on the ExternalSecret, the one the ClusterExternalSecret
+makes in `postgres-backup`: it refreshes at once, and the annotation is then
+removed from it. One put on the ClusterExternalSecret is not copied to it. The
 context is the one `az aks get-credentials` names for the AKS cluster
 (infra/azure/README.md), so that the command reaches no other cluster.
 
