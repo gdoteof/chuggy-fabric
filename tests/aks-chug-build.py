@@ -18,7 +18,7 @@ and its `skip-containers` names exactly `fetch` and `build`, which mount
 neither `registry` nor any Secret but the key above.
 
 ONE PLATFORM, linux/arm64. The build script builds that platform alone, on
-aarch64 alone; the push and the tag are of arm64; the run places its pod on
+aarch64 alone, and gives the Dockerfile no build argument; the push and the tag are of arm64; the run places its pod on
 the arm64 builder pool and tolerates its taint.
 
 ITS OWN IDENTITY AND GRANT, AND NOTHING OF app.chug.gy. The login signs in to
