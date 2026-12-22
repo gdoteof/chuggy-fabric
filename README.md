@@ -2635,8 +2635,9 @@ names and paths the cutover keeps serving (`cutover/hosts.py`):
 | `oidc.chug.gy` | the job identity issuer's two documents, the worker plane's ([The job identity issuer](#the-job-identity-issuer)) | none |
 
 The API's audience is `https://app.chug.gy/api` and the tool server's
-`https://mcp.chug.gy/mcp`. Kratos's session cookie is on `chug.gy`, and its
-return URLs and CORS, and Hydra's, admit `app.chug.gy`. Ory's files are gtr's;
+`https://mcp.chug.gy/mcp`. Kratos's session cookie is on `chug.gy`. Its
+return URLs and CORS admit `app.chug.gy` and `next.chug.gy`, so a page at either
+can end the session; Hydra's CORS admits `app.chug.gy` alone. Ory's files are gtr's;
 the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 `aks-entry-point` holds every value naming a vteng.io host that gtr's
 `hydra.yaml` and `kratos.yaml` give, a URL or the passkey's relying party, to
