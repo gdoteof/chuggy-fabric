@@ -3315,16 +3315,30 @@ Traefik asks it of every request at that host, by the Middleware `door` in
 `chug.chug.gy` reaches without it. Nothing routes to the door itself, and
 nothing serves its proxy port.
 
-Every request but a file under `/files/` must carry a Kratos session
-cookie, which the door checks with Kratos by GET whatever the caller's
-method. It then asks the identity service whether that person may make that
-request of that tenant, from that origin, and passes on the claims the
-service answers with as a token, which the product is given in place of
-the cookie. Without a session, a browser is sent to sign in at
-https://id.chug.gy and is returned to https://next.chug.gy; anything else is
-401, a bearer token too. So a command-line sign-in and a runner's token are
-not served through `next.chug.gy` yet, and use `chug.chug.gy`. A refusal is
-403; a URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
+Every request must carry a Hydra access token or a Kratos session cookie,
+but these, which the door lets through asking no one: GET and HEAD of a
+file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
+tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
+`/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`.
+
+The chug CLI signs in at Hydra as the public client `chug`, which the
+identity service's operators register, asking for the audience `https://chug.chug.gy/door`, and
+sends its access token as `Authorization: Bearer`. The door verifies it by the keys at
+hydra-public's `/.well-known/jwks.json`, RS256, from `https://auth.chug.gy`,
+for `https://chug.chug.gy/door`, and unexpired; an ID token, another
+client's, one expired, and the door's own sent back, whose audience is the
+product's, are 401. Hydra grants that audience to a client registered for
+it alone, so which clients reach the door is which clients are registered
+with it. A browser's cookie the door checks with Kratos by GET whatever the
+caller's method. Either way the person is the token's or the session's
+subject, Kratos's identity id, and the door asks the identity service
+whether that person may make that request of that tenant, from that origin,
+and passes on the claims the service answers with as a token, which the
+product is given in place of the client's. Without either, a browser is
+sent to sign in at https://id.chug.gy and is returned to
+https://next.chug.gy; anything else is 401. A runner's token is not served
+through `next.chug.gy` yet, and uses `chug.chug.gy`. A refusal is 403; a
+URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
 
 **What a product must check** of the token, on every request, before it
 reads a claim:

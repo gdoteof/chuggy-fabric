@@ -12,6 +12,7 @@ errors:
         when: [{error: [unauthorized], request: {header: {accept: [text/html]}}}]
 authenticators:
   noop: {enabled: true}
+  jwt: {enabled: true, config: {jwks_urls: ["http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json"], trusted_issuers: ["https://auth.chug.gy"], target_audience: ["https://chug.chug.gy/door"], allowed_algorithms: [RS256]}}
   cookie_session: {enabled: true, config: {check_session_url: "http://kratos-public.ory.svc.cluster.local:4433/sessions/whoami", only: [ory_kratos_session], preserve_path: true, force_method: GET, subject_from: identity.id, extra_from: "@this"}}
 authorizers:
   allow: {enabled: true}

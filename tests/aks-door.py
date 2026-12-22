@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Refuse a door, Ory Oathkeeper in front of https://next.chug.gy, that lets
-a request through without asking the identity service, signs with a key
+a request through without asking the identity service, takes a token
+that is not Hydra's access token for the door, signs with a key
 Hydra does not publish, lets a private key into `ory`, or is reached by
 anything but Traefik, read off what `kubectl kustomize` renders of every AKS
 layer, and then run: its rules in Oathkeeper, its public set's template in
@@ -37,28 +38,33 @@ reaches is tests/aks-chug.py's.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
 resolve `--config`, and its rules the same ConfigMap's file its
-`access_rules` names. Its authenticators are `noop` and `cookie_session`
-alone, its authorizers `allow` and `remote_json`, its mutators `noop` and
-`id_token`, and it has no hydrator: no bearer sign-in reaches through.
-`cookie_session` asks, by GET and only when `ory_kratos_session` came, a URL
+`access_rules` names. Its authenticators are `noop`, `jwt` and
+`cookie_session` alone, its authorizers `allow` and `remote_json`, its
+mutators `noop` and `id_token`, and it has no hydrator. `jwt` reads its keys
+at a URL that resolves to Hydra's public Service and takes RS256 tokens from
+https://auth.chug.gy for https://chug.chug.gy/door alone. `cookie_session` asks, by GET and only when `ory_kratos_session` came, a URL
 that resolves to Kratos's public Service in `ory`; `remote_json` asks one
 that resolves to the identity Service; each to the port its pods serve. The
 token's issuer is https://auth.chug.gy and it lives five minutes, signed
 with a key file that resolves to the Secret `door-keys`'s `jwks`. A sign-in
 the door starts returns to https://next.chug.gy, which Kratos allows.
 
-THE RULES. Three, `next-tenant`, `next-page` and `next-files`, each on
-next.chug.gy alone and either scheme. Each but `next-files` authenticates
-by `cookie_session` alone, asks `remote_json` and signs with `id_token` for
-the audience https://next.chug.gy; `next-files` answers GET and HEAD
-alone. RUN in Oathkeeper with stand-ins for Kratos and the identity service
-at the configured addresses, through a proxy, with the configuration as
-rendered but for the two files' paths and the two ports: every request at
-next.chug.gy but a file asks Kratos by GET with the session cookie and
-then the identity service, with the person, the tenant the URL names, the
-product, the method, the origin and whether a cookie came; a refusal there
-is 403; a browser without a session is sent to sign in and anything else
-without one is 401, a bearer token too; a file is let through asking no one;
+THE RULES. `next-tenant` and `next-page` authenticate by `jwt` and then
+`cookie_session`, ask `remote_json` and sign with `id_token` for the
+audience https://next.chug.gy. `next-files`, `next-file-upload`,
+`next-sign-in` and `next-client` are open: `noop`, `allow` and `noop`, by GET
+and HEAD alone but `next-file-upload`, by PUT alone. Each is on
+next.chug.gy alone and either scheme. RUN in Oathkeeper with stand-ins for
+Hydra's public keys, Kratos and the identity service at the configured
+addresses, through a proxy, with the configuration as rendered but for the
+two files' paths and the two ports: every request at next.chug.gy but an
+open one asks Kratos by GET with the session cookie, or takes Hydra's access
+token for the door, and then asks the identity service, with the person,
+the tenant the URL names, the product, the method, the origin and whether a
+cookie came; a refusal there is 403; a browser without either is sent to
+sign in and anything else is 401; an ID token, an expired token, another
+audience's, another issuer's, another key's and the door's own token sent
+back are 401 asking no one but Hydra for its keys; an open one is let through asking no one;
 every other host is 404; a client's own X-Chuggy-Claims and a path climbing
 out of /files/ change nothing; and the token is RS256, signed by the set's
 last key, which the published set carries, for https://next.chug.gy, from
@@ -82,7 +88,8 @@ is refused, 2, before anything is sent.
 
 THE NETWORK. A policy in `door` isolates every pod there both ways; it
 admits Traefik's pods in `kube-system` to the API port and nothing else, and
-lets out the resolver, Kratos's public port and the identity service's,
+lets out the resolver, Hydra's and Kratos's public ports and the identity
+service's,
 each as the pods the Service selects and the port it targets, and nothing
 else. The identity service admits the door's pods, by its policies, and no
 pod outside `door` nor one there without the door's labels; Kratos's public
@@ -93,7 +100,8 @@ it must pass, and over one broken copy of it, which it must refuse; each run
 is given a broken copy too.
 
 WHAT THIS CANNOT SEE: what Traefik sends the door and does with its answer;
-that the vault's set is what this assumes; Hydra itself, Kratos
+that the vault's set is what this assumes; that Hydra grants the door's
+audience to the `chug` client alone; Hydra itself, Kratos
 itself and the identity service itself; and what the CNI does with the
 policies, which only the cluster shows.
 """
@@ -129,7 +137,10 @@ KEYS_SECRET, KEYS_KEY, VAULT = "door-keys", "jwks", "door-keys-jwks"
 PUBLIC_SECRET, PUBLIC_KEY = "door-public-keys", "jwks.json"
 IMAGE = re.compile(r"oryd/oathkeeper:v26\.2\.0@sha256:[0-9a-f]{64}")
 PRODUCT, HOST, ISSUER = "https://next.chug.gy", "next.chug.gy", "https://auth.chug.gy"
-RULES = {"next-tenant", "next-page", "next-files"}
+DOOR_AUDIENCE = "https://chug.chug.gy/door"
+SIGNED = {"next-tenant", "next-page"}
+OPEN = {"next-files": ["GET", "HEAD"], "next-file-upload": ["PUT"], "next-sign-in": ["GET", "HEAD"], "next-client": ["GET", "HEAD"]}
+RULES = SIGNED | set(OPEN)
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
 PUBLIC_MEMBERS = {"kty", "kid", "use", "alg", "n", "e"}
 PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
@@ -576,7 +587,7 @@ def check_configuration(view):
     if dig(config, "access_rules", "matching_strategy") != "regexp":
         out.append("the rules are not matched as regular expressions, which they are written as")
     for kind, wanted in (
-        ("authenticators", {"noop", "cookie_session"}),
+        ("authenticators", {"noop", "jwt", "cookie_session"}),
         ("authorizers", {"allow", "remote_json"}),
         ("mutators", {"noop", "id_token"}),
     ):
@@ -593,6 +604,20 @@ def check_configuration(view):
             out.append(f"cookie_session asks {name(service)}, not Kratos's public Service")
     except Refused as error:
         out.append(f"cookie_session: {error}")
+    bearer = dig(config, "authenticators", "jwt", "config") or {}
+    if (bearer.get("trusted_issuers"), bearer.get("target_audience"), bearer.get("allowed_algorithms")) != ([ISSUER], [DOOR_AUDIENCE], ["RS256"]):
+        out.append(f"jwt takes {bearer.get('allowed_algorithms')} from {bearer.get('trusted_issuers')} for {bearer.get('target_audience')}, not RS256 from {ISSUER} for {DOOR_AUDIENCE} alone")
+    if bearer.get("required_scope") or bearer.get("scope_strategy") or bearer.get("token_from"):
+        out.append(f"jwt is configured beyond its keys, issuer and audience: {sorted(bearer)}")
+    keys = bearer.get("jwks_urls") or []
+    try:
+        if len(keys) != 1 or urllib.parse.urlsplit(keys[0]).path != "/.well-known/jwks.json":
+            raise Refused(f"its keys are {keys}, not one Hydra's /.well-known/jwks.json")
+        service, _, _ = service_at(view, keys[0])
+        if (service["metadata"]["namespace"], service["metadata"]["name"]) != ("ory", "hydra-public"):
+            out.append(f"jwt reads its keys at {name(service)}, not Hydra's public Service")
+    except Refused as error:
+        out.append(f"jwt: {error}")
     remote = dig(config, "authorizers", "remote_json", "config") or {}
     try:
         service, _, _ = service_at(view, remote.get("remote", ""))
@@ -635,12 +660,12 @@ def check_rules(view):
         url = dig(rule, "match", "url") or ""
         if not url.startswith(f"http<s?>://{HOST}/"):
             out.append(f"rule {rule.get('id')} matches {url}, not {HOST} alone")
-        if rule.get("id") == "next-files":
-            if not set(dig(rule, "match", "methods") or []) <= {"GET", "HEAD"}:
-                out.append(f"next-files answers {dig(rule, 'match', 'methods')}, not GET and HEAD alone")
+        if rule.get("id") in OPEN:
+            if not set(dig(rule, "match", "methods") or []) <= set(OPEN[rule["id"]]):
+                out.append(f"{rule['id']} answers {dig(rule, 'match', 'methods')}, not {OPEN[rule['id']]} alone")
             continue
-        if [a.get("handler") for a in rule.get("authenticators") or []] != ["cookie_session"]:
-            out.append(f"rule {rule.get('id')} authenticates by {rule.get('authenticators')}, not a session alone")
+        if [a.get("handler") for a in rule.get("authenticators") or []] != ["jwt", "cookie_session"]:
+            out.append(f"rule {rule.get('id')} authenticates by {rule.get('authenticators')}, not Hydra's token and then a session")
         if dig(rule, "authorizer", "handler") != "remote_json":
             out.append(f"rule {rule.get('id')} authorizes by {rule.get('authorizer')}, not by asking the identity service")
         mutators = rule.get("mutators") or []
@@ -750,6 +775,7 @@ def check_network(view):
     wanted_out = [KUBE_DNS]
     reached = {}
     for what, url in (
+        ("Hydra", (dig(config, "authenticators", "jwt", "config", "jwks_urls") or [""])[0]),
         ("Kratos", dig(config, "authenticators", "cookie_session", "config", "check_session_url")),
         ("the identity service", dig(config, "authorizers", "remote_json", "config", "remote")),
     ):
@@ -776,7 +802,7 @@ def check_network(view):
                 and all(peer_matches(peers[0], n, l, NAMESPACE) for n, l in pods)
             ]
             if not fits:
-                out.append(f"{name(policy)} lets out {rule}, which is neither the resolver, Kratos nor the identity service")
+                out.append(f"{name(policy)} lets out {rule}, which is neither the resolver, Hydra, Kratos nor the identity service")
     for what, (port, pods) in reached.items():
         for pod_namespace, pod_labels in pods:
             if not admitted(view, NAMESPACE, labels, pod_namespace, pod_labels, port, "Egress"):
@@ -918,6 +944,14 @@ CHECKS = [
      lambda v: v.rendered["chug"].append({"kind": "IngressRoute", "metadata": {"name": "next", "namespace": "chug"}, "spec": {"routes": [{"match": f"Host(`{HOST}`)"}]}})),
     ("the configuration", check_configuration, "a bearer authenticator",
      edit_config(lambda c: c["authenticators"].update(bearer_token={"enabled": True}))),
+    ("the configuration", check_configuration, "jwt for the product's audience",
+     edit_config(lambda c: c["authenticators"]["jwt"]["config"].update(target_audience=[PRODUCT]))),
+    ("the configuration", check_configuration, "jwt with no audience",
+     edit_config(lambda c: c["authenticators"]["jwt"]["config"].pop("target_audience"))),
+    ("the configuration", check_configuration, "jwt trusting another issuer",
+     edit_config(lambda c: c["authenticators"]["jwt"]["config"]["trusted_issuers"].append("https://id.chug.gy"))),
+    ("the configuration", check_configuration, "jwt reading the door's own keys",
+     edit_config(lambda c: c["authenticators"]["jwt"]["config"].update(jwks_urls=["file:///etc/door-keys/jwks.json"]))),
     ("the configuration", check_configuration, "a hydrator",
      edit_config(lambda c: c["mutators"].update(hydrator={"enabled": True}))),
     ("the configuration", check_configuration, "the session asked by the caller's method",
@@ -932,6 +966,14 @@ CHECKS = [
      edit_rules(lambda r: r.append({"id": "next-wide", "match": {"url": "http<s?>://next.chug.gy/<.*>", "methods": ["GET"]}}))),
     ("the rules", check_rules, "a rule for another host",
      edit_rules(lambda r: [x["match"].update(url="http<s?>://<.*>/files/<.+>") for x in r if x["id"] == "next-files"])),
+    ("the rules", check_rules, "next-page by a session alone",
+     edit_rules(lambda r: [x.update(authenticators=[{"handler": "cookie_session"}]) for x in r if x["id"] == "next-page"])),
+    ("the rules", check_rules, "next-tenant by `noop`",
+     edit_rules(lambda r: [x["authenticators"].append({"handler": "noop"}) for x in r if x["id"] == "next-tenant"])),
+    ("the rules", check_rules, "next-sign-in answering POST",
+     edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-sign-in"])),
+    ("the rules", check_rules, "next-file-upload answering GET",
+     edit_rules(lambda r: [x["match"]["methods"].append("GET") for x in r if x["id"] == "next-file-upload"])),
     ("the rules", check_rules, "next-files answering POST",
      edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
     ("the key", check_keys, "the template picking `d`",
@@ -950,6 +992,8 @@ CHECKS = [
      lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"protocol": "TCP", "port": 443}]})),
     ("the network", check_network, "the door not let out to Kratos",
      lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["egress"].pop(1)),
+    ("the network", check_network, "the door not let out to Hydra",
+     lambda v: v.of("NetworkPolicy", NAMESPACE)[0]["spec"]["egress"].pop(2)),
 ]
 
 
@@ -1010,6 +1054,24 @@ def verifies(token, key):
     block = pow(int.from_bytes(b64(signature), "big"), e, n).to_bytes(size, "big")
     digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(f"{head}.{body}".encode()).digest()
     return block == b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
+
+
+def sign(claims, key):
+    """An RS256 token of `claims`, signed by the RSA private key `key`."""
+    def encoded(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+    head = encoded({"alg": "RS256", "typ": "JWT", "kid": key["kid"]})
+    body = encoded(claims)
+    n, d = number(key["n"]), number(key["d"])
+    size = (n.bit_length() + 7) // 8
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(f"{head}.{body}".encode()).digest()
+    block = b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
+    signature = pow(int.from_bytes(block, "big"), d, n).to_bytes(size, "big")
+    return f"{head}.{body}." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
+
+
+def public(key):
+    return {m: key[m] for m in PUBLIC_MEMBERS if m in key}
 
 
 def generate():
@@ -1140,6 +1202,10 @@ PERSON = "person-0000"
 ALLOWED_TENANT, REFUSED_TENANT = "tenant-in", "tenant-out"
 SESSION = f"{SESSION_COOKIE}=alive"
 KRATOS_URL = dig(CONFIG, "authenticators", "cookie_session", "config", "check_session_url")
+HYDRA_KEYS_URL = dig(CONFIG, "authenticators", "jwt", "config", "jwks_urls")[0]
+# Hydra's access-token key, and one it does not publish. Hydra publishes the
+# door's keys beside its own, so the door's token verifies by Hydra's set.
+HYDRA_KEY, STRANGER_KEY = generate(), generate()
 IDENTITY_URL = dig(CONFIG, "authorizers", "remote_json", "config", "remote")
 
 
@@ -1156,6 +1222,9 @@ class StandIns(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         call = {"method": self.command, "url": self.path, "cookie": self.headers.get("Cookie"), "body": body}
         StandIns.calls.append(call)
+        if self.path == HYDRA_KEYS_URL and self.command == "GET":
+            published = [public(HYDRA_KEY)] + [public(k) for k in PRIVATE_SET["keys"]]
+            return self.reply(200, {"keys": published})
         if self.path.split("?")[0] == KRATOS_URL:
             if SESSION in re.split(r";\s*", self.headers.get("Cookie") or ""):
                 return self.reply(200, {"id": "session", "active": True, "identity": {"id": PERSON}})
@@ -1252,6 +1321,18 @@ def claims_of(headers):
     return token, json.loads(b64(head)), json.loads(b64(body))
 
 
+def access_token(key=None, **changes):
+    """Hydra's access token for the chug CLI, as Hydra's JWT strategy makes
+    one, with `changes` over its claims."""
+    now = int(time.time())
+    claims = {
+        "iss": ISSUER, "sub": PERSON, "aud": [DOOR_AUDIENCE], "client_id": "chug", "exp": now + 900, "iat": now, "nbf": now,
+        "jti": "access", "scp": ["openid", "offline_access"], "ext": {},
+    }
+    claims.update(changes)
+    return sign({k: v for k, v in claims.items() if v is not None}, key or HYDRA_KEY)
+
+
 def asked_identity(calls):
     return [c.get("asked") for c in calls if c["url"] == IDENTITY_URL]
 
@@ -1318,16 +1399,69 @@ def check_door(config, rules, label):
             if status != 401 or asked_identity(calls):
                 out.append(f"a request carrying {extra or 'nothing'} is {status}, not 401 without asking the identity service")
 
+        # Hydra's access token for the door, without a cookie: the person is
+        # its subject, asked of the identity service as a session's is, and
+        # the door's own token is what the product is given.
+        bearer = {"Authorization": f"Bearer {access_token()}"}
+        door_token = None
+        for path, tenant in ((f"/v1/tenants/{ALLOWED_TENANT}/runs", ALLOWED_TENANT), ("/runs/new", "")):
+            (status, headers), calls = calls_during(lambda: running.decide("POST", path, headers=bearer))
+            expected = {"person": PERSON, "tenant": tenant, "product": PRODUCT, "method": "POST", "origin": "", "cookie": False}
+            token, head, claims = claims_of(headers)
+            if status != 200 or asked_identity(calls) != [expected] or [c for c in calls if c["url"].split("?")[0] == KRATOS_URL]:
+                out.append(f"Hydra's access token at {path} is {status} having asked {calls}, not 200 having asked the identity service {expected} alone")
+            elif not token or (head.get("kid"), claims.get("iss"), claims.get("aud"), claims.get("sub")) != (LAST["kid"], ISSUER, [PRODUCT], PERSON):
+                out.append(f"Hydra's access token at {path} becomes {head} {claims}, not the door's token for {PRODUCT} of {PERSON}")
+            else:
+                door_token = token
+        (status, _), calls = calls_during(lambda: running.decide("GET", f"/v1/tenants/{REFUSED_TENANT}", headers=bearer))
+        if status != 403 or [a.get("person") for a in asked_identity(calls)] != [PERSON]:
+            out.append(f"Hydra's access token at a tenant the identity service refuses is {status}, having asked it {asked_identity(calls)}")
+
+        # Any other token is 401, asking no one.
+        refused = {
+            "an ID token": access_token(aud=["chug"], scp=None, at_hash="x"),
+            "an expired token": access_token(exp=int(time.time()) - 600, iat=int(time.time()) - 1500, nbf=int(time.time()) - 1500),
+            "another client's": access_token(aud=["https://app.chug.gy/api"], client_id="chuggy-ui"),
+            "another issuer's": access_token(iss="https://id.chug.gy"),
+            "another key's": access_token(STRANGER_KEY),
+            "the door's own, sent back": door_token,
+            "one of no audience": access_token(aud=None),
+        }
+        for what, token in refused.items():
+            if token is None:
+                continue
+            for path in (f"/v1/tenants/{ALLOWED_TENANT}", "/"):
+                (status, _), calls = calls_during(lambda: running.decide("GET", path, headers={"Authorization": f"Bearer {token}"}))
+                asked = [c for c in calls if c["url"] != HYDRA_KEYS_URL]
+                if status != 401 or asked:
+                    out.append(f"{what} at {path} is {status} having asked {asked}, not 401 asking no one but Hydra for its keys")
+
         # Every URL at next.chug.gy, without a session, by every method: what
-        # is not a file asks for a session, and a file is let through by GET
-        # and HEAD alone, asking no one.
-        paths = ["/", "/index.html", "/v1/tenants/x", "/v1/tenants/x/y", "/v1/other", "/x/files/y", "/files", "/files/app.js", "/files/a/b.css"]
+        # is not open asks for a session, and an open one is let through by
+        # its methods alone, asking no one.
+        def opened(method, path):
+            if re.fullmatch(r"/files/[^/]+", path) and method == "PUT":
+                return True
+            if method not in ("GET", "HEAD"):
+                return False
+            return path.startswith("/files/") or path in ("/v1/tenants/x/sign-in", "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh")
+
+        def nobodys(method, path):
+            closed = ("/files/", "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh", "/v1/tenants/x/sign-in")
+            return path.startswith(closed[0]) or path in closed[1:]
+
+        paths = [
+            "/", "/index.html", "/v1/tenants/x", "/v1/tenants/x/y", "/v1/other", "/x/files/y", "/files", "/files/app.js", "/files/a/b.css",
+            "/v1/tenants/x/sign-in", "/v1/tenants/x/sign-in/invitations", "/v1/tenants/x/sign-inx", "/v1/sign-in",
+            "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh", "/client/other", "/client/chug.mjsx",
+        ]
         for path in paths:
             for method in METHODS + ["OPTIONS"]:
                 (status, headers), calls = calls_during(lambda: running.decide(method, path))
-                is_file = path.startswith("/files/")
-                wanted = (200 if method in ("GET", "HEAD") else 404) if is_file else (401 if method in METHODS else 404)
-                if status != wanted or (is_file and (calls or "authorization" in headers)):
+                is_open = opened(method, path)
+                wanted = 200 if is_open else 404 if method not in METHODS or nobodys(method, path) else 401
+                if status != wanted or (is_open and (calls or "authorization" in headers)):
                     out.append(f"{method} {path} without a session is {status} having asked {calls}, not {wanted}")
         (status, _), calls = calls_during(lambda: running.decide("GET", f"/files/../v1/tenants/{REFUSED_TENANT}/x", headers=cookie))
         if status != 403:
@@ -1367,6 +1501,14 @@ RUN_BREAKAGES = [
      with_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "next-files"])),
     ("next-files matching any host", CONFIG,
      with_rules(lambda r: [x["match"].update(url=x["match"]["url"].replace("next.chug.gy", "<[^/]+>")) for x in r if x["id"] == "next-files"])),
+    ("Hydra's token for the product's audience, so the door's own is taken",
+     with_config(lambda c: c["authenticators"]["jwt"]["config"].update(target_audience=[PRODUCT])), RULES_LIST),
+    ("jwt trusting the issuer of any audience",
+     with_config(lambda c: c["authenticators"]["jwt"]["config"].pop("target_audience")), RULES_LIST),
+    ("next-tenant without Hydra's token", CONFIG,
+     with_rules(lambda r: [x.update(authenticators=[{"handler": "cookie_session"}]) for x in r if x["id"] == "next-tenant"])),
+    ("next-sign-in matching any tenant path", CONFIG,
+     with_rules(lambda r: [x["match"].update(url="http<s?>://next.chug.gy/v1/tenants/<[^/?]+>/sign-in<.*>") for x in r if x["id"] == "next-sign-in"])),
     ("the session asked by the caller's method",
      with_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method")), RULES_LIST),
 ]
