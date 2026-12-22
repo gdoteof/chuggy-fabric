@@ -1,0 +1,26 @@
+# What cluster/aks/identity/ declares: the identity service, which decides
+# which tenant a person may enter. Nothing routes to it and nothing calls it
+# yet.
+#
+# NO `dependsOn`. Its pods wait on their two Secrets, which the `secrets`
+# layer writes once this layer has made the namespace, and on the database
+# the `postgres-setup` layer's Job makes; each waits by being retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: identity
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/identity
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

@@ -613,6 +613,11 @@
         # migrated first, its disk retained, and no metadata egress.
         aks-chug = import ./tests/aks-chug.nix { inherit pkgs; };
 
+        # And the identity service: migrated as its database's owner, served
+        # as its app login with nothing of the owner's, two replicas, and no
+        # pod let in.
+        aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
+
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories
         # runners pull, writing nowhere; and its credential helper, run.

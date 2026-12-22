@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Refuse an identity service that `serve` could reach the owner's database
+URL from, that a pod could reach, or that runs other than as it is meant to,
+read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
+mapping among them, and never off the files.
+
+    aks-identity.py <repository root>
+
+THE LAYER. cluster/aks/flux/ declares the layer `identity`, which applies
+./cluster/aks/identity from `fabric`, substitutes from `azure-settings`, and
+waits on nothing: its pods wait on their Secrets and database by being
+retried. Everything it renders is in the namespace `identity`, which enforces
+`restricted`.
+
+ONE DEPLOYMENT, TWO REPLICAS. Every pod workload any layer renders in
+`identity` is the Deployment `identity`: two replicas, rolled with none
+unavailable, spread over nodes by `kubernetes.io/hostname`, preferred and
+not required; a PodDisruptionBudget in the namespace selects its pods and
+keeps one. Its init containers are `migrate` alone, `migrate --config`, and
+its containers `identity` alone, `serve --config`, of one configuration
+file; each runs identity/server under ${REGISTRY_LOGIN_SERVER} by a commit's
+tag and a digest, the same in both, and none replaces the entrypoint.
+
+THE CONFIGURATION IS A GENERATED ConfigMap: the volume holding the file is a
+ConfigMap the layer renders, named for its content, so an edit to it rolls
+the pods. It listens on the port the container declares, and its
+`databaseUrlFile` is the path at which each container finds its role's URL.
+
+EACH CONTAINER SEES ITS OWN ROLE'S URL, AND `serve` NOTHING OF THE OWNER'S.
+The file `databaseUrlFile` names resolves, through each container's mounts,
+to a Secret volume's item: `identity-owner`'s `database-url` for `migrate`,
+`identity-app`'s for `identity`. No container takes a Secret through its
+environment, and `identity` mounts no volume that projects
+`identity-owner`. Of the secrets layer's mapping into `identity`,
+`identity-owner` composes its URL as `identity_owner` and `identity-app` as
+`identity_app_login`, each from its own vault password alone.
+
+THE POD HOLDS NO API TOKEN AND NOTHING IT NEED NOT. The pod and every
+ServiceAccount in the namespace mount no token; every container runs with a
+read-only root filesystem, no privilege escalation and every capability
+dropped, and requests CPU and memory and limits memory. Startup and liveness
+probe /healthz, readiness /readyz, on the configuration's port.
+
+A CLUSTERIP SERVICE `identity` ON 8080, selecting the pods, and the
+namespace's only Service; no Ingress or IngressRoute in it.
+
+NO POD IS ADMITTED. A policy in `identity` selects every pod there for both
+ingress and egress, and no policy any layer renders in `identity` has an
+ingress rule. Each egress rule names its ports and peers and is one of two:
+53 alone to kube-dns, or TCP 5432 alone to address blocks that except the
+cluster's pod and service ranges (infra/azure/aks.tf). Both are there, and no
+rule lets out 443 or anything else.
+
+WHAT THIS CANNOT SEE: that the image's commit was built, that its program
+reads its configuration as written, that the vault holds both passwords, and
+what the CNI does with the policy, which only the cluster shows.
+"""
+
+import importlib.util
+import ipaddress
+import json
+import posixpath
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(sys.argv[1]).resolve()
+AKS = ROOT / "cluster" / "aks"
+LAYER_NAME = "identity"
+LAYER_PATH = "./cluster/aks/identity"
+NAMESPACE = "identity"
+DEPLOYMENT = "identity"
+OWNER, APP = "identity-owner", "identity-app"
+URL_KEY = "database-url"
+PORT = 8080
+IMAGE = re.compile(r"\$\{REGISTRY_LOGIN_SERVER\}/identity/server:[0-9a-f]{40}@sha256:[0-9a-f]{64}")
+POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"}
+KUBE_DNS = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
+
+failures = []
+
+
+def refuse(message):
+    failures.append(message)
+
+
+def stop(message):
+    failures.append(message)
+    print("\n".join(failures), file=sys.stderr)
+    raise SystemExit(1)
+
+
+def name(document):
+    metadata = document.get("metadata") or {}
+    return f"{document.get('kind')} {metadata.get('namespace')}/{metadata.get('name')}"
+
+
+# --- the render -------------------------------------------------------------
+
+_spec = importlib.util.spec_from_file_location("aks_release_layer", ROOT / "tests" / "aks-release-layer.py")
+release_layer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_layer)
+
+flux = subprocess.run(
+    ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(AKS / "flux")],
+    capture_output=True,
+    text=True,
+)
+if flux.returncode != 0:
+    stop(f"cluster/aks/flux does not render: {flux.stderr.strip()}")
+layers = {
+    d["metadata"]["name"]: d for d in yaml.safe_load_all(flux.stdout) if d and d.get("kind") == "Kustomization"
+}
+everything = []
+rendered = {}
+for layer_name, layer in layers.items():
+    try:
+        rendered[layer_name] = release_layer.render(ROOT, layer)
+    except release_layer.Unrenderable as error:
+        stop(str(error))
+    everything += rendered[layer_name]
+
+# --- the layer --------------------------------------------------------------
+
+layer = layers.get(LAYER_NAME)
+if layer is None:
+    stop(f"cluster/aks/flux declares no layer {LAYER_NAME}")
+spec = layer.get("spec") or {}
+if spec.get("path") != LAYER_PATH or spec.get("sourceRef") != release_layer.FABRIC:
+    refuse(f"the layer {LAYER_NAME} applies {spec.get('sourceRef')} at {spec.get('path')}, not fabric at {LAYER_PATH}")
+if (spec.get("postBuild") or {}).get("substituteFrom") != [{"kind": "ConfigMap", "name": "azure-settings"}]:
+    refuse(f"the layer {LAYER_NAME} does not substitute from azure-settings alone")
+if spec.get("dependsOn"):
+    refuse(f"the layer {LAYER_NAME} waits on {spec['dependsOn']}; its pods wait on what they read by being retried")
+
+documents = rendered[LAYER_NAME]
+for document in documents:
+    if document.get("kind") == "Namespace":
+        if document["metadata"]["name"] != NAMESPACE:
+            refuse(f"the layer makes the namespace {document['metadata']['name']}, not {NAMESPACE} alone")
+    elif (document.get("metadata") or {}).get("namespace") != NAMESPACE:
+        refuse(f"the layer renders {name(document)}, outside {NAMESPACE}")
+namespaces = [d for d in documents if d.get("kind") == "Namespace"]
+if len(namespaces) != 1:
+    stop(f"the layer renders {len(namespaces)} namespaces, not {NAMESPACE}")
+enforces = (namespaces[0]["metadata"].get("labels") or {}).get("pod-security.kubernetes.io/enforce")
+if enforces != "restricted":
+    refuse(f"{NAMESPACE} enforces {enforces!r}, not the restricted pod security standard")
+
+in_namespace = [d for d in everything if (d.get("metadata") or {}).get("namespace") == NAMESPACE]
+
+
+def of(kind):
+    return [d for d in in_namespace if d.get("kind") == kind]
+
+
+# --- the Deployment ---------------------------------------------------------
+
+workloads = sorted(name(d) for d in in_namespace if d.get("kind") in POD_KINDS)
+if workloads != [f"Deployment {NAMESPACE}/{DEPLOYMENT}"]:
+    stop(f"{NAMESPACE} runs {workloads}, not the Deployment {DEPLOYMENT} alone")
+(deployment,) = of("Deployment")
+spec = deployment["spec"]
+template = spec["template"]
+pod = template["spec"]
+labels = template["metadata"].get("labels") or {}
+inits, containers = pod.get("initContainers") or [], pod.get("containers") or []
+everyone = inits + containers
+
+if spec.get("replicas") != 2:
+    refuse(f"{DEPLOYMENT} runs {spec.get('replicas')} replicas, not two")
+strategy = spec.get("strategy") or {}
+if strategy.get("type", "RollingUpdate") != "RollingUpdate" or (strategy.get("rollingUpdate") or {}).get(
+    "maxUnavailable"
+) not in (0, "0%"):
+    refuse(f"{DEPLOYMENT} rolls by {strategy}, not with none unavailable")
+spread = [
+    c
+    for c in pod.get("topologySpreadConstraints") or []
+    if c.get("topologyKey") == "kubernetes.io/hostname"
+    and c.get("whenUnsatisfiable") == "ScheduleAnyway"
+    and ((c.get("labelSelector") or {}).get("matchLabels") or {}).items() <= labels.items()
+    and (c.get("labelSelector") or {}).get("matchLabels")
+]
+if not spread:
+    refuse(f"{DEPLOYMENT}'s pods are not spread over nodes where they can be")
+budgets = [
+    b
+    for b in of("PodDisruptionBudget")
+    if ((b["spec"].get("selector") or {}).get("matchLabels") or {}).items() <= labels.items()
+    and (b["spec"].get("selector") or {}).get("matchLabels")
+]
+if [b["spec"].get("minAvailable") for b in budgets] != [1]:
+    refuse(f"{DEPLOYMENT}'s pods are kept by {[name(b) for b in budgets]}, not one budget keeping one")
+
+config_paths = set()
+for container, verb in [(c, "migrate") for c in inits] + [(c, "serve") for c in containers]:
+    args = container.get("args") or []
+    if len(args) != 3 or args[:2] != [verb, "--config"]:
+        refuse(f"container {container['name']} runs {args}, not {verb} --config <file>")
+    else:
+        config_paths.add(args[2])
+if [c["name"] for c in inits] != ["migrate"]:
+    refuse(f"{DEPLOYMENT}'s init containers are {[c['name'] for c in inits]}, not migrate alone")
+if [c["name"] for c in containers] != [DEPLOYMENT]:
+    refuse(f"{DEPLOYMENT}'s containers are {[c['name'] for c in containers]}, not {DEPLOYMENT} alone")
+if len(config_paths) != 1:
+    stop(f"{DEPLOYMENT}'s containers read the configurations {sorted(config_paths)}, not one")
+(CONFIG,) = config_paths
+images = {c.get("image") for c in everyone}
+if len(images) != 1 or not all(IMAGE.fullmatch(str(i)) for i in images):
+    refuse(f"{DEPLOYMENT} runs {sorted(map(str, images))}, not one identity/server by tag and digest")
+for container in everyone:
+    if "command" in container:
+        refuse(f"container {container['name']} replaces the image's entrypoint")
+
+# --- where each container reads a file from ---------------------------------
+
+volumes = {v["name"]: v for v in pod.get("volumes") or []}
+configmaps = {d["metadata"]["name"]: d for d in of("ConfigMap")}
+
+
+def source(container, path):
+    """The volume and the item within it a container reads `path` from, by its
+    deepest mount: (volume, relative path)."""
+    best = None
+    for mount in container.get("volumeMounts") or []:
+        root = mount["mountPath"].rstrip("/")
+        if path == root or path.startswith(root + "/"):
+            if best is None or len(root) > len(best[0]):
+                best = (root, mount)
+    if best is None:
+        return None, None
+    root, mount = best
+    relative = posixpath.relpath(path, root)
+    if mount.get("subPath"):
+        relative = posixpath.normpath(posixpath.join(mount["subPath"], relative))
+    return volumes.get(mount["name"]), relative
+
+
+def secret_item(volume, relative):
+    """(Secret, key) a Secret volume serves at `relative`."""
+    secret = (volume or {}).get("secret")
+    if not secret:
+        return None
+    for item in secret.get("items") or []:
+        if item.get("path") == relative:
+            return secret.get("secretName"), item.get("key")
+    if not secret.get("items"):
+        return secret.get("secretName"), relative
+    return None
+
+
+def projected_secrets(volume):
+    found = set()
+    if (volume.get("secret") or {}).get("secretName"):
+        found.add(volume["secret"]["secretName"])
+    for projection in (volume.get("projected") or {}).get("sources") or []:
+        if (projection.get("secret") or {}).get("name"):
+            found.add(projection["secret"]["name"])
+    return found
+
+
+# --- the configuration ------------------------------------------------------
+
+configuration = None
+config_texts = set()
+for container in everyone:
+    volume, relative = source(container, CONFIG)
+    held = ((volume or {}).get("configMap") or {}).get("name")
+    if held not in configmaps or not re.fullmatch(r".+-[a-z0-9]{10}", held or ""):
+        refuse(f"container {container['name']} reads {CONFIG} from {volume}, not a ConfigMap generated from its content")
+        continue
+    text = (configmaps[held].get("data") or {}).get(relative)
+    if text is None:
+        refuse(f"ConfigMap {held} holds no {relative}, which container {container['name']} reads as {CONFIG}")
+        continue
+    config_texts.add(text)
+if len(config_texts) != 1:
+    stop(f"{DEPLOYMENT}'s containers read {len(config_texts)} configurations, not one")
+configuration = json.loads(next(iter(config_texts)))
+listen = configuration.get("listen") or {}
+URL_FILE = configuration.get("databaseUrlFile")
+if listen.get("port") != PORT:
+    refuse(f"the configuration listens on {listen.get('port')}, not {PORT}")
+if not isinstance(URL_FILE, str) or not URL_FILE.startswith("/"):
+    stop(f"the configuration's databaseUrlFile is {URL_FILE!r}, not a path")
+
+# --- each container's database URL ------------------------------------------
+
+for container, wanted in [(c, OWNER) for c in inits] + [(c, APP) for c in containers]:
+    volume, relative = source(container, URL_FILE)
+    got = secret_item(volume, relative) if volume else None
+    if got != (wanted, URL_KEY):
+        refuse(f"container {container['name']} reads {URL_FILE} from {got}, not {wanted}'s {URL_KEY}")
+    if any("valueFrom" in e for e in container.get("env") or []) or container.get("envFrom"):
+        refuse(f"container {container['name']} takes its environment from elsewhere: its URL is its file alone")
+for container in containers:
+    for mount in container.get("volumeMounts") or []:
+        if OWNER in projected_secrets(volumes.get(mount["name"]) or {}):
+            refuse(f"container {container['name']} mounts {mount['name']}, which holds {OWNER}: serve sees the owner's URL")
+
+# Of the mapping into `identity`, each Secret's URL signs in as its own role,
+# from its own password.
+mapped = {}
+for document in everything:
+    if document.get("kind") != "ClusterExternalSecret":
+        continue
+    selectors = document["spec"].get("namespaceSelectors") or []
+    if {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}} not in selectors:
+        continue
+    external = document["spec"].get("externalSecretSpec") or {}
+    target = (external.get("target") or {}).get("name") or document["spec"].get("externalSecretName")
+    mapped[target] = external
+for secret, role, vault in ((OWNER, "identity_owner", "identity-owner-password"), (APP, "identity_app_login", "identity-app-password")):
+    external = mapped.get(secret)
+    if external is None:
+        refuse(f"nothing maps the Secret {secret} into {NAMESPACE}")
+        continue
+    data = [((e.get("remoteRef") or {}).get("key"), e.get("secretKey")) for e in external.get("data") or []]
+    if data != [(vault, "password")]:
+        refuse(f"{secret} in {NAMESPACE} maps {data}, not {vault} alone")
+    url = ((external.get("target") or {}).get("template") or {}).get("data", {}).get(URL_KEY, "")
+    if not re.fullmatch(rf"postgres://{role}:\{{\{{ index \. \"password\" \}}\}}@\$\{{POSTGRES_HOST\}}:5432/identity\?sslmode=(require|verify-full)", url):
+        refuse(f"{secret}'s {URL_KEY} is {url!r}, not {role}'s on the database identity over TLS")
+
+# --- what the pod holds -----------------------------------------------------
+
+if pod.get("automountServiceAccountToken") is not False:
+    refuse(f"{DEPLOYMENT}'s pod mounts an API token")
+for account in of("ServiceAccount"):
+    if account.get("automountServiceAccountToken") is not False:
+        refuse(f"{name(account)} mounts an API token")
+for container in everyone:
+    context = container.get("securityContext") or {}
+    if (
+        context.get("readOnlyRootFilesystem") is not True
+        or context.get("allowPrivilegeEscalation") is not False
+        or (context.get("capabilities") or {}).get("drop") != ["ALL"]
+        or (context.get("capabilities") or {}).get("add")
+    ):
+        refuse(f"container {container['name']} runs with {context}, not read-only, unescalated and without capabilities")
+    resources = container.get("resources") or {}
+    if not {"cpu", "memory"} <= set(resources.get("requests") or {}) or "memory" not in (resources.get("limits") or {}):
+        refuse(f"container {container['name']} requests {resources}, not CPU and memory with a memory limit")
+
+ports = {p.get("name"): p.get("containerPort") for c in containers for p in c.get("ports") or []}
+
+
+def probe(container, kind):
+    got = (container.get(kind) or {}).get("httpGet") or {}
+    port = got.get("port")
+    return got.get("path"), ports.get(port, port)
+
+
+for container in containers:
+    for kind, path in (("startupProbe", "/healthz"), ("livenessProbe", "/healthz"), ("readinessProbe", "/readyz")):
+        if probe(container, kind) != (path, PORT):
+            refuse(f"container {container['name']}'s {kind} asks {probe(container, kind)}, not {path} on {PORT}")
+
+# --- the Service, and no route ----------------------------------------------
+
+services = of("Service")
+if [s["metadata"]["name"] for s in services] != [DEPLOYMENT]:
+    refuse(f"{NAMESPACE}'s Services are {[s['metadata']['name'] for s in services]}, not {DEPLOYMENT} alone")
+for service in services:
+    sspec = service["spec"]
+    selector = sspec.get("selector") or {}
+    targets = {p.get("targetPort") for p in sspec.get("ports") or []}
+    if (
+        sspec.get("type", "ClusterIP") != "ClusterIP"
+        or [p.get("port") for p in sspec.get("ports") or []] != [PORT]
+        or not selector
+        or not selector.items() <= labels.items()
+        or not all(ports.get(t, t) == PORT for t in targets)
+    ):
+        refuse(f"{name(service)} is not a ClusterIP Service on {PORT} to {DEPLOYMENT}'s pods")
+for route in in_namespace:
+    if route.get("kind") in ("Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute"):
+        refuse(f"{name(route)} routes into {NAMESPACE}")
+
+# --- no pod in, DNS and Postgres out ----------------------------------------
+
+aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
+CLUSTER = [
+    ipaddress.ip_network(re.search(rf'{field}\s*=\s*"([^"]+)"', aks_tf).group(1))
+    for field in ("pod_cidr", "service_cidr")
+]
+policies = of("NetworkPolicy")
+if not any(
+    p["spec"].get("podSelector") == {} and {"Ingress", "Egress"} <= set(p["spec"].get("policyTypes") or [])
+    for p in policies
+):
+    refuse(f"no NetworkPolicy in {NAMESPACE} isolates every pod there for ingress and egress")
+
+
+def kind_of(rule):
+    ports, peers = rule.get("ports") or [], rule.get("to") or []
+    if not ports or not peers or any("endPort" in p for p in ports):
+        return None
+    pairs = {(p.get("protocol", "TCP"), p.get("port")) for p in ports}
+    if pairs <= {("UDP", 53), ("TCP", 53)} and all(peer == KUBE_DNS for peer in peers):
+        return "dns"
+    if pairs == {("TCP", 5432)} and all(set(peer) == {"ipBlock"} for peer in peers):
+        for peer in peers:
+            block = peer["ipBlock"]
+            inside = ipaddress.ip_network(block["cidr"])
+            excepted = [ipaddress.ip_network(e) for e in block.get("except") or []]
+            for network in CLUSTER:
+                if network.overlaps(inside) and not any(network.subnet_of(e) for e in excepted):
+                    return None
+        return "postgres"
+    return None
+
+
+kinds = set()
+for policy in policies:
+    pspec = policy["spec"]
+    for rule in pspec.get("ingress") or []:
+        refuse(f"{name(policy)} admits {rule}")
+    for rule in pspec.get("egress") or []:
+        kind = kind_of(rule)
+        if kind is None:
+            refuse(f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns nor 5432 outside the cluster")
+        kinds.add(kind)
+if not {"dns", "postgres"} <= kinds:
+    refuse(f"{NAMESPACE}'s policies let out {sorted(k for k in kinds if k)}, not both DNS and Postgres")
+
+if failures:
+    print("\n".join(failures), file=sys.stderr)
+    raise SystemExit(1)
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, no pod in, held")

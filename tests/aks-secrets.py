@@ -36,7 +36,9 @@ chuggy-ai/chuggy with, in `chug-build`, and in no other; and
 other; and the Hosting API's `chuggy-hosting-api-cloudflare-api-token` and
 `chuggy-hosting-api-operator-token` in `chuggy-hosting`, and in no other, and
 its `chuggy-hosting-api-password` there and in `postgres-setup`, where the Job
-that gives it to the role reads it, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
+that gives it to the role reads it, and in no other; and the identity
+service's `identity-owner-password` and `identity-app-password` in `identity`
+and in `postgres-setup`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
 keys with engine v2 and names only them.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
@@ -106,7 +108,7 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # the server reads it from the vault itself; and the Hosting API's
 # Cloudflare key and operator token, into its namespace alone, and its
 # database password, there and into the one namespace whose Job gives it to
-# the role.
+# the role; and the identity service's two database passwords likewise.
 CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
@@ -118,6 +120,8 @@ CONFINED = {
     "chuggy-hosting-api-cloudflare-api-token": {"chuggy-hosting"},
     "chuggy-hosting-api-operator-token": {"chuggy-hosting"},
     "chuggy-hosting-api-password": {"chuggy-hosting", "postgres-setup"},
+    "identity-owner-password": {"identity", "postgres-setup"},
+    "identity-app-password": {"identity", "postgres-setup"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until
