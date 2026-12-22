@@ -163,8 +163,8 @@ scripts = next((d for d in documents if d["kind"] == "ConfigMap" and d["metadata
 build = ((scripts or {}).get("data") or {}).get("build.sh", "")
 if "--opt platform=linux/arm64" not in build or "amd64" in build or 'machine" = aarch64' not in build:
     refuse("build.sh does not build linux/arm64 alone, on aarch64 alone")
-if "--opt build-arg:AZURE=yes" not in build:
-    refuse("build.sh does not give the Dockerfile AZURE=yes")
+if "build-arg:" in build:
+    refuse("build.sh gives the Dockerfile a build argument")
 
 # --- the accounts -----------------------------------------------------------
 
