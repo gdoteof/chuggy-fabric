@@ -1,11 +1,11 @@
 # The token Claude sessions on an operator's machine work with: the account's
-# Workers, D1, KV, DNS and zones. It was made in the dashboard and is governed
-# here since. It admits the operators' addresses alone, so applying here after
-# one changes admits the new one.
+# Workers, D1, KV, R2, DNS and zones. It was made in the dashboard and is
+# governed here since. It admits the operators' addresses alone, so applying
+# here after one changes admits the new one.
 #
-# It holds no R2 permission. Workers R2 Storage Write is every bucket's
-# settings, chuggy-postgres-backups' lock among them, which no token a session
-# holds may lift; Workers Admin does not reach R2.
+# Workers R2 Storage Write is every bucket's settings in this account, a lock
+# among them, which is why the bucket the Postgres backups are written to is
+# not here but in the company account, where no token may hold it (company.tf).
 locals {
   # In the order Cloudflare keeps them, so that a plan shows only a change.
   claude_sessions = {
@@ -17,6 +17,7 @@ locals {
       "Logs Write",
       "Workers Admin",
       "Account Analytics Read",
+      "Workers R2 Storage Write",
       "Workers Editor",
       "Workers Scripts Write",
       "Workers KV Storage Write",
