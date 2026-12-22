@@ -4,8 +4,8 @@
 #
 # It signs in as the kubelet's identity, which infra/azure/registry.tf lets
 # read every repository, as `chuggy-release` does
-# (../chuggy-apps/release-source.yaml). Until the first release it holds
-# nothing and reports so, and this layer does not wait for it.
+# (../chuggy-apps/release-source.yaml). The layers chug-migrate,
+# chug-effects and chug-api apply what it holds; this one does not wait for it.
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository

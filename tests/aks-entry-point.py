@@ -10,7 +10,8 @@ directory, or the layers declared there are not what the cluster runs. A
 layer that does not substitute applies `${REGISTRY_LOGIN_SERVER}` as written,
 an image no registry holds; one whose ConfigMap is optional applies it
 substituted empty. Every layer reads `fabric`, at a directory under
-cluster/aks/, and renders, but `chuggy` and `chuggy-migrate`, which read the
+cluster/aks/, and renders, but the orchestrator's three, which read
+`chug-release`, and `chuggy` and `chuggy-migrate`, which read the
 OCIRepository `chuggy-release` at its `release/` directories and render as
 tests/aks-release-layer.py builds a release.
 
@@ -458,6 +459,10 @@ for layer in layers:
     if spec.get("sourceRef") == release_layer.RELEASE:
         if layer["metadata"]["name"] not in release_layer.RELEASE_DIRECTORIES:
             refuse(f"{name(layer)} reads chuggy's release, which only `chuggy` and `chuggy-migrate` do")
+            continue
+    elif spec.get("sourceRef") == release_layer.CHUG_RELEASE:
+        if layer["metadata"]["name"] not in release_layer.CHUG_LAYERS:
+            refuse(f"{name(layer)} reads the orchestrator's release, which only {release_layer.CHUG_LAYERS} do")
             continue
     elif spec.get("sourceRef") != SOURCE:
         refuse(f"{name(layer)} reads {spec.get('sourceRef')}, not GitRepository fabric")

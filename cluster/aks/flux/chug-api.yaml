@@ -1,4 +1,5 @@
-# What cluster/aks/chug-api/ declares: the orchestrator's API, rolled once the
+# What the newest release (../chug/release.yaml) carries of
+# cluster/aks/chug-api/: the orchestrator's API, rolled once the
 # effects process of its image is ready. Nothing depends on it.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -11,10 +12,10 @@ spec:
     - name: chug-effects
   interval: 5m
   retryInterval: 1m
-  path: ./cluster/aks/chug-api
+  path: ./chug-api
   sourceRef:
-    kind: GitRepository
-    name: fabric
+    kind: OCIRepository
+    name: chug-release
   prune: true
   wait: true
   timeout: 15m

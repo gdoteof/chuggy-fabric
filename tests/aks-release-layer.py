@@ -11,6 +11,10 @@ made here by that script, run over this tree with the environment the
 gives it, a stand-in digest and commit, and a stand-in `flux` that pushes
 nothing. The script refuses a tree it would not publish, and so does this.
 
+A layer that reads `chug-release` applies `./<layer>` of the artifact the
+orchestrator's build makes (cluster/aks/chug-build/release.sh), made here in
+the same way, over the three layers' manifests.
+
 `${REGISTRY_LOGIN_SERVER}` in the Pipeline's names is a setting the script
 refuses as a name, so it runs under STAND_IN_REGISTRY and the overlay is
 given `${REGISTRY_LOGIN_SERVER}` back, as the layers render unsubstituted.
@@ -33,6 +37,8 @@ import yaml
 
 FABRIC = {"kind": "GitRepository", "name": "fabric"}
 RELEASE = {"kind": "OCIRepository", "name": "chuggy-release"}
+CHUG_RELEASE = {"kind": "OCIRepository", "name": "chug-release"}
+CHUG_LAYERS = ("chug-migrate", "chug-effects", "chug-api")
 RELEASE_DIRECTORIES = ("chuggy", "chuggy-migrate")
 PIPELINE = "publish-chuggy-release"
 PIPELINE_TASK = "publish"
@@ -132,6 +138,42 @@ def artifact(root):
     return Path(environment["WORK"], "artifact")
 
 
+@functools.cache
+def chug_artifact(root):
+    """The artifact release.sh makes of ROOT's three chug layers."""
+    aks = Path(root).resolve() / "cluster" / "aks"
+    held = tempfile.TemporaryDirectory()
+    _artifacts.append(held)
+    work = Path(held.name)
+    for made in ("programs", "manifests"):
+        (work / made).mkdir()
+    (work / "programs" / "flux").write_text(FLUX)
+    (work / "programs" / "flux").chmod(0o755)
+    for layer in CHUG_LAYERS:
+        (work / "manifests" / f"{layer}.yaml").write_text((aks / layer / f"{layer}.yaml").read_text())
+    (work / "tags").write_text("")
+    (work / "digest").write_text(DIGEST)
+    result = subprocess.run(
+        ["/bin/sh", str(aks / "chug-build" / "release.sh")],
+        env={
+            "PATH": f"{work / 'programs'}:{os.environ.get('PATH', '')}",
+            "HOME": held.name,
+            "MANIFESTS": str(work / "manifests"),
+            "WORK": str(work / "release"),
+            "TAGS": str(work / "tags"),
+            "COMMIT": FULL_COMMIT,
+            "DIGEST_FILE": str(work / "digest"),
+            "RELEASE": f"{STAND_IN_REGISTRY}/chug/release",
+            "RESULT_VERSION": str(work / "version"),
+        },
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise Unrenderable(f"cluster/aks/chug-build/release.sh does not release this tree: {result.stderr.strip()}")
+    return work / "release"
+
+
 def publish_overlay(root, directory):
     """What publish.sh wrote for DIRECTORY, with the registry a setting again."""
     text = (artifact(root) / "release" / directory / "kustomization.yaml").read_text()
@@ -163,8 +205,18 @@ def render(root, layer):
     path = spec.get("path", "")
     if source == FABRIC:
         return kustomize(Path(root) / path)
+    if source == CHUG_RELEASE:
+        directory = path.removeprefix("./")
+        if directory not in CHUG_LAYERS or directory != layer["metadata"].get("name"):
+            raise Unrenderable(f"layer {layer['metadata'].get('name')} applies {path} of chug-release, not its own")
+        held = chug_artifact(root) / directory
+        overlay = merged(yaml.safe_load((held / "kustomization.yaml").read_text()), spec)
+        with tempfile.TemporaryDirectory() as tree:
+            Path(tree, f"{directory}.yaml").write_text((held / f"{directory}.yaml").read_text())
+            Path(tree, "kustomization.yaml").write_text(json.dumps(overlay))
+            return kustomize(tree)
     if source != RELEASE:
-        raise Unrenderable(f"layer {layer['metadata'].get('name')} reads {source}, neither fabric nor chuggy-release")
+        raise Unrenderable(f"layer {layer['metadata'].get('name')} reads {source}, not fabric or a release")
     directory = path.removeprefix("./release/")
     if path != f"./release/{directory}" or directory not in RELEASE_DIRECTORIES:
         raise Unrenderable(f"layer {layer['metadata'].get('name')} applies {path}, not a release directory")

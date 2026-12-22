@@ -1,3 +1,6 @@
+# IT DEPLOYS WHAT IT BUILDS: the layers chug-migrate, chug-effects and chug-api
+# apply its release, migrating the live database first, whatever commit is named.
+#
 # A build of the orchestrator's image at one commit of chuggy-ai/chuggy, which
 # a person starts: the `chug-build` layer applies nothing here. Write the
 # commit's full hash for @chug-commit@ and create it, as someone who may

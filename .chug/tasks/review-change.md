@@ -17,10 +17,12 @@ tree, not from a description of what the change was supposed to do.**
 
 **`main` is live.** Flux reconciles `cluster/` from it, so merging a change
 there is a deployment action rather than a text edit: a manifest lands in the
-cluster. Two directories are the exception. `cluster/chuggy-migrate` and
-`cluster/chuggy` are applied from a published release and not from `main`, so a
-change under either lands with the next release, beside whatever chuggy's
-`main` is by then. Judge any of them as what it will do to a running cluster.
+cluster. Five directories are the exception, applied from a published release
+and not from `main`. A change under `cluster/chuggy-migrate` or
+`cluster/chuggy` lands with the next release, beside whatever chuggy's `main`
+is by then. One under `cluster/aks/chug-migrate`, `cluster/aks/chug-effects` or
+`cluster/aks/chug-api` lands with the next `chug-build` release, which a person
+starts. Judge any of them as what it will do to a running cluster.
 
 **The render decides, not the file.** A name is written in a Deployment,
 selected in a NetworkPolicy and repeated inside a configuration string, and

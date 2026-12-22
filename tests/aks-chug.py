@@ -11,11 +11,16 @@ cluster/aks/secrets/chug.yaml and infra/azure/chug.tf.
 ITS LAYERS, IN ORDER. `chug-migrate` waits on `chug`, `chug-effects` on
 `chug-migrate` and `chug-api` on `chug-effects`; each of the three waits for
 what it applies, for 30, 20 and 15 minutes, and tries again after one. `chug`
-does not wait: its claim binds only when a pod of a later layer mounts it. Only the
+does not wait: its claim binds only when a pod of a later layer mounts it. Each
+applies its directory of the newest release, `chug-release`'s. Only the
 Job's layer is `force`d. `chug-effects` alone is patched, in its
 replicas, to 0 or 1.
 
-ONE IMAGE, chug/server, the `chug-build` layer's, at one full commit: every
+WHAT A RELEASE IS MADE FROM is what is rendered here: this repository's
+manifests. That a release runs them, all at the one digest its build made, is
+tests/aks-chug-release.py's.
+
+ONE IMAGE, chug/server, at one full commit, which the release writes over: every
 container's and init container's, in every layer, is
 ${REGISTRY_LOGIN_SERVER}/chug/server:<40 hex digits>, and all the same.
 
@@ -212,8 +217,8 @@ def check_order(view):
         if spec.get("dependsOn") != [{"name": before}]:
             out.append(f"the layer {layer} waits on {spec.get('dependsOn')}, not {before} alone")
         held = {
-            "path": f"./cluster/aks/{layer}",
-            "sourceRef": {"kind": "GitRepository", "name": "fabric"},
+            "path": f"./{layer}",
+            "sourceRef": {"kind": "OCIRepository", "name": "chug-release"},
             "prune": True,
             "wait": True,
             "timeout": timeout,
@@ -301,7 +306,7 @@ def check_workloads(view):
         if pod.get("automountServiceAccountToken") is not False:
             out.append(f"{layer}'s pod mounts an API token")
     if len(images) != 1 or not all(IMAGE.match(i or "") for i in images):
-        out.append(f"the layers run the images {sorted(map(str, images))}, not one chug/server at a full commit")
+        out.append(f"the manifests name the images {sorted(map(str, images))}, not one chug/server at a full commit")
     if not (view.pod("chug-api")["containers"][0].get("lifecycle") or {}).get("preStop"):
         out.append("chug-api stops at once, while Traefik still sends it requests")
     accounts = {d["metadata"]["name"]: d for d in view.of("ServiceAccount")}
@@ -532,6 +537,11 @@ BROKEN = [
     ("a pod with no security context", check_workloads, lambda v: v.pod("chug-api").pop("securityContext")),
     ("a second Deployment beside the effects", check_documents,
      lambda v: v.rendered["chug-effects"].append(dict(copy.deepcopy(v.workload("chug-api"))))),
+    ("a layer that applies this repository's", check_order,
+     lambda v: v.flux["chug-api"].update(
+         sourceRef={"kind": "GitRepository", "name": "fabric"}, path="./cluster/aks/chug-api")),
+    ("a layer that applies another's directory", check_order,
+     lambda v: v.flux["chug-api"].update(path="./chug-effects")),
     ("the effects not waiting on the migrations", check_order,
      lambda v: v.flux["chug-effects"].update(dependsOn=[{"name": "chug"}])),
     ("the API not waiting on the effects", check_order, lambda v: v.flux["chug-api"].pop("dependsOn")),
