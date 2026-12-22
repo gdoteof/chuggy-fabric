@@ -22,6 +22,7 @@ resources:
   - chuggy-hosting.yaml
   - chuggy-migrate.yaml
   - chuggy.yaml
+  - door.yaml
   - external-secrets.yaml
   - github-app-token-minter.yaml
   - headlamp.yaml

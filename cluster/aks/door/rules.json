@@ -1,0 +1,25 @@
+[
+ {
+  "id": "next-tenant",
+  "match": {"url": "http<s?>://next.chug.gy/v1/tenants/<([^/?]+)><(/.*)?>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+  "authenticators": [{"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://next.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://next.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "redirect"}]
+ },
+ {
+  "id": "next-page",
+  "match": {"url": "http<s?>://next.chug.gy/<((?!v1/tenants/|files/).*)>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+  "authenticators": [{"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://next.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://next.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "redirect"}]
+ },
+ {
+  "id": "next-files",
+  "match": {"url": "http<s?>://next.chug.gy/files/<.+>", "methods": ["GET", "HEAD"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ }
+]

@@ -1,0 +1,30 @@
+# What cluster/aks/door/ declares: the door, Ory Oathkeeper, and in `ory` the
+# Job that publishes its public keys at Hydra. Nothing routes to the door yet.
+#
+# NO `dependsOn`. Its pods wait on the Secret the `secrets` layer writes once
+# this layer has made the namespace, and the Job on the one it writes into
+# `ory` and on Hydra broadcasting `chuggy.door`, which the `ory` layer says;
+# each waits by being retried.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: door
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./cluster/aks/door
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  # The Job's pod template is immutable, so a change to its script or its
+  # round is an apply the API server rejects. With this, kustomize-controller
+  # deletes the Job and creates it again, and it runs again.
+  force: true
+  wait: true
+  timeout: 10m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

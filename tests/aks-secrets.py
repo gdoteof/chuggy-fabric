@@ -38,8 +38,13 @@ other; and the Hosting API's `chuggy-hosting-api-cloudflare-api-token` and
 its `chuggy-hosting-api-password` there and in `postgres-setup`, where the Job
 that gives it to the role reads it, and in no other; and the identity
 service's `identity-owner-password` and `identity-app-password` in `identity`
-and in `postgres-setup`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
-keys with engine v2 and names only them.
+and in `postgres-setup`, and in no other; and the door's `door-keys-jwks` in
+`door` and, through a template that writes its public members alone, in
+`ory`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
+keys with engine v2 and names only them. A template that replaces them
+instead, as the door's public set's does, writes its own keys alone: what it
+maps is read under a name the vault holds for another Secret's key, and is
+written nowhere, and the README's row is the key the template writes.
 
 THE STORE SERVES THE MAPPING'S NAMESPACES AND NO OTHER, reading
 `${KEY_VAULT_URI}` as the controller's workload identity, and every
@@ -108,7 +113,10 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # the server reads it from the vault itself; and the Hosting API's
 # Cloudflare key and operator token, into its namespace alone, and its
 # database password, there and into the one namespace whose Job gives it to
-# the role; and the identity service's two database passwords likewise.
+# the role; and the identity service's two database passwords likewise;
+# and the door's signing keys, into its namespace, and into `ory` only as the
+# input of the template that keeps their public members (tests/aks-door.py
+# runs it).
 CONFINED = {
     "postgres-admin-password": {"postgres-setup"},
     "postgres-backup-password": {"postgres-setup", "postgres-backup"},
@@ -122,6 +130,7 @@ CONFINED = {
     "chuggy-hosting-api-password": {"chuggy-hosting", "postgres-setup"},
     "identity-owner-password": {"identity", "postgres-setup"},
     "identity-app-password": {"identity", "postgres-setup"},
+    "door-keys-jwks": {"door", "ory"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not
 # there does not start: a Secret a layer is about to read is listed here until
@@ -335,6 +344,10 @@ if of_kind("SecretStore"):
 written = defaultdict(dict)
 # (Key Vault secret, Secret, key) -> namespaces, as the README's rows read
 rows = defaultdict(set)
+# (where, Key Vault secret) a replacing template reads and writes nowhere,
+# and every Key Vault secret a mapping writes under the vault's name for it
+replaced_inputs = []
+named_in_vault = set()
 
 
 def mapping(where, spec, namespaces):
@@ -347,6 +360,8 @@ def mapping(where, spec, namespaces):
     if spec.get("dataFrom"):
         refuse(f"{where} carries `dataFrom`, whose keys no render shows")
     secret = target.get("name")
+    template = target.get("template") or {}
+    replaces = bool(template) and template.get("mergePolicy") == "Replace"
     for entry in spec.get("data") or []:
         key = entry.get("secretKey")
         remote = (entry.get("remoteRef") or {}).get("key")
@@ -354,17 +369,39 @@ def mapping(where, spec, namespaces):
             refuse(f"{where} maps `{UNMAPPED}`, which only the token minter reads")
         if remote in CONFINED and not set(namespaces) <= CONFINED[remote]:
             refuse(f"{where} maps `{remote}` into {sorted(namespaces)}, not {sorted(CONFINED[remote])} alone")
+        if replaces:
+            # Read by the template and written nowhere: the vault's name for
+            # it is another mapping's, held once every mapping is read.
+            replaced_inputs.append((where, remote))
+            continue
         if remote != vault_name(secret, key) or not re.fullmatch(r"[0-9a-zA-Z-]{1,127}", remote or ""):
             refuse(f"{where} reads {secret}/{key} from `{remote}`, not `{vault_name(secret, key)}`")
+        named_in_vault.add(remote)
         for namespace in namespaces:
             if key in written[(namespace, secret)]:
                 refuse(f"{where} writes {namespace}/{secret}/{key}, which another mapping writes")
             written[(namespace, secret)][key] = remote
         rows[(remote, secret, key)].update(namespaces)
     # A key composed from the ones above, as Ory's DSNs are from a password:
-    # merged over them, and naming only them.
-    template = target.get("template") or {}
-    if template:
+    # merged over them, and naming only them. Or a Secret the template
+    # writes whole, replacing them: its keys alone are written, each a row,
+    # and what it reads of them is by `index . "<key>"` alone.
+    if replaces:
+        if template.get("engineVersion") != "v2":
+            refuse(f"{where}'s template does not write with engine v2")
+        mapped = {entry.get("secretKey") for entry in spec.get("data") or []}
+        remotes = {(entry.get("remoteRef") or {}).get("key") for entry in spec.get("data") or []}
+        for key, text in (template.get("data") or {}).items():
+            named = re.findall(r'index \. "([^"]+)"', text)
+            if not named or not set(named) <= mapped or re.search(r'(?<![\w$)])\.[A-Za-z]', text.replace('index . "', "")):
+                refuse(f"{where} writes {secret}/{key} from {sorted(set(named))}, not by index of the keys it maps alone")
+            for namespace in namespaces:
+                if key in written[(namespace, secret)]:
+                    refuse(f"{where} writes {namespace}/{secret}/{key}, which another mapping writes")
+                written[(namespace, secret)][key] = None
+            for remote in remotes:
+                rows[(remote, secret, key)].update(namespaces)
+    elif template:
         if (template.get("engineVersion"), template.get("mergePolicy")) != ("v2", "Merge"):
             refuse(f"{where}'s template does not merge over its data with engine v2")
         mapped = {entry.get("secretKey") for entry in spec.get("data") or []}
@@ -410,6 +447,9 @@ for document in of_kind("ExternalSecret"):
 
 if not written:
     refuse("the AKS layers write no Secret from the Key Vault")
+for where, remote in replaced_inputs:
+    if remote not in named_in_vault:
+        refuse(f"{where} reads `{remote}`, which no mapping writes under the vault's name for it")
 
 if store:
     provider = ((store.get("spec") or {}).get("provider") or {}).get("azurekv") or {}
