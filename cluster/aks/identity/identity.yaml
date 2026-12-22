@@ -1,0 +1,203 @@
+# The identity service, chuggy-ai/identity's server, which decides which
+# tenant a person may enter. Its one caller is to be the door, Ory
+# Oathkeeper, which does not run yet; until it does, nothing calls it.
+#
+# ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
+# named by its commit's tag and by digest. A new commit is a new tag and
+# digest written here.
+#
+# ITS DATABASE IS `identity` ON THE AZURE SERVER, made by
+# ../postgres-setup/identity.yaml, with two roles that sign in.
+# `identity_owner` owns it: the init container `migrate` signs in as it and
+# makes the service's tables. `identity_app_login` may read and write their
+# rows and make nothing: the container `identity` serves as it. Each reads its
+# URL from the file the configuration's `databaseUrlFile` names, which each
+# container mounts from its own role's Secret at the same path
+# (../secrets/identity.yaml), so one configuration serves both and `serve`
+# mounts nothing of the owner's. Two `migrate`s may run at once.
+#
+# A RELEASE WITH A NEW MIGRATION makes the old pods unready: `serve` answers
+# /readyz only while the database is at exactly its build's migrations, and
+# the first new pod's `migrate` moves it past them. The Service then has no
+# endpoint until a new pod serves. Each process holds at most ten
+# connections, so a rollout, two pods and one more, holds at most thirty.
+#
+# NOTHING IN: no Ingress, no route, and a policy that admits no pod. An
+# operator reaches it through `kubectl exec` or `kubectl port-forward`,
+# which NetworkPolicy does not see. Out, the resolver and 5432 outside the
+# cluster's pod and service ranges (infra/azure/aks.tf), where the Azure
+# server is, and nothing else. tests/aks-identity.py holds this.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: identity
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: identity
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity
+  namespace: identity
+  labels: { app: identity }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: identity }
+  template:
+    metadata:
+      labels: { app: identity }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `node` user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      # One per node where the nodes allow it; two on one node rather than
+      # one pod unscheduled.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: identity }
+          matchLabelKeys: [pod-template-hash]
+      initContainers:
+        - name: migrate
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:159ddc52b619201e343859e5afcf354a4648a365@sha256:cda7c49074ba5e67de1cc27ac46dd22b07321207ba4ca1e7707a567155f4133c
+          imagePullPolicy: IfNotPresent
+          args: [migrate, --config, /etc/identity/config.json]
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/identity, readOnly: true }
+            - { name: owner-database, mountPath: /var/run/identity/database, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: identity
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:159ddc52b619201e343859e5afcf354a4648a365@sha256:cda7c49074ba5e67de1cc27ac46dd22b07321207ba4ca1e7707a567155f4133c
+          imagePullPolicy: IfNotPresent
+          args: [serve, --config, /etc/identity/config.json]
+          ports:
+            # The configuration's `listen`.
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: config, mountPath: /etc/identity, readOnly: true }
+            - { name: app-database, mountPath: /var/run/identity/database, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap: { name: identity-config }
+        - name: owner-database
+          secret:
+            secretName: identity-owner
+            defaultMode: 0444
+            items:
+              - { key: database-url, path: url }
+        - name: app-database
+          secret:
+            secretName: identity-app
+            defaultMode: 0444
+            items:
+              - { key: database-url, path: url }
+        - name: tmp
+          emptyDir: {}
+      # SIGTERM lets what it is answering finish, and it exits 0.
+      terminationGracePeriodSeconds: 30
+---
+# One of the two stays up through a node drain, as ../spicedb/disruption.yaml
+# keeps SpiceDB's.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: identity
+  namespace: identity
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: identity }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity
+  namespace: identity
+spec:
+  type: ClusterIP
+  selector: { app: identity }
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# No pod in. The door's namespace is to be admitted here, to 8080 alone, when
+# it exists. Out: the resolver, and 5432 outside the cluster's pod and
+# service ranges, as ../chuggy-hosting/api.yaml's first two rules are. No
+# 443: it calls nothing on the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: identity-admits-nothing
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 5432 }

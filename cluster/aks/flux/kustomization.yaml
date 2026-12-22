@@ -25,6 +25,7 @@ resources:
   - external-secrets.yaml
   - github-app-token-minter.yaml
   - headlamp.yaml
+  - identity.yaml
   - milestone.yaml
   - monitoring.yaml
   - ory.yaml

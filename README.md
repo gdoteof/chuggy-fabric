@@ -1484,6 +1484,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     its migration
     cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/chuggy-hosting/     the Hosting API, let nothing in
+    cluster/aks/identity/           the identity service, let no pod in
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1675,6 +1676,8 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-hosting-api-cloudflare-api-token` | `chuggy-hosting` | `chuggy-hosting-api` | `cloudflare-api-token` |
 | `chuggy-hosting-api-operator-token` | `chuggy-hosting` | `chuggy-hosting-api` | `operator-token` |
 | `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
+| `identity-owner-password` | `identity`, `postgres-setup` | `identity-owner` | `password` |
+| `identity-app-password` | `identity`, `postgres-setup` | `identity-app` | `password` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1813,6 +1816,14 @@ newline:
 
     openssl rand -hex 32 | tr -d '\n' | az keyvault secret set --vault-name chuggy-production-kv --name chuggy-hosting-api-operator-token --file /dev/stdin --output none
     openssl rand -hex 32 | tr -d '\n' | az keyvault secret set --vault-name chuggy-production-kv --name chuggy-hosting-api-password --file /dev/stdin --output none
+
+The identity service's two rows are new, and not gtr's ([The identity
+service](#the-identity-service)): `identity_owner`'s password, which
+`migrate` signs in with, and `identity_app_login`'s, which `serve` does. Each
+Secret's ExternalSecret composes `database-url` from its own password alone,
+and both passwords also land in `postgres-setup`, without the URLs, for the
+Job that gives them to the roles. They are generated into the vault as the
+Hosting API's password is.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -2075,7 +2086,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   token. The Job `ory-database` makes Hydra's, Kratos's and Keto's databases
   and their two roles each as `cluster/apps/ory-namespace.yaml` describes,
   and `postgres_backup`, the role the backup dumps as; `spicedb-database`
-  makes SpiceDB's and its three roles ([SpiceDB](#spicedb)). The administrator is
+  makes SpiceDB's and its three roles ([SpiceDB](#spicedb)); `identity-database`
+  makes the identity service's, `identity`, with its owner and its app login
+  ([The identity service](#the-identity-service)). The administrator is
   no superuser on Azure, and a new database's `public` schema is
   `azure_pg_admin`'s: `cluster/aks/postgres-setup/ory.sql` says what that
   changes, and fails the Job when a grant on `public` granted nothing. Every
@@ -3234,6 +3247,44 @@ port-forward, which NetworkPolicy does not see:
 An app's path answers only to the operator token. The Cloudflare token admits the
 cluster's egress address alone, so a copy of it is of no use outside the
 cluster.
+
+### The identity service
+
+chuggy-ai/identity's server, which decides which tenant a person may enter,
+runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
+at `identity/server:159ddc52b619201e343859e5afcf354a4648a365` by that tag and
+its digest, built from `runs/build-identity-run.yaml`, spread over nodes
+where they can be and one kept through a drain. Its records are the database
+`identity` on the Azure server, which `identity-database` in `postgres-setup`
+makes as SpiceDB's is made, without the read-only pair: `identity_owner`
+owns it, and each pod's init container runs `migrate` as that role;
+`identity_app_login` may read and write rows and make nothing, and the
+server runs `serve` as it. Each reads its own role's URL, and the serving
+container mounts nothing of the owner's ([Secrets from the Key
+Vault](#secrets-from-the-key-vault)).
+
+Its one caller is to be the door, Ory Oathkeeper, which does not run yet. So
+nothing is let in: no Ingress, no route, and a NetworkPolicy that admits no
+pod; the door's namespace is to be admitted when it exists. Out, it reaches
+the resolver and Postgres on 5432 outside the cluster's pod and service
+ranges, and nothing else. `tests/aks-identity.py` holds this.
+
+An operator runs its commands in a running pod, as `identity_app_login`,
+with the pod's own configuration. Each prints its outcome as one line of
+JSON; `deployment` and `tenant` exit 0 when accepted, 1 when refused and 2
+when they could not run:
+
+    kubectl -n identity exec deploy/identity -c identity -- node --no-warnings packages/server/src/main.ts deployment '<DeploymentRequest>' --config /etc/identity/config.json
+    kubectl -n identity exec deploy/identity -c identity -- node --no-warnings packages/server/src/main.ts tenant '<tenant id>' '<TenantRequest>' --config /etc/identity/config.json
+    kubectl -n identity exec deploy/identity -c identity -- node --no-warnings packages/server/src/main.ts tenants '<person id>' --config /etc/identity/config.json
+
+The requests' shapes are chuggy-ai/identity's (`packages/server/AGENTS.md`).
+A new image is a change to `identity.yaml`, its tag and digest; nothing
+deploys a new commit by itself. `serve` answers `/readyz` only while the
+database is at exactly its build's migrations, so a release that adds a
+migration makes the old pods unready as soon as the first new pod's
+`migrate` has run, and the Service has no endpoint until the new pods
+serve.
 
 ### Postgres backup
 

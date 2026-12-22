@@ -1,0 +1,70 @@
+# The Job that makes the identity service's database and roles on the Azure
+# Postgres server (./identity.sql), as the administrator, by ./ory.yaml's
+# rules: its image, its TLS and what its namespace allows are that Job's.
+#
+# Each role's password is the vault secret the `secrets` layer writes here
+# into the Secrets `identity-owner` and `identity-app`
+# (../secrets/postgres-setup.yaml), and in `identity` into the URL that role
+# signs in with (../secrets/identity.yaml). So the URL a process connects with
+# and the password its role is given are one vault value, as SpiceDB's are.
+#
+# It grants CONNECT to `postgres_backup`, which `ory-database` makes, so it
+# fails and is run again until that Job has run once.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: identity-database
+  namespace: postgres-setup
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: { app: identity-database }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's `postgres` user.
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          # ./ory.yaml's.
+          image: postgres:18.4-alpine3.23@sha256:996d0920e4ff9df1fc19dacb904492f3c1ec0ec1cc338f0ad7123be7731c5f5e
+          command: [psql, --no-psqlrc, --file=/etc/identity-database/setup.sql]
+          env:
+            - name: PGHOST
+              value: "${POSTGRES_HOST}"
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              value: chuggyadmin
+            - name: PGSSLMODE
+              value: require
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-admin, key: password }
+            - name: IDENTITY_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: identity-owner, key: password }
+            - name: IDENTITY_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: identity-app, key: password }
+          volumeMounts:
+            - name: script
+              mountPath: /etc/identity-database
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap: { name: identity-database }

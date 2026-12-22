@@ -1,0 +1,13 @@
+# What the `identity` layer applies on AKS: the identity service
+# (./identity.yaml) and its configuration (./config.json).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - identity.yaml
+# Hashed, so an edit to the configuration is a new pod template, and the
+# Deployment rolls.
+configMapGenerator:
+  - name: identity-config
+    namespace: identity
+    files:
+      - config.json
