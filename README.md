@@ -1539,6 +1539,7 @@ empty or sensitive: a credential goes in a Secret.
 | `POSTGRES_BACKUP_RULE_ID` | `postgres_backup_rule_id` | the immutable ID of the data collection rule the Postgres backup's records go in by |
 | `DRIFT_RULE_ID` | `drift_rule_id` | the immutable ID of the data collection rule the drift checks' records go in by |
 | `AZURE_APPLIER_CLIENT_ID` | `azure_applier_client_id` | the client ID of the identity the run that applies `infra/azure` after a merge will sign in as, which the account layer makes |
+| `CLOUDFLARE_PLANNER_CLIENT_ID` | `cloudflare_planner_client_id` | the client ID of the identity the nightly plan of `infra/cloudflare` reads as, which the account layer makes |
 | `CHUG_BUILDER_CLIENT_ID` | `chug_builder_client_id` | the client ID of the identity the orchestrator's own build in `chug-build` pushes as |
 | `CHUG_CLIENT_ID` | `chug_client_id` | the client ID of the identity the orchestrator's server in `chug` reads its secrets from the Key Vault as |
 

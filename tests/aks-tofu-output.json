@@ -19,6 +19,11 @@
     "type": "string",
     "value": "77777777-7777-7777-7777-777777777777"
   },
+  "cloudflare_planner_client_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "88888888-8888-8888-8888-888888888888"
+  },
   "cluster_name": {
     "sensitive": false,
     "type": "string",

@@ -71,9 +71,10 @@ moves under the same rule and stays inside `versions.tf`'s `required_version`.
 Key Vault, registry and storage account, admit only the addresses in the
 account layer's `operator_ip_ranges`, which this reads from that layer's state
 (`account.tf`). The account layer is applied first, and exports that list,
-`operators_action_group_id` and `azure_applier_client_id`, the client ID of the
-identity the run that applies this layer after a merge signs in as; without them a plan here fails before proposing
-anything. The API also admits the cluster's own outbound address,
+`operators_action_group_id`, `azure_applier_client_id`, the client ID of the
+identity the run that applies this layer after a merge signs in as, and
+`cloudflare_planner_client_id`, the one the nightly plan of `infra/cloudflare`
+reads as; without them a plan here fails before proposing anything. The API also admits the cluster's own outbound address,
 `chuggy-production-egress` (`aks.tf`), which its pods reach it from.
 
 From anywhere else, the API refuses a token or kubeconfig, and a plan here
