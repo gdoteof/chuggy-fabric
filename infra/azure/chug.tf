@@ -34,7 +34,7 @@ locals {
     "chug-session-key",
     "chug-web-client-secret",
     # The company account's DNS token for chug.gy, which infra/cloudflare is
-    # given as TF_VAR_company_dns_token to declare the orchestrator's records
+    # given as TF_VAR_company_dns_token to declare chug.chug.gy's record
     # (infra/cloudflare/chug.tf). Nothing in the cluster reads it.
     "cloudflare-token-company-dns",
     # The private half of a read-only deploy key on chuggy-ai/chuggy, with

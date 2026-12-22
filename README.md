@@ -2793,8 +2793,9 @@ pull its worker image through `registry.chug.gy` and take the job.
 chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
 the machine it runs on now, served at `chug.chug.gy`, and at `next.chug.gy`
 through [the door](#the-door). It is the `chug` app: not the `chuggy` layer's
-control plane, and sharing nothing with it. To keep the two apart, everything of the orchestrator's is named `chug` and kept in
-files of that name: `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
+control plane, and sharing nothing with it. To keep the two apart, everything
+of the orchestrator's is named `chug` and kept in files of that name:
+`infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
 `cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/` and
 `cluster/aks/chug/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
@@ -2892,7 +2893,8 @@ token. Two Ingresses serve it through Traefik and the company account's
 tunnel: `chug` at `chug.chug.gy`, and `chug-next` at `next.chug.gy`, every
 request of which Traefik first asks [the door](#the-door) about
 (`cluster/aks/chug/next.yaml`). Its egress is DNS, Postgres and the Key
-Vault at their private addresses, and HTTPS at public ones, never the metadata addresses.
+Vault at their private addresses, and HTTPS at public ones, never the
+metadata addresses.
 
 Its configuration, the whole `server.json`, is the vault secret
 `chug-server-config`, as text, which External Secrets copies into the
@@ -3364,8 +3366,8 @@ written to disk:
    old key out, `rewrite '{keys: [.keys[-1]]}'`, and raise the round again.
 
 `tests/aks-door.py` holds all of this, its route included, to the render,
-and runs the rules in Oathkeeper itself, the template in helm and the Job's script against a
-stand-in Hydra.
+and runs the rules in Oathkeeper itself, the template in helm and the Job's
+script against a stand-in Hydra.
 
 ### Postgres backup
 
