@@ -530,7 +530,8 @@
 
         # The company Cloudflare account's tokens under infra/cloudflare: none
         # writes R2 beyond a bucket's objects, and each administrator a plan
-        # reads is admitted by admit-operators.sh.
+        # reads is admitted by admit-operators.sh. The Postgres backup's token
+        # is there, and is planned only while no company token writes R2.
         cloudflare-tokens = import ./tests/cloudflare-tokens.nix { inherit pkgs; };
 
         # The company account's backup bucket, made and filled by

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Refuse a company-account Cloudflare token that may write R2 beyond a
-bucket's objects, and an administrator admit-operators.sh does not admit.
+bucket's objects, a Postgres backup token that is not the company account's
+or is planned beside such a token, and an administrator admit-operators.sh
+does not admit.
 
     cloudflare-tokens.py <repository root>
 
-It reads the Terraform under infra/cloudflare, and never runs it.
+It reads the Terraform under infra/cloudflare, and runs none of it but the
+one expression it evaluates (WRITERS), with `tofu console` or, without it,
+`terraform console`.
 
 READING. Each .tf file is read by a lexer. A string runs from its quote to
 the one closing it; `${...}` or `%{...}` in it is code, which may hold strings
@@ -29,13 +33,29 @@ naming the block and the group, and so is a string that holds a template and
 `Workers R2`, which this cannot resolve. A string elsewhere in the block, a
 precondition's among them, is not a group the token holds.
 
+THE BACKUP'S TOKEN. cluster/aks/postgres-backup/backup.yaml and restore.yaml
+each name one `BUCKET` (`{ name: BUCKET, value: ... }`). For each, exactly
+one `cloudflare_account_token` block holds a string ending
+`_default_<BUCKET>`, a comment counting for nothing; it has
+`provider = cloudflare.company`, and its `lifecycle` holds a `precondition`
+whose `condition` is, token for token, each of PRECONDITIONS: that the company
+account still offers Workers R2 Storage Write, without which the writers'
+check finds nothing, and that `local.company_r2_writers` is empty.
+`postgres_backup_r2_endpoint`'s `value` is exactly ENDPOINT.
+
+WRITERS. `local.company_r2_writers` reads
+`data.cloudflare_account_tokens.company.result` exactly once. That is
+replaced with `var.tokens`, and the console, run with HOME in its work
+directory, evaluates it over FIXTURE, a name to its policies of (effect,
+groups); it must give WRITERS_EXPECTED, sorted.
+
 ADMINISTRATORS. The `cloudflare-token-admin(-x)` names in providers.tf and
 variables.tf are exactly the Key Vault secrets in admit-operators.sh's
 `administrators`, so no account is read by a plan whose administrator's
 filter that script does not set.
 
-THE CASES, each on a copy of the layer, after the tree, each refused with the
-finding named or passing as given:
+THE CASES, each on a copy of the layer and cluster/aks/postgres-backup,
+after the tree, each refused with the finding named or passing as given:
 
 - Workers R2 Storage Write added to `company_claude_sessions`: refused;
 - `kratos_courier`'s group made `com.cloudflare.api.account/Workers R2 Data
@@ -48,20 +68,54 @@ finding named or passing as given:
 - its group made `com.cloudflare.edge.r2.bucket/Workers R2 Storage Bucket Item
   Write`: passes;
 - a `lifecycle` precondition on it naming
-  `com.cloudflare.api.account/Workers R2 Storage Write`: passes.
+  `com.cloudflare.api.account/Workers R2 Storage Write`: passes;
+- in company_r2_writers, `policy.effect == "allow" &&` dropped, the Bucket
+  Item Write exclusion dropped, `"Workers R2 "` narrowed to
+  `"Workers R2 Storage "`, `sort(` dropped, or the data source replaced with
+  `[]`: each refused;
+- the backup token's writers or group precondition made `true`, its provider
+  and account left the Chuggy account's, its endpoint left the Chuggy
+  account's, the old `postgres_backup` block kept beside it, or restore.yaml's
+  `BUCKET` changed: each refused.
 
 A case whose text is not found in the copy fails. The copy is made by content
 and its files made writable, as the tree in the Nix store is read-only.
 
-Exit 0 clean, 1 on a finding.
+Exit 0 clean, 1 on a finding, 2 when neither tofu nor terraform is on PATH.
 """
 
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 LAYER = Path("infra/cloudflare")
+BACKUP = Path("cluster/aks/postgres-backup")
+BUCKET_MANIFESTS = ("backup.yaml", "restore.yaml")
+BUCKET_ENV = re.compile(r"\{\s*name:\s*BUCKET,\s*value:\s*([^\s,}]+)\s*\}")
+WRITERS = "company_r2_writers"
+TOKENS = ("data", ".", "cloudflare_account_tokens", ".", "company", ".", "result")
+PRECONDITIONS = (
+    'contains(keys(local.company_permission_groups), "com.cloudflare.api.account/Workers R2 Storage Write")',
+    "length(local.company_r2_writers) == 0",
+)
+ENDPOINT = '"https://${local.company_account_id}.r2.cloudflarestorage.com"'
+FIXTURE = {
+    "backup": [("allow", ["Workers R2 Storage Bucket Item Write"])],
+    "reader": [("allow", ["Workers R2 Storage Read", "Workers R2 Data Catalog Read",
+                          "Workers R2 SQL Read", "Workers R2 Storage Metadata Read"])],
+    "writer": [("allow", ["Email Sending Write", "Workers R2 Storage Write"])],
+    "catalog": [("allow", ["Workers R2 Data Catalog Write"])],
+    "unknown": [("allow", ["Workers R2 SQL Write"])],
+    "second": [("allow", ["DNS Write"]), ("allow", ["Workers R2 Storage Write"])],
+    "denied": [("deny", ["Workers R2 Storage Write"]), ("allow", ["DNS Write"])],
+    "mail": [("allow", ["Email Sending Write"])],
+}
+WRITERS_EXPECTED = ["catalog", "second", "unknown", "writer"]
 COMPANY_BLOCKS = ("company_claude_sessions", "kratos_courier", "company_dns")
 WRITES_R2 = re.compile(r"Workers R2 .* Write")
 OBJECTS_ONLY = "Workers R2 Storage Bucket Item Write"
@@ -70,6 +124,10 @@ OPENERS = {"{": "}", "[": "]", "(": ")"}
 
 
 class Unreadable(Exception):
+    pass
+
+
+class CannotRun(Exception):
     pass
 
 
@@ -191,8 +249,10 @@ class Layer:
     def __init__(self, directory):
         self.findings = []
         self.files = {}
+        self.texts = {}
         for path in sorted(directory.glob("*.tf")):
             text = path.read_text()
+            self.texts[path.name] = text
             try:
                 tokens = lex(text, path.name)
                 top = [t for t in tokens if t.depth == 0]
@@ -201,8 +261,16 @@ class Layer:
                 self.findings.append(str(error))
         self.blocks = {}
         self.locals = {}
+        self.resources = {}
         for name, (tokens, top, pairs) in self.files.items():
             for i in range(len(top) - 3):
+                if (
+                    top[i].is_("ident", "resource")
+                    and top[i + 1].kind == "string"
+                    and top[i + 2].kind == "string"
+                    and top[i + 3].is_("punct", "{")
+                ):
+                    self.resources[(top[i + 1].text, top[i + 2].text)] = (name, i + 3, pairs[i + 3])
                 if (
                     top[i].is_("ident", "resource")
                     and top[i + 1].is_("string", "cloudflare_account_token")
@@ -218,6 +286,11 @@ class Layer:
                         if entry in self.locals:
                             self.findings.append(f"{name}: local.{entry} is declared twice")
                         self.locals[entry] = (name, span)
+
+    def source(self, name, span):
+        """The text of span of top, as written."""
+        _, top, _ = self.files[name]
+        return self.texts[name][top[span[0]].start : top[span[1] - 1].end]
 
     def inside(self, name, span):
         """Every token, at any depth, from the first of span to its last."""
@@ -270,6 +343,25 @@ def attributes(top, open_, close, pairs, name, findings):
         while i < close and top[i].kind != "newline":
             i = pairs.get(i, i) + 1
     return found
+
+
+def nested(top, open_, close, pairs, kind):
+    """A body's own nested blocks of a kind, each as (open, close) of top."""
+    found = []
+    i = open_ + 1
+    while i < close:
+        if top[i].kind == "newline":
+            i += 1
+            continue
+        if top[i].is_("ident", kind) and i + 1 < close and top[i + 1].is_("punct", "{"):
+            found.append((i + 1, pairs[i + 1]))
+        while i < close and top[i].kind != "newline":
+            i = pairs.get(i, i) + 1
+    return found
+
+
+def shape(tokens):
+    return [(t.kind, t.text, t.template) for t in tokens if t.kind != "newline"]
 
 
 def reads(tokens):
@@ -342,6 +434,113 @@ def check_tokens(layer):
     return findings
 
 
+def check_backup(root, layer):
+    findings = []
+    buckets = []
+    for manifest in BUCKET_MANIFESTS:
+        path = root / BACKUP / manifest
+        if not path.is_file():
+            findings.append(f"{BACKUP / manifest} is not found")
+            continue
+        lines = [line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
+        named = [m for line in lines for m in BUCKET_ENV.findall(line)]
+        if len(named) != 1:
+            findings.append(f"{BACKUP / manifest} names {len(named)} BUCKETs, not one")
+            continue
+        buckets.append((manifest, named[0]))
+    expected = [shape(lex(p, "precondition")) for p in PRECONDITIONS]
+    for manifest, bucket in buckets:
+        holders = []
+        for block, (name, open_, close) in sorted(layer.blocks.items()):
+            if any(t.kind == "string" and t.text.endswith(f"_default_{bucket}") for t in layer.inside(name, (open_, close + 1))):
+                holders.append(block)
+        if len(holders) != 1:
+            findings.append(
+                f"{manifest}'s BUCKET {bucket} is held by {len(holders)} cloudflare_account_token blocks, not one"
+                + (f": {', '.join(holders)}" if holders else ""))
+            continue
+        block = holders[0]
+        name, open_, close = layer.blocks[block]
+        _, top, pairs = layer.files[name]
+        own = attributes(top, open_, close, pairs, name, [])
+        if "provider" not in own or value(layer, name, own["provider"]) != [
+                ("ident", "cloudflare"), ("punct", "."), ("ident", "company")]:
+            findings.append(f"{name}: cloudflare_account_token.{block}, {bucket}'s token, is not on provider = cloudflare.company")
+        conditions = []
+        for lo, lc in nested(top, open_, close, pairs, "lifecycle"):
+            for po, pc in nested(top, lo, lc, pairs, "precondition"):
+                attrs = attributes(top, po, pc, pairs, name, [])
+                if "condition" in attrs:
+                    conditions.append(shape(layer.inside(name, attrs["condition"])))
+        for text, want in zip(PRECONDITIONS, expected):
+            if want not in conditions:
+                findings.append(f"{name}: cloudflare_account_token.{block}, {bucket}'s token, has no precondition `{text}`")
+    endpoint = layer.resources.get(("azurerm_key_vault_secret", "postgres_backup_r2_endpoint"))
+    if endpoint is None:
+        findings.append("azurerm_key_vault_secret.postgres_backup_r2_endpoint is not found")
+    else:
+        name, open_, close = endpoint
+        _, top, pairs = layer.files[name]
+        own = attributes(top, open_, close, pairs, name, [])
+        written = layer.source(name, own["value"]) if "value" in own else None
+        if written != ENDPOINT:
+            findings.append(f"{name}: postgres_backup_r2_endpoint's value is {written!r}, not {ENDPOINT}")
+    return findings
+
+
+def console():
+    for tool in ("tofu", "terraform"):
+        found = shutil.which(tool)
+        if found:
+            return found
+    raise CannotRun("neither tofu nor terraform is on PATH")
+
+
+def check_writers(layer):
+    if WRITERS not in layer.locals:
+        return [f"local.{WRITERS} is not found"]
+    name, span = layer.locals[WRITERS]
+    _, top, _ = layer.files[name]
+    tokens = top[span[0] : span[1]]
+    texts = [t.text for t in tokens]
+    at = [i for i in range(len(texts) - len(TOKENS) + 1)
+          if tuple(texts[i : i + len(TOKENS)]) == TOKENS and all(t.depth == 0 for t in tokens[i : i + len(TOKENS)])]
+    if len(at) != 1:
+        return [f"{name}: local.{WRITERS} reads {'.'.join(TOKENS[::2])} {len(at)} times, not once"]
+    base = tokens[0].start
+    text = layer.texts[name][base : tokens[-1].end]
+    first, last = tokens[at[0]], tokens[at[0] + len(TOKENS) - 1]
+    text = text[: first.start - base] + "var.tokens" + text[last.end - base :]
+    tool = console()
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        (work / "main.tf").write_text(
+            "variable \"tokens\" {\n"
+            "  type = list(object({ name = string, policies = list(object({"
+            " effect = string, permission_groups = list(object({ name = string })) })) }))\n"
+            "}\n\n"
+            f"locals {{\n  {WRITERS} = {text}\n}}\n")
+        (work / "fixture.tfvars.json").write_text(json.dumps({"tokens": [
+            {"name": token, "policies": [
+                {"effect": effect, "permission_groups": [{"name": g} for g in groups]}
+                for effect, groups in policies]}
+            for token, policies in FIXTURE.items()]}))
+        env = {"HOME": str(work), "PATH": os.environ.get("PATH", ""), "CHECKPOINT_DISABLE": "1",
+               "TF_IN_AUTOMATION": "1", "NO_COLOR": "1"}
+        run = subprocess.run(
+            [tool, "console", "-var-file=fixture.tfvars.json"], cwd=work, env=env,
+            input=f"jsonencode(local.{WRITERS})\n", capture_output=True, text=True, timeout=120)
+    if run.returncode != 0:
+        return [f"{name}: local.{WRITERS} does not evaluate: " + " ".join((run.stderr or run.stdout).split())]
+    try:
+        got = json.loads(json.loads(run.stdout.strip()))
+    except ValueError:
+        return [f"{name}: local.{WRITERS} gives what is not a list: {run.stdout.strip()!r}"]
+    if got != WRITERS_EXPECTED:
+        return [f"{name}: local.{WRITERS} gives {got} over the fixture, not {WRITERS_EXPECTED}"]
+    return []
+
+
 def check_administrators(directory):
     findings = []
     declared = set()
@@ -370,7 +569,8 @@ def check(root):
     if not directory.is_dir():
         return [f"{directory} is not a directory"]
     layer = Layer(directory)
-    return layer.findings + check_tokens(layer) + check_administrators(directory)
+    return (layer.findings + check_tokens(layer) + check_backup(root, layer) + check_writers(layer)
+            + check_administrators(directory))
 
 
 KRATOS_GROUP = '''    permission_groups = [{ id = local.company_permission_groups["com.cloudflare.api.account/Email Sending Write"] }]
@@ -385,35 +585,61 @@ KRATOS_HEAD = '''resource "cloudflare_account_token" "kratos_courier" {
 '''
 
 
+COMPANY = f"{LAYER}/company.tf"
+BACKUP_TF = f"{LAYER}/postgres-backup.tf"
+ADMIT = f"{LAYER}/admit-operators.sh"
+RESTORE = f"{BACKUP}/restore.yaml"
+OLD_TOKEN = '''resource "cloudflare_account_token" "postgres_backup" {
+  account_id = local.account_id
+  name       = "chuggy-postgres-backup"
+
+  policies = [{
+    effect = "allow"
+    permission_groups = [{
+      id = local.permission_groups["com.cloudflare.edge.r2.bucket/Workers R2 Storage Bucket Item Write"]
+    }]
+    resources = jsonencode({
+      "com.cloudflare.edge.r2.bucket.${local.account_id}_default_chuggy-postgres-backups" = "*"
+    })
+  }]
+}
+
+'''
+BACKUP_HEAD = '''resource "cloudflare_account_token" "postgres_backups" {
+  provider   = cloudflare.company
+  account_id = local.company_account_id
+'''
+
+
 def group(name):
     return KRATOS_GROUP.replace("com.cloudflare.api.account/Email Sending Write", name)
 
 
 CASES = [
-    ("Workers R2 Storage Write added to company_claude_sessions", "company.tf",
+    ("Workers R2 Storage Write added to company_claude_sessions", COMPANY,
      '    "com.cloudflare.api.account" = [\n',
      '    "com.cloudflare.api.account" = [\n      "Workers R2 Storage Write",\n',
      "company_claude_sessions holds 'Workers R2 Storage Write'"),
-    ("kratos_courier's group made Workers R2 Data Catalog Write", "company.tf",
+    ("kratos_courier's group made Workers R2 Data Catalog Write", COMPANY,
      KRATOS_GROUP, group("com.cloudflare.api.account/Workers R2 Data Catalog Write"),
      "kratos_courier holds 'com.cloudflare.api.account/Workers R2 Data Catalog Write'"),
-    ("kratos_courier's resources above its permission_groups, its group Storage Write", "company.tf",
+    ("kratos_courier's resources above its permission_groups, its group Storage Write", COMPANY,
      KRATOS_GROUP + KRATOS_RESOURCES,
      KRATOS_RESOURCES.replace("  }]\n", "") + group("com.cloudflare.api.account/Workers R2 Storage Write") + "  }]\n",
      "kratos_courier holds 'com.cloudflare.api.account/Workers R2 Storage Write'"),
-    ("kratos_courier's group written as a template", "company.tf",
+    ("kratos_courier's group written as a template", COMPANY,
      KRATOS_GROUP, group('com.cloudflare.api.account/Workers R2 ${"Storage"} Write'),
      "kratos_courier names Workers R2 in a template"),
-    ("kratos_courier's provider line dropped", "company.tf",
+    ("kratos_courier's provider line dropped", COMPANY,
      KRATOS_HEAD, KRATOS_HEAD.replace("  provider   = cloudflare.company\n", ""),
      "kratos_courier has account_id = local.company_account_id without provider = cloudflare.company"),
-    ("the company administrator dropped from admit-operators.sh", "admit-operators.sh",
+    ("the company administrator dropped from admit-operators.sh", ADMIT,
      " cloudflare-token-admin-company:\"", '"',
      "cloudflare-token-admin-company is read by a plan here and not admitted"),
-    ("kratos_courier's group made Workers R2 Storage Bucket Item Write", "company.tf",
+    ("kratos_courier's group made Workers R2 Storage Bucket Item Write", COMPANY,
      KRATOS_GROUP, group("com.cloudflare.edge.r2.bucket/Workers R2 Storage Bucket Item Write"),
      None),
-    ("a precondition on kratos_courier naming Workers R2 Storage Write", "company.tf",
+    ("a precondition on kratos_courier naming Workers R2 Storage Write", COMPANY,
      KRATOS_HEAD,
      KRATOS_HEAD + '''
   lifecycle {
@@ -424,13 +650,50 @@ CASES = [
   }
 ''',
      None),
+    ("company_r2_writers without its effect", COMPANY,
+     'policy.effect == "allow" && anytrue', "anytrue",
+     "company_r2_writers gives ['catalog', 'denied', 'second', 'unknown', 'writer']"),
+    ("company_r2_writers without its Bucket Item Write exclusion", COMPANY,
+     ' && group.name != "Workers R2 Storage Bucket Item Write"', "",
+     "company_r2_writers gives ['backup', 'catalog', 'second', 'unknown', 'writer']"),
+    ("company_r2_writers narrowed to Workers R2 Storage", COMPANY,
+     'startswith(group.name, "Workers R2 ")', 'startswith(group.name, "Workers R2 Storage ")',
+     "company_r2_writers gives ['second', 'writer']"),
+    ("company_r2_writers unsorted", COMPANY,
+     "company_r2_writers = sort([", "company_r2_writers = ([",
+     "company_r2_writers gives ['writer', 'catalog', 'unknown', 'second']"),
+    ("company_r2_writers reading [] for the company's tokens", COMPANY,
+     "for token in data.cloudflare_account_tokens.company.result :", "for token in [] :",
+     "company_r2_writers reads data.cloudflare_account_tokens.company.result 0 times"),
+    ("the backup token's writers precondition made true", BACKUP_TF,
+     "condition     = length(local.company_r2_writers) == 0", "condition     = true",
+     "has no precondition `length(local.company_r2_writers) == 0`"),
+    ("the backup token's group precondition made true", BACKUP_TF,
+     'condition     = contains(keys(local.company_permission_groups), "com.cloudflare.api.account/Workers R2 Storage Write")',
+     "condition     = true",
+     "has no precondition `contains(keys(local.company_permission_groups)"),
+    ("the backup token left on the default provider and the Chuggy account", BACKUP_TF,
+     BACKUP_HEAD, BACKUP_HEAD.replace("  provider   = cloudflare.company\n", "").replace(
+         "local.company_account_id", "local.account_id"),
+     "chuggy-postgres-backups's token, is not on provider = cloudflare.company"),
+    ("the backup's endpoint left on the Chuggy account", BACKUP_TF,
+     "https://${local.company_account_id}.r2", "https://${local.account_id}.r2",
+     "postgres_backup_r2_endpoint's value is"),
+    ("the old postgres_backup token kept beside the new", BACKUP_TF,
+     BACKUP_HEAD, OLD_TOKEN + BACKUP_HEAD,
+     "is held by 2 cloudflare_account_token blocks, not one: postgres_backup, postgres_backups"),
+    ("restore.yaml's BUCKET changed", RESTORE,
+     "{ name: BUCKET, value: chuggy-postgres-backups }", "{ name: BUCKET, value: chuggy-postgres-restores }",
+     "restore.yaml's BUCKET chuggy-postgres-restores is held by 0 cloudflare_account_token blocks"),
 ]
 
 
 def copy(source, target):
     target.mkdir(parents=True)
     for path in source.iterdir():
-        if path.is_file():
+        if path.is_dir():
+            copy(path, target / path.name)
+        elif path.is_file():
             (target / path.name).write_bytes(path.read_bytes())
             (target / path.name).chmod(0o644)
 
@@ -440,7 +703,8 @@ def run_cases(root):
     for title, file, old, new, expect in CASES:
         with tempfile.TemporaryDirectory() as work:
             copy(root / LAYER, Path(work) / LAYER)
-            path = Path(work) / LAYER / file
+            copy(root / BACKUP, Path(work) / BACKUP)
+            path = Path(work) / file
             text = path.read_text()
             if old not in text:
                 failures.append(f"case {title}: its text is not found in {file}")
@@ -457,8 +721,11 @@ def run_cases(root):
 
 def main():
     root = Path(sys.argv[1]).resolve()
-    findings = check(root)
-    failures = findings + run_cases(root)
+    try:
+        failures = check(root) + run_cases(root)
+    except CannotRun as error:
+        print(f"cloudflare-tokens: cannot run: {error}", file=sys.stderr)
+        sys.exit(2)
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:
