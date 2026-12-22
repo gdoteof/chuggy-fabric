@@ -1,5 +1,6 @@
 # The identity service, cluster/aks/identity/, rendered with every AKS layer by
-# `kubectl kustomize`: `serve` sees only the app's URL, and no pod is let in.
+# `kubectl kustomize`: `serve` sees only the app's URL, and the door's pods
+# alone are let in.
 # What it holds, and why, is aks-identity.py's header.
 { pkgs }:
 

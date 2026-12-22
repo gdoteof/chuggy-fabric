@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Refuse an identity service that `serve` could reach the owner's database
-URL from, that a pod could reach, or that runs other than as it is meant to,
-read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
-mapping among them, and never off the files.
+URL from, that a pod but the door's could reach, or that runs other than as
+it is meant to, read off what `kubectl kustomize` renders of every AKS layer,
+its Secrets' mapping among them, and never off the files.
 
     aks-identity.py <repository root>
 
@@ -44,9 +44,12 @@ probe /healthz, readiness /readyz, on the configuration's port.
 A CLUSTERIP SERVICE `identity` ON 8080, selecting the pods, and the
 namespace's only Service; no Ingress or IngressRoute in it.
 
-NO POD IS ADMITTED. A policy in `identity` selects every pod there for both
-ingress and egress, and no policy any layer renders in `identity` has an
-ingress rule. Each egress rule names its ports and peers and is one of two:
+THE DOOR'S PODS ALONE ARE ADMITTED. A policy in `identity` selects every pod
+there for both ingress and egress, and every ingress rule any layer renders
+in `identity` admits, from the namespace `door`, pods labelled `app: door`,
+to TCP 8080 alone; one does. That those are the door's pods, and that the
+door reaches this Service's pods at that port, is tests/aks-door.py's. Each
+egress rule names its ports and peers and is one of two:
 53 alone to kube-dns, or TCP 5432 alone to address blocks that except the
 cluster's pod and service ranges (infra/azure/aks.tf). Both are there, and no
 rule lets out 443 or anything else.
@@ -81,6 +84,15 @@ POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job
 KUBE_DNS = {
     "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
     "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
+THE_DOOR = {
+    "from": [
+        {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "door"}},
+            "podSelector": {"matchLabels": {"app": "door"}},
+        }
+    ],
+    "ports": [{"protocol": "TCP", "port": PORT}],
 }
 
 failures = []
@@ -385,7 +397,7 @@ for route in in_namespace:
     if route.get("kind") in ("Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute"):
         refuse(f"{name(route)} routes into {NAMESPACE}")
 
-# --- no pod in, DNS and Postgres out ----------------------------------------
+# --- the door's pods in, DNS and Postgres out ---------------------------------
 
 aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
 CLUSTER = [
@@ -420,19 +432,24 @@ def kind_of(rule):
 
 
 kinds = set()
+admitted = 0
 for policy in policies:
     pspec = policy["spec"]
     for rule in pspec.get("ingress") or []:
-        refuse(f"{name(policy)} admits {rule}")
+        if rule != THE_DOOR:
+            refuse(f"{name(policy)} admits {rule}, not the door's pods to {PORT} alone")
+        admitted += 1
     for rule in pspec.get("egress") or []:
         kind = kind_of(rule)
         if kind is None:
             refuse(f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns nor 5432 outside the cluster")
         kinds.add(kind)
+if not admitted:
+    refuse(f"no policy in {NAMESPACE} admits the door's pods")
 if not {"dns", "postgres"} <= kinds:
     refuse(f"{NAMESPACE}'s policies let out {sorted(k for k in kinds if k)}, not both DNS and Postgres")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, no pod in, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods alone in, held")

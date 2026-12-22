@@ -1,6 +1,6 @@
 # The identity service, chuggy-ai/identity's server, which decides which
-# tenant a person may enter. Its one caller is to be the door, Ory
-# Oathkeeper, which does not run yet; until it does, nothing calls it.
+# tenant a person may enter. Its one caller is the door, Ory Oathkeeper
+# (../door/), which asks /check of each request it lets through.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
@@ -22,11 +22,12 @@
 # endpoint until a new pod serves. Each process holds at most ten
 # connections, so a rollout, two pods and one more, holds at most thirty.
 #
-# NOTHING IN: no Ingress, no route, and a policy that admits no pod. An
-# operator reaches it through `kubectl exec` or `kubectl port-forward`,
-# which NetworkPolicy does not see. Out, the resolver and 5432 outside the
-# cluster's pod and service ranges (infra/azure/aks.tf), where the Azure
-# server is, and nothing else. tests/aks-identity.py holds this.
+# THE DOOR'S PODS IN, AND NOTHING ELSE: no Ingress, no route, and a policy
+# that admits the door's pods to 8080 alone. An operator reaches it through
+# `kubectl exec` or `kubectl port-forward`, which NetworkPolicy does not see.
+# Out, the resolver and 5432 outside the cluster's pod and service ranges
+# (infra/azure/aks.tf), where the Azure server is, and nothing else.
+# tests/aks-identity.py holds this, and tests/aks-door.py the door's side.
 ---
 apiVersion: v1
 kind: Namespace
@@ -171,18 +172,27 @@ spec:
       port: 8080
       targetPort: http
 ---
-# No pod in. The door's namespace is to be admitted here, to 8080 alone, when
-# it exists. Out: the resolver, and 5432 outside the cluster's pod and
-# service ranges, as ../chuggy-hosting/api.yaml's first two rules are. No
-# 443: it calls nothing on the internet.
+# In, the door's pods (../door/door.yaml), to 8080 alone, and no other pod.
+# Out: the resolver, and 5432 outside the cluster's pod and service ranges,
+# as ../chuggy-hosting/api.yaml's first two rules are. No 443: it calls
+# nothing on the internet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: identity-admits-nothing
+  name: identity-admits-the-door
   namespace: identity
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: door
+          podSelector:
+            matchLabels: { app: door }
+      ports:
+        - { protocol: TCP, port: 8080 }
   egress:
     - to:
         - namespaceSelector:

@@ -19,6 +19,11 @@
 # Hydra's cookies stay host-only: auth.chug.gy and id.chug.gy are one site,
 # which is all `Lax` asks.
 #
+# THE DOOR IS AKS's ALONE (../door/). Hydra publishes its keys, the set
+# `chuggy.door`, beside its own two, and Kratos returns a sign-in to its
+# product, https://next.chug.gy. Neither is gtr's, and gtr's files do not
+# change.
+#
 # The identity schema's `$id`, https://id.vteng.io/schemas/default, is a
 # name and not a place: Kratos serves the schema at its own URL and stores
 # the name with each identity, so it is kept.
@@ -68,6 +73,8 @@ spec:
             - { name: URLS_ERROR, value: 'https://id.chug.gy/error' }
             - { name: URLS_POST_LOGOUT_REDIRECT, value: 'https://id.chug.gy/welcome' }
             - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy"]' }
+            # gtr's two sets, and the door's, which ../door/publish.yaml puts.
+            - { name: WEBFINGER_JWKS_BROADCAST_KEYS, value: '["hydra.openid.id-token", "hydra.jwt.access-token", "chuggy.door"]' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }
             limits: { memory: 512Mi }
@@ -96,7 +103,9 @@ spec:
             - { name: SERVE_PUBLIC_CORS_ENABLED, value: 'true' }
             - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy"]' }
             - { name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: 'https://app.chug.gy/' }
-            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy"]' }
+            # And the door's product, which a sign-in the door sends a browser
+            # to returns to (../door/config.yaml).
+            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy", "https://next.chug.gy"]' }
             - { name: SELFSERVICE_FLOWS_ERROR_UI_URL, value: 'https://id.chug.gy/error' }
             - { name: SELFSERVICE_FLOWS_LOGIN_UI_URL, value: 'https://id.chug.gy/login' }
             - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://app.chug.gy/invite' }

@@ -1484,7 +1484,11 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     its migration
     cluster/aks/chuggy-git/         chuggy's own git service
     cluster/aks/chuggy-hosting/     the Hosting API, let nothing in
-    cluster/aks/identity/           the identity service, let no pod in
+    cluster/aks/identity/           the identity service, let in by the door
+                                    alone
+    cluster/aks/door/               the door, Ory Oathkeeper, and the Job
+                                    that publishes its key; nothing routed
+                                    to it yet ([The door](#the-door))
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
     cluster/aks/settings.py         the settings ConfigMap, from `terraform output`
@@ -1678,6 +1682,8 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
 | `identity-owner-password` | `identity`, `postgres-setup` | `identity-owner` | `password` |
 | `identity-app-password` | `identity`, `postgres-setup` | `identity-app` | `password` |
+| `door-keys-jwks` | `door` | `door-keys` | `jwks` |
+| `door-keys-jwks` | `ory` | `door-public-keys` | `jwks.json` |
 
 The first sixteen are what `chuggy-secrets-sync` writes on gtr, and what
 [Generated credentials](#generated-credentials) says of them holds of the
@@ -1824,6 +1830,12 @@ Secret's ExternalSecret composes `database-url` from its own password alone,
 and both passwords also land in `postgres-setup`, without the URLs, for the
 Job that gives them to the roles. They are generated into the vault as the
 Hosting API's password is.
+
+`door-keys-jwks` is the door's signing keys, a JSON Web Key Set of private
+RSA keys ([The door](#the-door)). It lands whole in `door` alone. In `ory`
+it is only the input of `door-public-keys`'s template, which replaces the
+Secret's contents with `jwks.json`, each key's `kty`, `kid`, `use`, `alg`,
+`n` and `e` and nothing else, for the Job that publishes them at Hydra.
 
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
@@ -2530,7 +2542,7 @@ of zero (`cluster/aks/platform/priority.yaml`):
 | Class | Value | Carried by |
 |---|---|---|
 | `chuggy-durable` | 1000000 | the api, the ticket service, the finalizer and the worker plane |
-| `chuggy-serving` | 100000 | every other Deployment of the `chuggy` layer, and Ory's |
+| `chuggy-serving` | 100000 | every other Deployment of the `chuggy` layer, Ory's and the door |
 | `chuggy-logs` | 100000, preempting nothing | Alloy |
 
 Every other pod the layers run keeps zero: monitoring but Alloy, Headlamp,
@@ -3263,11 +3275,11 @@ server runs `serve` as it. Each reads its own role's URL, and the serving
 container mounts nothing of the owner's ([Secrets from the Key
 Vault](#secrets-from-the-key-vault)).
 
-Its one caller is to be the door, Ory Oathkeeper, which does not run yet. So
-nothing is let in: no Ingress, no route, and a NetworkPolicy that admits no
-pod; the door's namespace is to be admitted when it exists. Out, it reaches
-the resolver and Postgres on 5432 outside the cluster's pod and service
-ranges, and nothing else. `tests/aks-identity.py` holds this.
+Its one caller is the door ([The door](#the-door)). So the door's pods
+alone are let in, on 8080: no Ingress, no route, and a NetworkPolicy that
+admits nothing else. Out, it reaches the resolver and Postgres on 5432
+outside the cluster's pod and service ranges, and nothing else.
+`tests/aks-identity.py` and `tests/aks-door.py` hold this.
 
 An operator runs its commands in a running pod, as `identity_app_login`,
 with the pod's own configuration. Each prints its outcome as one line of
@@ -3285,6 +3297,68 @@ database is at exactly its build's migrations, so a release that adds a
 migration makes the old pods unready as soon as the first new pod's
 `migrate` has run, and the Service has no endpoint until the new pods
 serve.
+
+### The door
+
+Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
+front of https://next.chug.gy: two pods over two zones, read-only, with no
+API token, answering Traefik's forward-auth on its API port, 4456, alone.
+Nothing is routed to it yet, and nothing serves its proxy port.
+
+Every request but a file under `/files/` must carry a Kratos session
+cookie, which the door checks with Kratos by GET whatever the caller's
+method. It then asks the identity service whether that person may make that
+request of that tenant, from that origin, and passes on the claims the
+service answers with as a token, which the product is given in place of
+the cookie. Without a session, a browser is sent to sign in at
+https://id.chug.gy and is returned to https://next.chug.gy; anything else is
+401, a bearer token too: the command line's sign-in and a runner's machine
+token come later. A refusal is 403; a URL no rule matches, 404. Its rules
+are `cluster/aks/door/rules.json`.
+
+**What a product must check** of the token, on every request, before it
+reads a claim:
+
+- its signature, RS256, by the key of its `kid` in
+  https://auth.chug.gy/.well-known/jwks.json;
+- `iss`, which is `https://auth.chug.gy`;
+- `aud`, which carries the product's own URL, and is refused when it does
+  not: another product's token is not this one's;
+- `exp`; the door's tokens live five minutes.
+
+**The key.** The door signs with the last key of the set in the vault's
+`door-keys-jwks` ([Secrets from the Key
+Vault](#secrets-from-the-key-vault)), and re-reads the file every 30
+seconds; a new set needs no restart. The Job `door-publish-keys` in `ory`
+puts the set's public members to Hydra as `chuggy.door`, which Hydra on AKS
+publishes beside its own two sets, and fails unless the public key set then
+carries every `kid` and no private member. A changed set is published by
+raising `fabric.chuggy.dev/door-key-round` in
+`cluster/aks/door/publish.yaml`, which runs the Job again.
+
+A key is replaced so that no product meets a `kid` it cannot find: the new
+public key is published beside the old before the door signs with it. Each
+step rewrites the vault's set through a pipe, so no key is printed or
+written to disk:
+
+    vault() { az keyvault secret "$1" --vault-name chuggy-production-kv --name door-keys-jwks "${@:2}"; }
+    rewrite() { vault show --query value -o tsv | jq -c "$1" | vault set --file /dev/stdin --output none; }
+
+1. Put a new key first, so the old one still signs:
+   `docker run --rm oryd/oathkeeper:v26.2.0 credentials generate --alg RS256 | jq -c --slurpfile old <(vault show --query value -o tsv) '{keys: (.keys + $old[0].keys)}' | vault set --file /dev/stdin --output none`.
+   The first set is the generated one alone:
+   `docker run --rm oryd/oathkeeper:v26.2.0 credentials generate --alg RS256 | vault set --file /dev/stdin --output none`.
+2. Once both Secrets carry it, within the hour, raise the round and merge.
+   The Job publishes both public keys.
+3. Once every product has read the published set again, put the new key
+   last: `rewrite '{keys: (.keys | reverse)}'`. The door signs with it
+   within the hour and 30 seconds.
+4. Five minutes after it does, no token by the old key is alive: take the
+   old key out, `rewrite '{keys: [.keys[-1]]}'`, and raise the round again.
+
+`tests/aks-door.py` holds all of this to the render, and runs the rules in
+Oathkeeper itself, the template in helm and the Job's script against a
+stand-in Hydra.
 
 ### Postgres backup
 
