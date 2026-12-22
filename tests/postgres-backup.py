@@ -428,6 +428,11 @@ def start_server():
         CREATE ROLE chuggy_scheduler;
         CREATE ROLE chuggy_finalizer;
         CREATE ROLE kratos;
+        CREATE ROLE admin LOGIN CREATEROLE NOSUPERUSER;
+        SET ROLE admin;
+        CREATE ROLE chug_owner;
+        GRANT chug_owner TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
+        RESET ROLE;
         CREATE DATABASE chuggy OWNER chuggy_owner;
         CREATE DATABASE kratos OWNER kratos;
         CREATE DATABASE azure_sys;

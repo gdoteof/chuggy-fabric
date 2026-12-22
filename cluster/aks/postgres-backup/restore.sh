@@ -82,31 +82,28 @@ trap 'pg_ctl --pgdata="$SCRATCH_DIR/data" --mode=immediate stop >/dev/null 2>&1 
 
 sql() { psql -X --no-align --tuples-only -v ON_ERROR_STOP=1 "$@"; }
 
-# A line of pg_dumpall's that grants a role to a role, and the grantor it
-# names. fmtId quotes a name it does not leave lowercase, so an unquoted role
-# here is lowercase and no keyword of a GRANT on an object is.
-membership='^GRANT ("([^"]|"")+"|[a-z_][a-z0-9_$]*) TO '
-grantor=' GRANTED BY ("([^"]|"")+"|[a-z_][a-z0-9_$]*);$'
-memberships() { sed -nE "/$membership/{s/$grantor/;/;p}"; }
-
-# The roles, with each membership granted by the scratch superuser: the
-# source's grantors are Azure's superuser and the server's administrator,
-# which have no such standing here. Each error is printed and the load goes
-# on past it; the one left is the tablespace at a directory only Azure's
-# server has. Every role the copy creates has to exist after it, and every
-# membership the copy grants has to be on the server with its options, as
-# pg_dumpall writes it of this server as dump.sh does of the source.
-sed -E "/$membership/s/$grantor/;/" "$plain/globals.sql" |
-  psql -X --quiet --dbname=postgres >/dev/null
+name='("([^"]|"")+"|[a-z_][a-z0-9_$]*)'
+memberships() { sed -nE "/^GRANT $name TO /p"; }
+declare -A admin=()
+while IFS= read -r line; do
+  [[ $line =~ ^GRANT\ $name\ TO\ $name\ WITH\ ADMIN\ OPTION ]] && admin["${BASH_REMATCH[1]} ${BASH_REMATCH[3]}"]=1
+done <"$plain/globals.sql"
+while IFS= read -r line; do
+  if [[ $line =~ ^GRANT\ $name\ TO\ .*\ GRANTED\ BY\ $name\;$ ]] && [ -z "${admin["${BASH_REMATCH[1]} ${BASH_REMATCH[3]}"]-}" ]; then
+    line="${line% GRANTED BY *};"
+  fi
+  printf '%s\n' "$line"
+done <"$plain/globals.sql" >"$SCRATCH_DIR/globals.sql"
+psql -X --quiet --dbname=postgres --file="$SCRATCH_DIR/globals.sql" >/dev/null
 while read -r role; do
   present=$(sql --dbname=postgres --set=r="$role" <<<"SELECT count(*) FROM pg_roles WHERE rolname = :'r'")
   [ "$present" = 1 ] || refuse "$stamp's role $role is not restored"
 done < <(sed -n 's/^CREATE ROLE \([A-Za-z0-9_]*\);$/\1/p' "$plain/globals.sql")
-restored=$(pg_dumpall --globals-only --no-role-passwords | memberships) ||
+restored=$(pg_dumpall --globals-only --no-role-passwords | memberships | sed "s/ GRANTED BY $PGUSER;\$/;/") ||
   refuse "the scratch server's roles do not dump"
 while IFS= read -r line; do
   grep -qxF -- "$line" <<<"$restored" || refuse "$stamp's membership $line is not restored"
-done < <(memberships <"$plain/globals.sql")
+done < <(memberships <"$SCRATCH_DIR/globals.sql")
 
 # Azure's own extensions, which Azure installs in `postgres` and a server
 # elsewhere does not have. Nothing of chuggy's or Ory's uses them, so either,
