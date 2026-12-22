@@ -16,12 +16,15 @@
 #   copy  Through the Chuggy account's administrator (cloudflare-token-admin),
 #         makes a token of Workers R2 Storage Bucket Item Read on that
 #         account's chuggy-postgres-backups, and through the company's one of
-#         Item Write on the company's. rclone, in the image backup.yaml runs,
-#         lists the old bucket's postgres/, copies it with --immutable, checks
-#         every object by its bytes (`check --one-way --download`; a large
-#         object's hash is rclone's own metadata, which copy carries over),
-#         and lists it again, refusing if the listing changed, so nothing
-#         added meanwhile is left behind.
+#         Item Write on the company's. R2 honours a new token some seconds
+#         after the API calls it active, so before it lists, copy waits up to
+#         three minutes until R2 lists both buckets with the two tokens.
+#         rclone, in the image backup.yaml runs, lists the old bucket's
+#         postgres/, copies it with --immutable, checks every object by its
+#         bytes (`check --one-way --download`; a large object's hash is
+#         rclone's own metadata, which copy carries over), and lists it again,
+#         refusing if the listing changed, so nothing added meanwhile is left
+#         behind.
 #   tidy  Deletes every token in either account whose name begins
 #         `backup-bucket.sh `: one an earlier run could not delete.
 #
@@ -321,7 +324,7 @@ rclone() {
 }
 
 copy_backups() {
-  local reads writes before after
+  local reads writes before after attempt
   reads=$(group "$chuggy" "Workers R2 Storage Bucket Item Read" com.cloudflare.edge.r2.bucket)
   writes=$(group "$company" "Workers R2 Storage Bucket Item Write" com.cloudflare.edge.r2.bucket)
   make_token "$chuggy" read "$reads" "com.cloudflare.edge.r2.bucket.${chuggy}_default_$bucket"
@@ -331,6 +334,15 @@ copy_backups() {
   new_id=$token_id
   new_secret=$(printf '%s' "$token_value" | sha256sum | cut -d' ' -f1)
   unset token_value
+
+  for attempt in $(seq 90); do
+    if rclone lsf -R --files-only --format ps "old:$bucket/postgres/" >/dev/null 2>&1 &&
+      rclone lsf -R --files-only --format ps "new:$bucket/postgres/" >/dev/null 2>&1; then
+      break
+    fi
+    [ "$attempt" -lt 90 ] || refuse "R2 did not honour the copy's tokens within three minutes"
+    sleep 2
+  done
 
   before=$(rclone lsf -R --files-only --format ps "old:$bucket/postgres/" | LC_ALL=C sort)
   [ -n "$before" ] || refuse "the old bucket holds nothing under postgres/"

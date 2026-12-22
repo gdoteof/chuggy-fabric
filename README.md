@@ -1535,6 +1535,7 @@ empty or sensitive: a credential goes in a Secret.
 | `REGISTRY_FRONT_CLIENT_ID` | `registry_front_client_id` | the client ID of the identity the read-only registry front for members' runners reads the registry as |
 | `POSTGRES_BACKUP_CLIENT_ID` | `postgres_backup_client_id` | the client ID of the identity the Postgres backup's report sends its record as |
 | `POSTGRES_BACKUP_RULE_ID` | `postgres_backup_rule_id` | the immutable ID of the data collection rule the Postgres backup's records go in by |
+| `DRIFT_RULE_ID` | `drift_rule_id` | the immutable ID of the data collection rule the drift checks' records go in by |
 | `AZURE_APPLIER_CLIENT_ID` | `azure_applier_client_id` | the client ID of the identity the run that applies `infra/azure` after a merge will sign in as, which the account layer makes |
 
 A setting is a row here and an entry in `SETTINGS` in `settings.py`, and the
@@ -3532,6 +3533,29 @@ guard lists therefore takes two tickets, the guard's list first. File an
 merged: its checks read the ticket's change from its merge base with `main`,
 so they refuse it until then, and its agent, set to make them pass, may undo
 the other change.
+
+### Drift
+
+A hand change to what Terraform governs, in Azure or in Cloudflare, is found
+the next morning, not undone unread by the next apply. Each night one check
+plans each root, `infra/azure` and `infra/cloudflare`, against `main`, and
+neither applies anything.
+
+Each check sends one record to the table `Drift_CL`: `Check`, the root it
+planned; `Commit`, the fabric commit it read; and `Differences`, how many
+resources and outputs differ, 0 for nothing to change. It sends it through the
+data collection rule `DRIFT_RULE_ID` (`infra/azure/drift.tf`). A plan's
+contents and values never leave the run.
+
+**The alert path is Azure Monitor's.** `chuggy-production-drift` mails the
+operators when a record has differences, naming the check and how many
+differ, and again the next morning while they remain. A difference is a hand
+change, or a merge not yet applied. `chuggy-production-drift-missing` mails
+them when a check has sent no record in 26 hours, naming it: it failed, did
+not start, or could not send. It waits for `drift_missing_alert` until both
+checks have sent.
+
+An operator reads the records with `Drift_CL | order by TimeGenerated desc`.
 
 ### Bootstrap
 
