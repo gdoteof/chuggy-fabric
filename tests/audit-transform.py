@@ -5,9 +5,10 @@
 
 infra/azure/monitoring.tf's transformation decides which rows of
 AKSAuditAdmin are never stored. Its KQL is held to one shape, two patterns
-in a `case`, and the patterns are run here over sample rows: a dry-run and a
-lease's update are dropped, and a write that only carries their text in
-another parameter is kept. It does not run KQL.
+each under its verb, and the patterns are run here over sample rows: a dry-run
+patch and a lease's update are dropped. A write that only carries their text
+in another parameter is kept, and so is any other verb's `dryRun=All`, which
+the API server does not always honour. It does not run KQL.
 """
 
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 
 SHAPE = re.compile(
     r'source \| where case\( '
-    r'RequestUri matches regex @"(?P<dry_run>[^"]+)", false, '
+    r'Verb == "patch", iif\(RequestUri matches regex @"(?P<dry_run>[^"]+)", false, true\), '
     r'Verb == "update", iif\(RequestUri matches regex @"(?P<lease>[^"]+)", false, true\), '
     r'true\)'
 )
@@ -28,7 +29,6 @@ DROPPED = [
     ("patch", "/apis/scheduling.k8s.io/v1/priorityclasses/chuggy-logs"
               "?dryRun=All&fieldManager=kustomize-controller&force=true"),
     ("patch", SECRET + "?fieldManager=x&dryRun=All"),
-    ("create", "/api/v1/namespaces/chuggy/secrets?dryRun=All"),
     ("update", LEASE),
     ("update", LEASE + "?timeout=5s"),
 ]
@@ -37,6 +37,12 @@ KEPT = [
     ("", ""),
     ("update", ""),
     ("", LEASE),
+    ("", SECRET + "?dryRun=All"),
+    ("create", "/api/v1/namespaces/chuggy/secrets?dryRun=All"),
+    ("create", "/api/v1/namespaces/chuggy/serviceaccounts/api/token?dryRun=All"),
+    ("update", SECRET + "?dryRun=All"),
+    ("delete", SECRET + "?dryRun=All"),
+    ("deletecollection", "/api/v1/namespaces/chuggy/secrets?dryRun=All"),
     ("patch", SECRET + "?fieldManager=kustomize-controller&force=true"),
     ("patch", SECRET + "?fieldManager=dryRun=All"),
     ("patch", SECRET + "?fieldManager=x?dryRun=All"),
@@ -66,7 +72,8 @@ def main(root):
     dry_run, lease = re.compile(shape["dry_run"]), re.compile(shape["lease"])
 
     def dropped(verb, uri):
-        return bool(dry_run.search(uri) or (verb == "update" and lease.search(uri)))
+        pattern = {"patch": dry_run, "update": lease}.get(verb)
+        return bool(pattern and pattern.search(uri))
 
     return [f"kept, and should be dropped: {row}" for row in DROPPED if not dropped(*row)] + [
         f"dropped, and should be kept: {row}" for row in KEPT if dropped(*row)]

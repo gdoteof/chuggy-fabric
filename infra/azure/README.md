@@ -170,8 +170,8 @@ Azure role assignment the account layer makes; anyone else needs one too.
   `postgres_standby_zone` gives it a zone-redundant one.
 - A Log Analytics workspace keeping a year of audit logs:
   - the Kubernetes API's (`kube-audit-admin`, which leaves out reads), less
-    dry-runs and lease renewals, which the workspace's default data collection
-    rule drops before they are taken in (`monitoring.tf`);
+    dry-run patches and lease renewals, which the workspace's default data
+    collection rule drops before they are taken in (`monitoring.tf`);
   - Postgres's, with pgaudit logging DDL and role changes;
   - every Key Vault secret access;
   - the Container Registry's sign-ins and repository events.

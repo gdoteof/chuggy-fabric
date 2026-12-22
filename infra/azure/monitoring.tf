@@ -92,10 +92,15 @@ resource "azurerm_monitor_diagnostic_setting" "registry" {
 }
 
 # The workspace's default rule, which filters what the diagnostic settings
-# send. It drops two kinds of row from the Kubernetes audit log, over half of
-# it, and neither records a change: a dry-run, nearly all of them Flux's,
-# which is never persisted; and an update of a Lease, which is a leader
-# election's renewal. A Lease's create and delete are kept.
+# send. It drops two kinds of row from the Kubernetes audit log, about half of
+# it, and neither is audit: a dry-run patch, nearly all of them Flux's, which
+# is never persisted; and an update of a Lease, which is a leader election's
+# renewal. A Lease's create and delete are kept.
+#
+# Only a patch's `dryRun` parameter is believed, because the API server reads
+# a patch's options from the query alone. A delete that sends a body has its
+# query ignored, and a service account's token is issued whatever `dryRun`
+# says, so either could carry the parameter and still take effect.
 #
 # Both are matched anchored, on the parameter and the path themselves. A
 # query parameter's value is the client's to choose, so matching the text
@@ -112,7 +117,7 @@ resource "azurerm_monitor_data_collection_rule" "workspace" {
   resource_group_name = azurerm_resource_group.main.name
   location            = var.location
   kind                = "WorkspaceTransforms"
-  description         = "Leaves dry-runs and lease renewals out of the Kubernetes audit log."
+  description         = "Leaves dry-run patches and lease renewals out of the Kubernetes audit log."
   tags                = local.tags
 
   destinations {
@@ -128,7 +133,7 @@ resource "azurerm_monitor_data_collection_rule" "workspace" {
     transform_kql = <<-KQL
       source
       | where case(
-          RequestUri matches regex @"^[^?]*\?(.*&)?dryRun=All(&|$)", false,
+          Verb == "patch", iif(RequestUri matches regex @"^[^?]*\?(.*&)?dryRun=All(&|$)", false, true),
           Verb == "update", iif(RequestUri matches regex @"^/apis/coordination\.k8s\.io/v1/namespaces/[^/]+/leases/[^/?]+(\?|$)", false, true),
           true)
     KQL
