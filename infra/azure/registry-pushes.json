@@ -18,7 +18,8 @@
       "track-record/server",
       "sirdocalot/server",
       "chuggy-git/server",
-      "chuggy-hosting/api"
+      "chuggy-hosting/api",
+      "identity/server"
     ]
   }
 }
