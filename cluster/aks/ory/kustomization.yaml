@@ -12,8 +12,9 @@
 # as one inside it. What differs here is a patch, in ./aks.yaml, and the
 # objects the files of this directory add: ./chug-client.yaml, the chug CLI's
 # client; ./courier.yaml, the courier; ./disruption.yaml, the servers'
-# disruption budgets; ./service-account.yaml, the account they all run as;
-# ./traefik.yaml, Traefik's reading of this namespace's Secrets; and
+# disruption budgets; ./identity-network-policy.yaml, Hydra's admin port
+# admitting the identity service; ./service-account.yaml, the account they all
+# run as; ./traefik.yaml, Traefik's reading of this namespace's Secrets; and
 # ./verification-limit.yaml, the rate limit. gtr's `apps` layer applies the
 # same files with the rest of cluster/apps/.
 #
@@ -38,6 +39,7 @@ resources:
   - chug-client.yaml
   - courier.yaml
   - disruption.yaml
+  - identity-network-policy.yaml
   - service-account.yaml
   - traefik.yaml
   - verification-limit.yaml

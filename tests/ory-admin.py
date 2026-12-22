@@ -24,6 +24,9 @@ Service onto the container and held equal to the config document, and reading
 a caller from another namespace as the rendered workloads it selects; each
 holds here unchanged. Only the admin ports are held here.
 
+THE RENDER IS GTR'S. AKS applies the same policy and one more, and
+tests/aks-identity.py holds whom these ports admit there.
+
 WHAT THIS GATE CANNOT RESOLVE IT REFUSES rather than passes, as keto.py does: on
 an element admitting an admin port, a peer of another shape, a peer outside
 `ory` that selects no workload the render places there, `endPort`, a port that

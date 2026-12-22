@@ -1,0 +1,33 @@
+# Hydra's admin port, 4445, admits the identity service's pods
+# (../identity/identity.yaml), which put, create and delete each machine's
+# client there. The port authenticates nobody: what it admits may register any
+# client and accept any login, so exec in one of those pods, or a pod made in
+# `identity` with their label, may too.
+#
+# A POLICY OF ITS OWN, because cluster/apps/ory-network-policy.yaml is gtr's as
+# well and gtr runs no identity service. The two add up: this one admits
+# nothing else, and that one goes on admitting `ory` and the chuggy API to this
+# port and anyone to 4444, where the service reads the public keys.
+#
+# HYDRA'S PODS ALONE ARE SELECTED: a pod a policy selects is closed to all that
+# no policy admits. tests/aks-identity.py holds this, and whom every admin port
+# in `ory` admits on AKS.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hydra-admin-admits-identity
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels: { app: hydra }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels: { app: identity }
+      ports:
+        - { protocol: TCP, port: 4445 }

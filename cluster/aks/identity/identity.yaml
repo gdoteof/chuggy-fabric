@@ -1,8 +1,10 @@
 # The identity service, chuggy-ai/identity's server, which decides which
 # tenant a person may enter. The door, Ory Oathkeeper (../door/), asks /check
 # of each request it lets through, and Traefik sends the service those the
-# door lets through at https://identity.chug.gy (./route.yaml). This image
-# serves none of that address's paths and answers them 404.
+# door lets through at https://identity.chug.gy (./route.yaml): a tenant's
+# machines, which it adds, lists, rekeys and ends. It keeps each machine's
+# OAuth client at Hydra (../ory/), by the admin port, which authenticates
+# nobody, and verifies the door's token by the keys at the public one.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
@@ -21,15 +23,18 @@
 # A RELEASE WITH A NEW MIGRATION makes the old pods unready: `serve` answers
 # /readyz only while the database is at exactly its build's migrations, and
 # the first new pod's `migrate` moves it past them. The Service then has no
-# endpoint until a new pod serves. Each process holds at most ten
-# connections, so a rollout, two pods and one more, holds at most thirty.
+# endpoint until a new pod serves. Each process holds at most twelve
+# connections, ten to answer by and two to carry out client work, so a
+# rollout, two pods and one more, holds at most thirty-six.
 #
 # THE DOOR'S PODS AND TRAEFIK'S IN, AND NOTHING ELSE: a policy admits them to
 # 8080 alone. /check, /healthz and /readyz are on that port, and no route
 # reaches them (./route.yaml). An operator reaches it through `kubectl exec`
 # or `kubectl port-forward`, which NetworkPolicy does not see.
-# Out, the resolver and 5432 outside the cluster's pod and service ranges
-# (infra/azure/aks.tf), where the Azure server is, and nothing else.
+# Out, the resolver, 5432 outside the cluster's pod and service ranges
+# (infra/azure/aks.tf), where the Azure server is, and Hydra's pods on their
+# public and admin ports, and nothing else. ../ory/identity-network-policy.yaml
+# admits these pods to the admin port.
 # tests/aks-identity.py holds this, and tests/aks-door.py the door's side.
 ---
 apiVersion: v1
@@ -83,7 +88,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:1e933def98f9d2be5c1de0530768c9c7bb8de748@sha256:62d32dbe8ba798cc092f8338b401227d427f7b50b9089bbaecf27b3db75d0596
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483@sha256:b02d01190fbb5481f57c2f2c39cc01dd0120f669483a303843e7d72dac7a2f87
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -100,7 +105,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:1e933def98f9d2be5c1de0530768c9c7bb8de748@sha256:62d32dbe8ba798cc092f8338b401227d427f7b50b9089bbaecf27b3db75d0596
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483@sha256:b02d01190fbb5481f57c2f2c39cc01dd0120f669483a303843e7d72dac7a2f87
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
@@ -178,8 +183,9 @@ spec:
 # In, the door's pods (../door/door.yaml) and Traefik's
 # (../platform/traefik.yaml), to 8080 alone, and no other pod.
 # Out: the resolver, and 5432 outside the cluster's pod and service ranges,
-# as ../chuggy-hosting/api.yaml's first two rules are. No 443: it calls
-# nothing on the internet.
+# as ../chuggy-hosting/api.yaml's first two rules are; and Hydra's pods, at
+# their own ports, 4444 for the keys and 4445 for the machines' clients. No
+# 443: it calls nothing on the internet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -224,3 +230,12 @@ spec:
               - 10.43.0.0/16
       ports:
         - { protocol: TCP, port: 5432 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ory
+          podSelector:
+            matchLabels: { app: hydra }
+      ports:
+        - { protocol: TCP, port: 4444 }
+        - { protocol: TCP, port: 4445 }

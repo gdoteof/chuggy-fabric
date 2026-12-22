@@ -1,1 +1,14 @@
-{"listen":{"host":"0.0.0.0","port":8080},"databaseUrlFile":"/var/run/identity/database/url"}
+{
+  "listen": { "host": "0.0.0.0", "port": 8080 },
+  "databaseUrlFile": "/var/run/identity/database/url",
+  "audience": "https://identity.chug.gy",
+  "door": {
+    "issuer": "https://auth.chug.gy",
+    "jwksUrl": "http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json",
+    "audience": "https://chug.chug.gy/door"
+  },
+  "hydra": {
+    "adminUrl": "http://hydra-admin.ory.svc.cluster.local:4445",
+    "tokenUrl": "https://auth.chug.gy/oauth2/token"
+  }
+}
