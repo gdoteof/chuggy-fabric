@@ -2260,6 +2260,8 @@ repositories. The tokens it and the worker plane mount are unchanged.
 `build-system` runs every build and publish gtr's `cluster/build-system` runs,
 in three namespaces of its own, and pushes to the Container Registry at
 `${REGISTRY_LOGIN_SERVER}`, which pods reach through its private endpoint.
+Every build pulls Docker Hub's images through Google's public mirror,
+`mirror.gcr.io`, as `cluster/aks/build-system/buildkitd.toml` says and why.
 Each file's header argues its part; this is the whole.
 
 **Two identities, one a namespace.** A build runs a commit's code, so it
