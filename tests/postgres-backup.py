@@ -39,7 +39,11 @@ security with policies for two other roles, and rows. `postgres` holds
 extensions named as Azure's own are, `azure` and `pgaadauth`, from
 $SOURCE_POSTGRES, the source server's binaries, which also have a third,
 `not_azure`; the scratch server the restore starts is the PostgreSQL on PATH,
-which has none of them.
+which has none of them. `admin`, a CREATEROLE login and no superuser, makes
+`chug_owner` and grants it to itself `WITH INHERIT FALSE, SET TRUE`, as
+production's administrator does each owner, so the source holds a grant with
+two grantors: the bootstrap superuser's, with ADMIN OPTION, made as the role
+was, and `admin`'s own. Every rehearsal restores both.
 
 THE IDENTITY, read from the render: the backup's pod is labelled for the
 webhook, runs as the service account annotated with the client ID

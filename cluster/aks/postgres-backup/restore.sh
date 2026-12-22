@@ -13,7 +13,8 @@
 # from now and no older than $MAX_AGE_HOURS; it decrypts with the identity
 # given, and age refuses a byte changed after encryption; it holds a finished
 # dump; every role and every membership it creates is restored, each
-# membership with its options, and each database restores with its owners and
+# membership with its options and under its grantor where the copy gives that
+# grantor standing (below), and each database restores with its owners and
 # grants, in one transaction, stopping at the first error, less
 # Azure's own extensions and their comments (below); every table the archive
 # carries data for is there; and the copy holds at least one row.
@@ -82,8 +83,19 @@ trap 'pg_ctl --pgdata="$SCRATCH_DIR/data" --mode=immediate stop >/dev/null 2>&1 
 
 sql() { psql -X --no-align --tuples-only -v ON_ERROR_STOP=1 "$@"; }
 
+# A role's name as pg_dumpall writes it, and its lines that grant a role to a
+# role. fmtId quotes a name it does not leave lowercase, so an unquoted role
+# here is lowercase and no keyword of a GRANT on an object is.
 name='("([^"]|"")+"|[a-z_][a-z0-9_$]*)'
 memberships() { sed -nE "/^GRANT $name TO /p"; }
+
+# The roles as the scratch server is to load them. A grant whose grantor the
+# copy grants no ADMIN OPTION on its role is made by the scratch superuser:
+# its grantor was a superuser at the source, with no standing here. Every
+# other keeps its grantor, because a grant by another grantor is another
+# grant, and one GRANT made over another changes only the options it names.
+# pg_dumpall writes a grantor's ADMIN grant before the grants it makes, so
+# each loads once the lines before it have.
 declare -A admin=()
 while IFS= read -r line; do
   [[ $line =~ ^GRANT\ $name\ TO\ $name\ WITH\ ADMIN\ OPTION ]] && admin["${BASH_REMATCH[1]} ${BASH_REMATCH[3]}"]=1
@@ -94,6 +106,13 @@ while IFS= read -r line; do
   fi
   printf '%s\n' "$line"
 done <"$plain/globals.sql" >"$SCRATCH_DIR/globals.sql"
+
+# Each error is printed and the load goes on past it; the one left is the
+# tablespace at a directory only Azure's server has. Every role the copy
+# creates has to exist after it. Every role grant the rewrite holds has to be
+# on the server, under the same grantor, as pg_dumpall writes it of this
+# server as dump.sh does of the source; the scratch superuser is the grantor
+# a line without one is made by.
 psql -X --quiet --dbname=postgres --file="$SCRATCH_DIR/globals.sql" >/dev/null
 while read -r role; do
   present=$(sql --dbname=postgres --set=r="$role" <<<"SELECT count(*) FROM pg_roles WHERE rolname = :'r'")
