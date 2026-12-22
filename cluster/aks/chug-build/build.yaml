@@ -1,12 +1,13 @@
 # The orchestrator's image at one commit of chuggy-ai/chuggy, for
 # linux/arm64, pushed to the shared registry as
 # REGISTRY_LOGIN_SERVER/chug/server:<commit>, by the orchestrator's own grant
-# on `chug/` (infra/azure/chug.tf): no staging and no publish. One Task, one
+# on `chug/` (infra/azure/chug.tf): no staging and no publish. Then a release that runs
+# it, pushed as REGISTRY_LOGIN_SERVER/chug/release (release.sh). One Task, one
 # pod, on the arm64 builder pool, where the run file places it.
 #
 # THE REPOSITORY AND THE IMAGE ARE THE TASK'S, not the run's: the key below
 # is sent to fetch chuggy-ai/chuggy and nothing else, and the identity pushes
-# that one image. A run names only the commit.
+# that one image and its release. A run names only the commit.
 #
 # THE DEPLOY KEY IS IN `fetch` ALONE. `fetch` mounts the Secret `chug-source`
 # (../secrets/chug.yaml), a read-only deploy key on chuggy-ai/chuggy and
@@ -20,9 +21,10 @@
 # named in `azure.workload.identity/skip-containers`, so the webhook gives
 # them neither the federated token nor its variables, and neither mounts
 # `registry`, the emptyDir acr-login.sh writes the registry credential into.
-# The steps that hold the credential, `login`, `push` and `tag`, run images
-# pinned here and scripts this repository carries, and read what `build`
-# left in /workspace as data. Steps run one after another, each in its own
+# The steps that hold the credential, `login`, `push`, `tag`, `tags` and
+# `release`, run images pinned here and scripts this repository carries, and
+# read what `build` left in /workspace as data. The last two read nothing
+# there: what they pass on is in `registry`, which no code step mounts. Steps run one after another, each in its own
 # container.
 #
 # THE BUILD STEP CARRIES WHAT ROOTLESS BUILDKIT NEEDS, as `build-half` does
@@ -49,10 +51,16 @@ spec:
     - name: digest
       description: The digest the registry serves under the commit's tag.
       type: string
+    - name: release
+      description: The version the release was pushed under.
+      type: string
   volumes:
     - name: scripts
       configMap:
         name: chug-build-scripts
+    - name: manifests
+      configMap:
+        name: chug-release-manifests
     - name: registry
       emptyDir: {}
     - name: tmp
@@ -201,4 +209,60 @@ spec:
         limits: { memory: 256Mi }
       volumeMounts:
         - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: tags
+      image: ghcr.io/regclient/regctl:v0.11.6-alpine@sha256:5fe7c6a6206e1d9d71af719674c9db03e74a4ae221a32089b691f5b55533d6ea
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/image.sh, tags]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        - { name: IMAGE, value: "${REGISTRY_LOGIN_SERVER}/chug/release" }
+        - { name: TAGS, value: /registry/tags }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: registry, mountPath: /registry }
+    - name: release
+      image: ghcr.io/fluxcd/flux-cli:v2.6.4@sha256:d6734ea180b0f5135e6a343482da1a669c526ef85525da53a6415c6a9f359861
+      imagePullPolicy: IfNotPresent
+      command: [/bin/sh, /scripts/release.sh]
+      env:
+        - { name: HOME, value: /registry }
+        - { name: DOCKER_CONFIG, value: /registry/.docker }
+        # Where flux makes the archive it pushes.
+        - { name: TMPDIR, value: /registry }
+        - { name: MANIFESTS, value: /manifests }
+        - { name: WORK, value: /registry/release }
+        - { name: TAGS, value: /registry/tags }
+        - { name: COMMIT, value: $(params.commit) }
+        - { name: DIGEST_FILE, value: $(results.digest.path) }
+        - { name: RELEASE, value: "${REGISTRY_LOGIN_SERVER}/chug/release" }
+        - { name: RESULT_VERSION, value: $(results.release.path) }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        seccompProfile: { type: RuntimeDefault }
+      computeResources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+      volumeMounts:
+        - { name: scripts, mountPath: /scripts, readOnly: true }
+        - { name: manifests, mountPath: /manifests, readOnly: true }
         - { name: registry, mountPath: /registry }

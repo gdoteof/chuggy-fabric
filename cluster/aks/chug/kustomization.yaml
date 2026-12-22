@@ -1,5 +1,6 @@
 # What the `chug` layer applies on AKS: what the orchestrator at chug.chug.gy,
-# chuggy-ai/chuggy's server, the `chug` app, stands on (./chug.yaml), its route at
+# chuggy-ai/chuggy's server, the `chug` app, stands on (./chug.yaml), its releases'
+# source (./release.yaml), its route at
 # next.chug.gy through the door (./next.yaml), and Traefik's read of this
 # namespace's Secrets. It is not the older chuggy, whose control plane
 # the `chuggy` layer runs, and shares nothing with it (README.md, "The
@@ -9,4 +10,5 @@ kind: Kustomization
 resources:
   - chug.yaml
   - next.yaml
+  - release.yaml
   - traefik.yaml

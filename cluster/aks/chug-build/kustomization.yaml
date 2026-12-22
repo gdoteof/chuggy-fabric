@@ -29,6 +29,19 @@ configMapGenerator:
       - ../build-system/buildkitd.toml
       - build.sh
       - tag.sh
+      - release.sh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  # What a release carries, as this repository holds it when the build runs.
+  # Not substituted: the layer that applies the release does that.
+  - name: chug-release-manifests
+    namespace: chug-build
+    files:
+      - ../chug-migrate/chug-migrate.yaml
+      - ../chug-effects/chug-effects.yaml
+      - ../chug-api/chug-api.yaml
     options:
       disableNameSuffixHash: true
       annotations:

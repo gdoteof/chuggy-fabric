@@ -45,6 +45,11 @@ neither of the others, whose directory is their pod's own. Flux prunes neither t
 
 NO METADATA. No NetworkPolicy admits 169.254.0.0/16 or 168.63.129.16.
 
+ITS RELEASES ARE THE BUILD'S. The one object outside `chug` is the layer
+`chug`'s OCIRepository flux-system/chug-release, of chug/release in the shared
+registry, at its highest version. Each other layer's kustomization is its one
+manifest and nothing else, since that file is all a release carries of it.
+
 NOTHING OF app.chug.gy. Nothing rendered names it.
 
 ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
@@ -105,6 +110,17 @@ ORDER = {
     "chug-effects": ("chug-migrate", "20m"),
     "chug-api": ("chug-effects", "15m"),
 }
+RELEASE = {
+    "apiVersion": "source.toolkit.fluxcd.io/v1",
+    "kind": "OCIRepository",
+    "metadata": {"name": "chug-release", "namespace": "flux-system"},
+    "spec": {
+        "interval": "1m",
+        "url": "oci://${REGISTRY_LOGIN_SERVER}/chug/release",
+        "provider": "azure",
+        "ref": {"semver": "*"},
+    },
+}
 UNPRUNED = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
 HOSTS = ("chug.chug.gy", "next.chug.gy")
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32"))
@@ -137,6 +153,9 @@ class View:
 
     def __init__(self):
         self.rendered = {layer: render(layer) for layer in ("chug", *WORKLOADS)}
+        self.kustomizations = {
+            layer: yaml.safe_load((AKS / layer / "kustomization.yaml").read_text()) for layer in WORKLOADS
+        }
         self.flux = {d["metadata"]["name"]: d["spec"] for d in render("flux") if d["kind"] == "Kustomization"}
         self.external = next(
             (
@@ -165,7 +184,7 @@ def check_documents(view):
             if document["kind"] == "Namespace":
                 if document["metadata"]["name"] != NAMESPACE:
                     out.append(f"{layer} makes the namespace {document['metadata']['name']}, not {NAMESPACE} alone")
-            elif document["metadata"].get("namespace") != NAMESPACE:
+            elif document["metadata"].get("namespace") != NAMESPACE and not (layer == "chug" and document == RELEASE):
                 out.append(f"{layer} renders {name(document)}, outside {NAMESPACE}")
         held = documents if layer != "chug" else [
             d for d in documents if d["kind"] in ("Deployment", "Job", "CronJob", "StatefulSet", "DaemonSet", "Pod")
@@ -175,6 +194,12 @@ def check_documents(view):
             out.append(f"{layer} renders {[name(d) for d in held]}, not {wanted}")
         if "app.chug.gy" in json.dumps(documents):
             out.append(f"{layer} names app.chug.gy")
+    if RELEASE not in view.rendered["chug"]:
+        out.append(f"chug does not render {name(RELEASE)} as {RELEASE['spec']}")
+    for layer, held in view.kustomizations.items():
+        wanted = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": [f"{layer}.yaml"]}
+        if held != wanted:
+            out.append(f"{layer}'s kustomization is {held}, not {wanted}: a release carries that file alone")
     return out
 
 
@@ -487,6 +512,12 @@ BROKEN = [
     ("the effects' pods labelled as the API's", check_hosts, relabel("chug-effects", "chug-api")),
     ("the server back in the layer chug", check_documents,
      lambda v: v.rendered["chug"].append(copy.deepcopy(v.workload("chug-api")))),
+    ("another registry's releases", check_documents,
+     lambda v: next(d for d in v.of("OCIRepository"))["spec"].update(url="oci://ghcr.io/chug/release")),
+    ("no source of releases", check_documents,
+     lambda v: v.rendered["chug"].remove(next(d for d in v.of("OCIRepository")))),
+    ("a manifest a release would not carry", check_documents,
+     lambda v: v.kustomizations["chug-api"]["resources"].append("more.yaml")),
     ("the API with no readiness probe", check_workloads, lambda v: container(v, "chug-api").pop("readinessProbe")),
     ("the API given the default time to stop", check_workloads,
      lambda v: v.pod("chug-api").pop("terminationGracePeriodSeconds")),

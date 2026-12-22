@@ -9,7 +9,8 @@
 # It runs `build-chug` as `builder`, on the arm64 builder pool, and pushes
 # REGISTRY_LOGIN_SERVER/chug/server:<commit>; `kubectl -n chug-build get
 # taskrun` follows it, and its `digest` result is the image's. A commit whose
-# tag is already there keeps it.
+# tag is already there keeps it. Its `release` result is the version it pushed to
+# REGISTRY_LOGIN_SERVER/chug/release, which runs that image.
 apiVersion: tekton.dev/v1
 kind: TaskRun
 metadata:

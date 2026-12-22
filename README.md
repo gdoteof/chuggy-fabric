@@ -2904,6 +2904,15 @@ Azure token. It reuses the build system's `fetch.sh`, `acr-login.sh` and
 `image.sh` as they are, and has no trigger, no admission policy and no
 report.
 
+It ends by pushing a release, `${REGISTRY_LOGIN_SERVER}/chug/release`, an OCI
+artifact with a directory for each of `chug-migrate`, `chug-effects` and
+`chug-api`: that layer's manifest as this repository held it, running the
+image just built by its digest (`cluster/aks/chug-build/release.sh`). Its
+version is the clock, `<seconds>.0.0`, and a build whose version would not be
+the highest there fails. The `OCIRepository` `chug-release` in `flux-system`,
+which the `chug` layer applies, takes the highest. No layer reads it yet.
+`tests/aks-chug-release.py` runs the script over this repository.
+
 A person starts each build: write the commit's full hash for `@chug-commit@`
 in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
 apply, and create it in `chug-build`, as its header shows.
@@ -2981,7 +2990,8 @@ stopped: `flux suspend kustomization chug-api chug-effects chug-migrate chug`.
 
 Its image is `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>`, a commit the
 `chug-build` layer has pushed, the same one in each of the three layers: a new
-server is a change there, merged, for now. A later change moves its deploys off fabric's merges.
+server is a change there, merged, until the layers read the release its build
+pushes.
 `tests/aks-chug.py` holds the layers to this.
 
 ### SpiceDB
