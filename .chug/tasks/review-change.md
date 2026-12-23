@@ -22,7 +22,8 @@ and not from `main`. A change under `cluster/chuggy-migrate` or
 `cluster/chuggy` lands with the next release, beside whatever chuggy's `main`
 is by then. One under `cluster/aks/chug-migrate`, `cluster/aks/chug-effects` or
 `cluster/aks/chug-api` lands with the next `chug-build` release, which the
-next merge to chuggy-ai/chuggy's `main` starts. Judge any of them as what it will do to a running cluster.
+next merge to chuggy-ai/chuggy's `main` starts. Judge any of them as what it
+will do to a running cluster.
 
 **The render decides, not the file.** A name is written in a Deployment,
 selected in a NetworkPolicy and repeated inside a configuration string, and
