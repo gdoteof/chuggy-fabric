@@ -472,7 +472,7 @@ if not found:
     show_refused("the configuration", misconfigured, (configuration, NEIGHBOURS), (
         ("no audience", lambda held: held[0].pop("audience")),
         ("a key `serve` does not take", configure("hydra", "publicUrl", "https://auth.chug.gy")),
-        ("another product's audience", configure(None, "audience", "https://next.chug.gy")),
+        ("another product's audience", configure(None, "audience", "https://chug.chug.gy")),
         ("the audience with a slash", configure(None, "audience", "https://identity.chug.gy/")),
         ("another door audience", configure("door", "audience", "https://identity.chug.gy")),
         ("another issuer", configure("door", "issuer", "https://auth.vteng.io")),

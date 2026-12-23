@@ -1,5 +1,5 @@
 # What cluster/aks/chug/ declares: what the orchestrator, chuggy-ai/chuggy's
-# server, the `chug` app, stands on at `chug.chug.gy`, and at `next.chug.gy`
+# server, the `chug` app, stands on at `chug.chug.gy`
 # through the door. `chug-migrate`, `chug-effects` and `chug-api` run it, each
 # after the one before, and `chug-migrate` waits on this.
 #

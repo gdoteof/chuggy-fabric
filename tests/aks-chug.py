@@ -57,12 +57,11 @@ manifest and nothing else, since that file is all a release carries of it.
 
 NOTHING OF app.chug.gy. Nothing rendered names it.
 
-ITS TWO HOSTS. The Ingresses serve chug.chug.gy and next.chug.gy, each once,
-every path of it to the Service `chug`'s port `http`, and nothing else. The
-one Service selects `chug-api`'s pods, and no other layer's. That
-both ask the door first is tests/aks-door.py's.
+ITS HOST. The one Ingress serves chug.chug.gy, once, every path of it to the
+Service `chug`'s port `http`, and nothing else. The one Service selects
+`chug-api`'s pods, and no other layer's. That it asks the door first is tests/aks-door.py's.
 
-Each rule on the layers, the Secret and the hosts is run over broken copies
+Each rule on the layers, the Secret and the host is run over broken copies
 too, each of which it must refuse.
 
 WHAT THIS CANNOT SEE: that the image's commit has been built, that the vault
@@ -127,7 +126,7 @@ RELEASE = {
     },
 }
 UNPRUNED = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
-HOSTS = ("chug.chug.gy", "next.chug.gy")
+HOST = "chug.chug.gy"
 METADATA = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("168.63.129.16/32"))
 
 failures = []
@@ -445,11 +444,11 @@ def check_egress(view):
     return out
 
 
-# --- its two hosts ------------------------------------------------------------
+# --- its host -----------------------------------------------------------------
 
 
-def check_hosts(view):
-    """What the Ingresses serve, where it is not each of HOSTS, whole, to the
+def check_host(view):
+    """What the Ingresses serve, where it is not HOST alone, whole, to the
     Service `chug`, and what the Services select."""
     out, served = [], []
     for ingress in view.of("Ingress"):
@@ -458,9 +457,8 @@ def check_hosts(view):
         for rule in ingress["spec"].get("rules") or []:
             for path in (rule.get("http") or {}).get("paths") or [{}]:
                 served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
-    wanted = [(h, "/", "Prefix", {"service": {"name": "chug", "port": {"name": "http"}}}) for h in HOSTS]
-    if sorted(served, key=str) != sorted(wanted, key=str):
-        out.append(f"the Ingresses serve {served}, not {' and '.join(HOSTS)} alone, each whole to the Service chug")
+    if served != [(HOST, "/", "Prefix", {"service": {"name": "chug", "port": {"name": "http"}}})]:
+        out.append(f"the Ingresses serve {served}, not {HOST} alone, whole to the Service chug")
     selected = [(d["metadata"]["name"], d["spec"].get("selector")) for d in view.of("Service")]
     if selected != [("chug", {"app": "chug-api"})]:
         out.append(f"the Services select {selected}, not chug-api alone")
@@ -474,8 +472,8 @@ def check_hosts(view):
     return out
 
 
-def by_host(view, host):
-    return next(i for i in view.of("Ingress") if i["spec"]["rules"][0]["host"] == host)
+def ingress(view):
+    return view.of("Ingress")[0]
 
 
 def container(view, layer):
@@ -510,11 +508,11 @@ def relabel(layer, to):
     return change
 
 
-CHECKS = [check_documents, check_order, check_workloads, check_data, check_secret, check_egress, check_hosts]
+CHECKS = [check_documents, check_order, check_workloads, check_data, check_secret, check_egress, check_host]
 BACKEND = {"service": {"name": "chug", "port": {"name": "http"}}}
 BROKEN = [
-    ("the API's pods labelled so the Service misses them", check_hosts, relabel("chug-api", "chug")),
-    ("the effects' pods labelled as the API's", check_hosts, relabel("chug-effects", "chug-api")),
+    ("the API's pods labelled so the Service misses them", check_host, relabel("chug-api", "chug")),
+    ("the effects' pods labelled as the API's", check_host, relabel("chug-effects", "chug-api")),
     ("the server back in the layer chug", check_documents,
      lambda v: v.rendered["chug"].append(copy.deepcopy(v.workload("chug-api")))),
     ("another registry's releases", check_documents,
@@ -585,14 +583,16 @@ BROKEN = [
      lambda v: template_data(v).update({"effects.json":
          template_data(v)["effects.json"].replace("mustFromJson", "fromJson")})),
     ("a third key", check_secret, lambda v: template_data(v).update(other='{{ index . "config" }}')),
-    ("a third host", check_hosts, lambda v: by_host(v, HOSTS[0])["spec"]["rules"].append(
-        dict(by_host(v, HOSTS[0])["spec"]["rules"][0], host="other.chug.gy"))),
-    ("no next.chug.gy", check_hosts, lambda v: v.rendered["chug"].remove(by_host(v, HOSTS[1]))),
-    ("every other host, by a default backend", check_hosts,
-     lambda v: by_host(v, HOSTS[1])["spec"].update(defaultBackend=BACKEND)),
-    ("next.chug.gy to another Service", check_hosts,
-     lambda v: by_host(v, HOSTS[1])["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"].update(name="other")),
-    ("traffic to the effects", check_hosts, lambda v: v.of("Service")[0]["spec"]["selector"].update(app="chug-effects")),
+    ("a second host", check_host, lambda v: ingress(v)["spec"]["rules"].append(
+        dict(ingress(v)["spec"]["rules"][0], host="next.chug.gy"))),
+    ("a second Ingress", check_host, lambda v: v.rendered["chug"].append(
+        dict(copy.deepcopy(ingress(v)), metadata={"name": "chug-next", "namespace": "chug"}))),
+    ("no chug.chug.gy", check_host, lambda v: v.rendered["chug"].remove(ingress(v))),
+    ("every other host, by a default backend", check_host,
+     lambda v: ingress(v)["spec"].update(defaultBackend=BACKEND)),
+    ("chug.chug.gy to another Service", check_host,
+     lambda v: ingress(v)["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"].update(name="other")),
+    ("traffic to the effects", check_host, lambda v: v.of("Service")[0]["spec"]["selector"].update(app="chug-effects")),
 ]
 
 view = View()
