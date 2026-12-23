@@ -638,7 +638,7 @@
         # and whom each admin port in `ory` admits from outside it.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
-        # And the door, Ory Oathkeeper, in front of https://next.chug.gy and
+        # And the door, Ory Oathkeeper, in front of https://chug.chug.gy and
         # https://identity.chug.gy: its rules run in Oathkeeper itself against
         # stand-ins for Hydra's public keys, Kratos and the identity service,
         # its key's public half made by the template and published by the

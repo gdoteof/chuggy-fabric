@@ -1,14 +1,12 @@
 # What the `chug` layer applies on AKS: what the orchestrator at chug.chug.gy,
-# chuggy-ai/chuggy's server, the `chug` app, stands on (./chug.yaml), its releases'
-# source (./release.yaml), the door's Middleware and its route at
-# next.chug.gy through it (./next.yaml), and Traefik's read of this
-# namespace's Secrets. It is not the older chuggy, whose control plane
-# the `chuggy` layer runs, and shares nothing with it (README.md, "The
-# orchestrator at chug.chug.gy").
+# chuggy-ai/chuggy's server, the `chug` app, stands on, the door's Middleware
+# and its route through it (./chug.yaml), its releases' source
+# (./release.yaml), and Traefik's read of this namespace's Secrets. It is not
+# the older chuggy, whose control plane the `chuggy` layer runs, and shares
+# nothing with it (README.md, "The orchestrator at chug.chug.gy").
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - chug.yaml
-  - next.yaml
   - release.yaml
   - traefik.yaml
