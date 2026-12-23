@@ -63,7 +63,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: api
-          image: ${REGISTRY_LOGIN_SERVER}/chuggy-hosting/api:b763afa83499cbfad71020f4eaba756792e710ff@sha256:b2c5f87a552f4449feb647da954accac725d8f9890b72dd322a9684cb5d49bad
+          image: ${REGISTRY_LOGIN_SERVER}/chuggy-hosting/api:489775af43ad941b3218f2876995273097cf8a89@sha256:01e9f7ce366cf0cb4a52b625bcaedc0763edf0d93f0237654b85f31cad1bd3a8
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
