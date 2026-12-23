@@ -249,7 +249,7 @@ List prices in Central US, before credits:
 
 | Identity | Service account | Role |
 |---|---|---|
-| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and on `chug-database-password` and `chug-source-identity` (`chug.tf`), and no other |
+| `external-secrets` | `external-secrets/external-secrets` | Key Vault Secrets User on each secret in `external_secrets_reads`, and on `chug-database-password`, `chug-source-identity`, `chug-server-config` and `chug-alert-discord` (`chug.tf`), and no other |
 | `token-minter` | `github-app-token-minter/minter` | Key Vault Secrets User on each secret in `token_minter_reads`, the GitHub App keys it signs with, and no other |
 | `loki` | `monitoring/loki` | Storage Blob Data Contributor on the `loki` container |
 | `build-push` | `chuggy-build/builder` | Container Registry Repository Writer on `staging/` alone (`registry-pushes.json`) |
@@ -260,8 +260,8 @@ List prices in Central US, before credits:
 
 `external_secrets_reads` is every Key Vault secret `cluster/aks/secrets/` maps
 but the orchestrator's, which `chug.tf` declares and grants External Secrets
-apart, one assignment each: `chug-database-password` and
-`chug-source-identity`. A mapping added there adds its name here, and its
+apart, one assignment each: `chug-database-password`,
+`chug-source-identity`, `chug-server-config` and `chug-alert-discord`. A mapping added there adds its name here, and its
 secret is in the vault before `infra/azure` is next applied.
 
 ## Settings the cluster reads from here

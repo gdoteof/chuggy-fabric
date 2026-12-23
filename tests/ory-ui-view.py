@@ -15,8 +15,8 @@ that signs a person in, by that card's visible E-Mail field and the form's
 person; nothing here holds that rule to the image's markup.
 
 ITS SCRIPT PRESSES THE GITHUB BUTTON AND NOTHING ELSE. For a browser that
-came from an invite link `login.hbs` presses the card's one answer, which is the
-button that posts `provider=github`. So the view carries one script, the script
+came from an invite link `login.hbs` presses the button that posts
+`provider=github`, whichever other provider the card draws. So the view carries one script, the script
 one press, and that press is a `click()` on what was read by
 `button[name="provider"][value="github"]` and by nothing else; a script that
 submits a form, dispatches an event or leaves the page another way is refused.

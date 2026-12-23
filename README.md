@@ -1461,6 +1461,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/chug-alerts/        what tells Discord that a build or a
+                                    deploy of the orchestrator failed
     cluster/aks/github-app-token-minter/
                                     the GitHub App tokens gtr's host mints
     cluster/aks/milestone/          the credit milestone's daily spend check
@@ -1588,8 +1590,8 @@ The operator runs as the service account `external-secrets` in the namespace
 client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
 User on each Key Vault secret in the table below, one role assignment each
 (`external_secrets_reads` in `infra/azure/identities.tf`, and for the
-orchestrator's two rows `external_secrets_chug` and
-`external_secrets_chug_source` in `infra/azure/chug.tf`), and on nothing else:
+orchestrator's four rows the `external_secrets_chug*` in
+`infra/azure/chug.tf`), and on nothing else:
 the vault's other secrets, such as `chuggy-github-app-admit-private-key`, are
 out of its reach. A row added here is read only once its secret is loaded and its name is
 added there; until then its ExternalSecret fails to sync. The
@@ -1664,6 +1666,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `kratos-secrets-cipher` | `ory` | `kratos` | `secrets-cipher` |
 | `kratos-courier-smtp-token` | `ory` | `kratos` | `courier-smtp-token` |
 | `kratos-github-app-portal-client-client-secret` | `ory` | `kratos-github-app-portal-client` | `client-secret` |
+| `kratos-google-client-secret` | `ory` | `kratos-google` | `client-secret` |
 | `keto-owner-password` | `ory`, `postgres-setup` | `keto` | `owner-password` |
 | `keto-app-password` | `ory`, `postgres-setup` | `keto` | `app-password` |
 | `ory-ui-cookie-secret` | `ory` | `ory-ui` | `cookie-secret` |
@@ -1683,6 +1686,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 | `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
 | `chug-server-config` | `chug` | `chug-server` | `config` |
+| `chug-alert-discord` | `monitoring` | `chug-alert` | `discord` |
 | `chuggy-hosting-api-cloudflare-api-token` | `chuggy-hosting` | `chuggy-hosting-api` | `cloudflare-api-token` |
 | `chuggy-hosting-api-operator-token` | `chuggy-hosting` | `chuggy-hosting-api` | `operator-token` |
 | `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
@@ -1701,14 +1705,16 @@ minter mints them ([GitHub App tokens](#github-app-tokens)). The four rows after
 `chuggy` ([Before any of it runs](#before-any-of-it-runs), step 5); the twelve
 Postgres passwords also land in `postgres-setup`, for the Job that gives them
 to the roles ([chuggy on AKS](#chuggy-on-aks)). Ory's rows are what gtr's operator creates by hand in `ory`
-(cluster/apps/ory-namespace.yaml), but for the DSNs and for
-`kratos-courier-smtp-token`: each of `hydra`, `kratos`
+(cluster/apps/ory-namespace.yaml), but for the DSNs,
+`kratos-courier-smtp-token` and `kratos-google-client-secret`: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
 once. `kratos-courier-smtp-token` is not gtr's, which runs no courier: it is
 the password of Cloudflare's relay, from which `kratos`'s ExternalSecret
 composes `courier-smtp-connection-uri`, the one value Kratos's courier reads
-and its servers do not. The six passwords also land in `postgres-setup`,
+and its servers do not. `kratos-google-client-secret` is not gtr's either,
+which does not offer Google: Kratos's servers read it and its courier does not.
+The six passwords also land in `postgres-setup`,
 without the DSNs, for the Job that gives them to the roles. `postgres-admin-password` is
 Terraform's, the server administrator's, and lands in `postgres-setup` and no
 other namespace: whoever reads Secrets there holds the server, and nothing
@@ -1722,12 +1728,13 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-The last three rows are the orchestrator's ([The orchestrator at
-chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
+The four `chug-*` rows after `identity-source-identity` are the
+orchestrator's ([The orchestrator at chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
 the Job that gives it to the role and in no other namespace, since the server
 reads it from the vault itself; `chug-source-identity`, its own build's
-deploy key; and `chug-server-config`, its whole configuration, which the
-server mounts as a file, below.
+deploy key; `chug-server-config`, its whole configuration, which the
+server mounts as a file; and `chug-alert-discord`, the webhook its alerts are
+sent to, both below.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
@@ -2079,7 +2086,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 
 - **Ory.** `ory` is an overlay naming gtr's files under `cluster/apps/`, which
   Flux builds as kustomize does with `--load-restrictor LoadRestrictionsNone`,
-  so its generated configuration is gtr's to the byte. Its four servers,
+  so its generated configuration is gtr's to the byte, but for the welcome page
+  and the mapper of Google, which gtr does not offer. Its four servers,
   Hydra, Kratos, Keto and the UI, run two replicas one per zone, each with a
   disruption budget keeping one, and read the Azure server, PostgreSQL 16 or
   later, over TLS; every pod there runs as the service account `default`,
@@ -2118,8 +2126,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   minutes. `tests/postgres-setup.py` holds the namespace to this and runs
   the script twice against a local PostgreSQL that answers as Azure's does.
 - **Monitoring.** `monitoring` is gtr's three releases, with Alertmanager,
-  which routes to no receiver yet. Prometheus, Alertmanager and Loki run two
-  replicas one per zone. Grafana runs one: its database is SQLite on a
+  which routes [the orchestrator's alerts](#the-orchestrator-at-chugchuggy) to
+  Discord and every other to no receiver yet. Prometheus, Alertmanager and
+  Loki run two replicas one per zone. Grafana runs one: its database is SQLite on a
   `ReadWriteOnce` disk. Loki keeps its chunks and index in the Blob container
   `loki`, writing as the identity Terraform federates with the service account
   `loki` in `monitoring`, whose client ID is `LOKI_CLIENT_ID`; each pod's disk
@@ -2642,7 +2651,8 @@ the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 `aks-entry-point` holds every value naming a vteng.io host that gtr's
 `hydra.yaml` and `kratos.yaml` give, a URL or the passkey's relying party, to
 an override. Ory's UI's welcome page is a copy of gtr's
-with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
+with the console's host (`cluster/aks/ory/ui/welcome.hbs`), and Kratos's second
+provider, Google, is AKS's alone ([Signing in with GitHub](#signing-in-with-github)).
 
 **DNS.** `cutover/cloudflare.py` wrote the ten and the site's `chug.gy` and
 `www.chug.gy` by Cloudflare's API, all at the cutover but `oidc.chug.gy`,
@@ -2825,7 +2835,7 @@ control plane, and sharing nothing with it. To keep the two apart, everything
 of the orchestrator's is named `chug` and kept in files of that name:
 `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
 `cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/`,
-`cluster/aks/chug-triggers/`,
+`cluster/aks/chug-triggers/`, `cluster/aks/chug-alerts/`,
 `cluster/aks/chug/`, `cluster/aks/chug-migrate/`, `cluster/aks/chug-effects/`
 and `cluster/aks/chug-api/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
@@ -2854,8 +2864,9 @@ no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
 to declare its record and the identity service's, and which nothing in the cluster
 reads, its build's deploy key, `chug-source-identity`, which External Secrets
-reads into `chug-build` and the server does not, and its configuration,
-`chug-server-config`, below.
+reads into `chug-build` and the server does not, its configuration,
+`chug-server-config`, and the webhook its alerts are sent to,
+`chug-alert-discord`, both below.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations, once per image.
@@ -3034,6 +3045,32 @@ file by hand, as its header shows. To take a release back, delete its version
 from the registry, and the source falls back to the one before. That fails
 across a migration, which the image before does not have: fix forward there. Or
 hold what runs with `flux suspend source oci chug-release`.
+
+**When one fails.** Discord is told, by the layer `chug-alerts`,
+`cluster/aks/chug-alerts/`, over the cluster's Prometheus and Alertmanager:
+when the newest build to end failed, at once, and when `chug-migrate`,
+`chug-effects` or `chug-api` has not been ready for ten minutes. It is told
+again when that is over, and each day it is not. A failed layer is named with
+those that wait on it: the first of the three is the one to look at. Nothing
+is said when the trigger stops starting builds, or when the cluster or its
+monitoring is down.
+
+The channel is the webhook's, whose address is `chug-alert-discord` in the
+vault. Whoever has the address can post there, so it is typed at a prompt that
+does not show it, and to change it is to load another, made in the channel's
+settings under Integrations, and delete the old one there:
+
+    read -rs url && printf %s "$url" | az keyvault secret set --vault-name chuggy-production-kv --name chug-alert-discord --file /dev/stdin --output none; unset url
+    kubectl -n monitoring annotate externalsecret chug-alert force-sync=$(date +%s) --overwrite
+
+To see that a message arrives, send an alert with the rules' labels, which
+ends by itself after five minutes:
+
+    kubectl -n monitoring exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- \
+      amtool --alertmanager.url=http://127.0.0.1:9093 alert add ChugTest app=chug namespace=monitoring severity=warning \
+      --annotation=summary='A test of the orchestrator alerts' --annotation=description='Nothing failed.' --annotation=resolved='The test is over.'
+
+`tests/aks-chug-alerts.py` evaluates the rules and renders the messages.
 
 `tests/aks-chug.py` holds the layers to this.
 
@@ -4067,7 +4104,7 @@ without being printed:
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
 the same way before the layer that reads it. Ory's are new, none of them
-gtr's, and all but the two after the commands below are generated as
+gtr's, and all but the three after the commands below are generated as
 `cluster/apps/ory-namespace.yaml` generates them: hex for
 a password, which the DSN carries unescaped, and exactly 32 characters for
 Kratos's cipher key, without a newline:
@@ -4087,6 +4124,8 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+`kratos-google-client-secret` is Google's, the secret of the OAuth client that
+`cluster/aks/ory/aks.yaml` names.
 `kratos-courier-smtp-token` is Cloudflare's: the company account's send-only
 token `kratos-courier`, made by that account's token administrator
 (infra/cloudflare/README.md).
@@ -5003,6 +5042,13 @@ accounts. Admitted, the person is given an identity and signed in. Refused,
 they are sent to `https://chuggy.vteng.io/invite` with the flow's id and no
 identity. Registering with a password asks the same gate with no token and is
 always refused.
+
+`id.chug.gy` offers Google beside it, by the variables in
+`cluster/aks/ory/aks.yaml` and its mapper, `cluster/aks/ory/oidc.google.jsonnet`,
+under the same gate, and makes an identity only of an address Google verified.
+A person whose identity holds only GitHub links Google at `/settings` first:
+until then the gate takes them for a stranger. `tests/aks-kratos-providers.py`
+holds it.
 
 An identity also holds an account because its owner, signed in by password or
 by passkey, pressed `Link GitHub` on `https://id.vteng.io/settings`, or because whoever

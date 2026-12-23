@@ -576,6 +576,7 @@
         # renders, substitutes only its settings, and names nothing AKS lacks.
         aks-entry-point = import ./tests/aks-entry-point.nix { inherit pkgs; };
         aks-flow-mappings = import ./tests/aks-flow-mappings.nix { inherit pkgs; };
+        aks-kratos-providers = import ./tests/aks-kratos-providers.nix { inherit pkgs; };
 
         # And its Secrets: each one a workload there reads is written from the
         # Key Vault, as gtr's workloads read it.
@@ -618,6 +619,11 @@
         # runs, admission equal to the run file, and its script run over
         # recorded states, one build at a time and the newest commit next.
         aks-chug-triggers = import ./tests/aks-chug-triggers.nix { inherit pkgs; };
+
+        # And what tells a person that a build or a deploy of it failed: both
+        # rules evaluated, their alerts routed to the one receiver, and the
+        # messages it sends rendered.
+        aks-chug-alerts = import ./tests/aks-chug-alerts.nix { inherit pkgs; };
 
         # And the release that build ends with, its script run over this
         # tree: the three layers as they are here, at the image it built.

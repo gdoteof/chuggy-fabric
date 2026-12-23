@@ -1,0 +1,39 @@
+# Where the orchestrator's alerts are said: one Discord channel, by the
+# address of a webhook in it. Whoever has the address can post there, so it is
+# in the vault, as `chug-alert-discord`, and External Secrets writes it into
+# the Secret `chug-alert` here (../secrets/chug.yaml).
+#
+# THE ORCHESTRATOR'S ALERTS AND NO OTHER. The operator adds this route to the
+# shared Alertmanager's, matching this namespace's label beside `app: chug`,
+# which ./rules.yaml gives its alerts. Every other alert is routed as before.
+# While the Secret is missing the operator leaves this out, and the rest of
+# Alertmanager's configuration stands.
+#
+# A message when an alert starts and one when it ends, and the same again each
+# day it lasts.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: chug
+  namespace: monitoring
+  labels:
+    app: chug
+spec:
+  route:
+    receiver: discord
+    matchers:
+      - { name: app, value: chug }
+    groupBy: [alertname]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 24h
+  receivers:
+    - name: discord
+      discordConfigs:
+        - apiURL: { name: chug-alert, key: discord }
+          sendResolved: true
+          title: '{{ if eq .Status "resolved" }}Over: {{ end }}{{ .CommonAnnotations.summary }}'
+          message: |-
+            {{ range .Alerts.Firing }}{{ .Annotations.description }}
+            {{ end }}{{ range .Alerts.Resolved }}{{ .Annotations.resolved }}
+            {{ end }}
