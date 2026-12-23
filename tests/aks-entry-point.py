@@ -49,8 +49,9 @@ from a Dockerfile whose base is named by digest. Hydra, Kratos, Keto, the self-s
 replicas required one per zone, each of Ory's four servers with a disruption
 budget. Grafana, one replica on a disk only one node attaches, is replaced by
 Recreate. Ory's generated configuration is gtr's, byte for byte, but for the
-welcome page, gtr's with the console's host made app.chug.gy, and the chug
-CLI's client, AKS's alone (tests/aks-hydra-client.py). Every pod in `ory` runs
+welcome page, gtr's with the console's host made app.chug.gy, Google's mapper,
+AKS's alone (tests/aks-kratos-providers.py), and the chug CLI's client, AKS's
+alone (tests/aks-hydra-client.py). Every pod in `ory` runs
 as `default`, which mounts no token, and does not ask for one.
 
 THE HOSTING API IS LET NOTHING IN. It alone holds the hosting Cloudflare
@@ -662,14 +663,18 @@ for document in documents.get("ory", []):
     # The chug CLI's client is AKS's alone, and tests/aks-hydra-client.py's.
     if document.get("kind") == "ConfigMap" and not document["metadata"]["name"].startswith("hydra-client-chug-"):
         gtr_data = dict(gtr_ory.get(document["metadata"]["name"]) or {})
-        if document["metadata"]["name"].startswith("ory-ui-views-"):
-            # Named for its content, which differs from gtr's by the page below.
-            (gtr_data,) = [v for k, v in gtr_ory.items() if k.startswith("ory-ui-views-")] or [{}]
-            gtr_data = dict(gtr_data)
+        aks_data = dict(document.get("data") or {})
+        for generated in ("ory-ui-views-", "kratos-config-"):
+            if document["metadata"]["name"].startswith(generated):
+                # Named for its content, which differs from gtr's by the page or the mapper below.
+                (gtr_data,) = [v for k, v in gtr_ory.items() if k.startswith(generated)] or [{}]
+                gtr_data = dict(gtr_data)
+        if document["metadata"]["name"].startswith("kratos-config-"):
+            aks_data.pop("oidc.google.jsonnet", None)
         # The page Hydra's logout ends on sends a browser to the console.
         if "welcome.hbs" in gtr_data:
             gtr_data["welcome.hbs"] = gtr_data["welcome.hbs"].replace("https://chuggy.vteng.io/", "https://app.chug.gy/")
-        if gtr_data != document.get("data"):
+        if gtr_data != aks_data:
             refuse(f"layer ory: {name(document)} is not gtr's")
 
 def pod_spec(document):
