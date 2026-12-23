@@ -2,8 +2,9 @@
 #
 # `builder` pushes as CHUG_BUILDER_CLIENT_ID, which infra/azure/chug.tf
 # federates with this account alone, to the shared registry under `chug/`
-# and nowhere else. The namespace holds nothing else: no RoleBinding names a subject
-# here, and neither account mounts an API token, so a build, which runs the
+# and nowhere else. The one RoleBinding here names the trigger's
+# account in another namespace (../chug-triggers/), and neither account here
+# holds a role or mounts an API token, so a build, which runs the
 # code of the commit it was given, can push its image and its release and do nothing more.
 #
 # WHERE A POD MAY GO is `chuggy-build`'s rule (../build-system/platform.yaml):

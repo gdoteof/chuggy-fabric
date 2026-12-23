@@ -1,12 +1,14 @@
 # IT DEPLOYS WHAT IT BUILDS: the layers chug-migrate, chug-effects and chug-api
 # apply its release, migrating the live database first, whatever commit is named.
 #
-# A build of the orchestrator's image at one commit of chuggy-ai/chuggy, which
-# a person starts: the `chug-build` layer applies nothing here. Write the
-# commit's full hash for @chug-commit@ and create it, as someone who may
-# create TaskRuns in `chug-build`:
+# A build of the orchestrator's image at one commit of chuggy-ai/chuggy. The
+# trigger (../../chug-triggers/) creates it for the newest commit of `main`. To
+# build another, pause the trigger first (README.md, "Deploying it"), or it
+# builds the newest again the minute after; then write the commit's full hash
+# for @source-commit@ and create it, as someone who may create TaskRuns in
+# `chug-build`:
 #
-#   sed "s/@chug-commit@/$(git -C <chuggy-ai/chuggy checkout> rev-parse <commit>)/" \
+#   sed "s/@source-commit@/$(git -C <chuggy-ai/chuggy checkout> rev-parse <commit>)/" \
 #     cluster/aks/chug-build/runs/build-chug-run.yaml | kubectl create -f -
 #
 # It runs `build-chug` as `builder`, on the arm64 builder pool, and pushes
@@ -25,7 +27,9 @@ spec:
     kind: Task
   params:
   - name: commit
-    value: "@chug-commit@"
+    value: "@source-commit@"
+  - name: image
+    value: chug/server
   timeout: 2h0m0s
   serviceAccountName: builder
   podTemplate:

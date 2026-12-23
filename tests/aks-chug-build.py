@@ -42,9 +42,11 @@ has no `finally` and the layer binds no role.
 EGRESS IS chuggy-build's. No NetworkPolicy admits 169.254.0.0/16 or
 168.63.129.16.
 
-THE RUN FILE IS A PERSON'S. It is in runs/, which the layer does not apply: a
-TaskRun of `build-chug` in `chug-build`, as `builder`, with no API token,
-passing the commit alone.
+THE RUN FILE IS THE TRIGGER'S AND A PERSON'S. It is in runs/, which the layer
+does not apply: a TaskRun of `build-chug` in `chug-build`, as `builder`, with no
+API token, passing the commit, and the image the trigger knows this build's runs
+by, which no step reads. The trigger is another layer's
+(tests/aks-chug-triggers.py), and this one binds no role.
 
 WHAT THIS CANNOT SEE: that the identity may push to the registry, which is
 Azure's role assignments, and that the build succeeds, which is a run's.
@@ -297,15 +299,20 @@ if (run.get("kind"), run["metadata"].get("namespace")) != ("TaskRun", NAMESPACE)
     refuse(f"runs/build-chug-run.yaml is a {run.get('kind')} in {run['metadata'].get('namespace')}, not a TaskRun in {NAMESPACE}")
 if run_spec.get("taskRef") != {"name": TASK, "kind": "Task"}:
     refuse(f"runs/build-chug-run.yaml runs {run_spec.get('taskRef')}, not {TASK}")
-if [p["name"] for p in run_spec.get("params", [])] != ["commit"]:
-    refuse(f"runs/build-chug-run.yaml passes {[p['name'] for p in run_spec.get('params', [])]}, not the commit alone")
+PASSED = [{"name": "commit", "value": "@source-commit@"}, {"name": "image", "value": "chug/server"}]
+if run_spec.get("params") != PASSED:
+    refuse(f"runs/build-chug-run.yaml passes {run_spec.get('params')}, not {PASSED}")
+if [p["name"] for p in spec.get("params", [])] != [p["name"] for p in PASSED]:
+    refuse(f"{TASK} takes {[p['name'] for p in spec.get('params', [])]}, not what the run file passes")
+if "$(params.image)" in yaml.safe_dump(spec):
+    refuse(f"{TASK} reads the parameter `image`, and what it builds is not the run's to say")
 if run_spec.get("serviceAccountName") != "builder" or pod.get("automountServiceAccountToken") is not False:
     refuse("runs/build-chug-run.yaml does not run as builder with no API token")
 if pod.get("nodeSelector") != BUILDER or pod.get("tolerations") != [TOLERATION]:
     refuse(f"runs/build-chug-run.yaml places its pod {pod.get('nodeSelector')}, not on the arm64 builder pool")
 applied = (yaml.safe_load((LAYER / "kustomization.yaml").read_text()) or {}).get("resources") or []
 if any(Path(resource).parts[:1] == ("runs",) for resource in applied):
-    refuse("the layer applies runs/, which is a person's to create")
+    refuse("the layer applies runs/, which the trigger and a person create")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)

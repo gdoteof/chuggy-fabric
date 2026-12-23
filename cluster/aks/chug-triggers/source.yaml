@@ -1,0 +1,24 @@
+# The orchestrator's repository, private, at the newest commit of its `main`:
+# what the trigger compares its newest build with.
+#
+# IN `chug-build` AND NOT `flux-system`, because a source reads its Secret in
+# its own namespace, and the deploy key `chug-source` is read into that one
+# alone (../secrets/chug.yaml). Flux's source-controller reads it there beside
+# the build's `fetch` step: read-only, on this one repository. No Kustomization
+# reads this source, so nothing in that repository is applied by it.
+#
+# THE ADDRESS NAMES NO USER, since run-trigger.sh refuses one with an `@`.
+# Flux signs in as `git`, which is the user GitHub takes.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: chug
+  namespace: chug-build
+spec:
+  interval: 1m
+  timeout: 60s
+  url: ssh://ssh.github.com:443/chuggy-ai/chuggy.git
+  ref:
+    branch: main
+  secretRef:
+    name: chug-source

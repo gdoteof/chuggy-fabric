@@ -7,7 +7,8 @@
 #
 # THE REPOSITORY AND THE IMAGE ARE THE TASK'S, not the run's: the key below
 # is sent to fetch chuggy-ai/chuggy and nothing else, and the identity pushes
-# that one image and its release. A run names only the commit.
+# that one image and its release. A run chooses only the commit: `image` is
+# what the trigger knows this build's runs by, and no step reads it.
 #
 # THE DEPLOY KEY IS IN `fetch` ALONE. `fetch` mounts the Secret `chug-source`
 # (../secrets/chug.yaml), a read-only deploy key on chuggy-ai/chuggy and
@@ -47,6 +48,9 @@ spec:
   params:
     - name: commit
       description: The full hash of the commit of chuggy-ai/chuggy to build. It is the image's tag.
+      type: string
+    - name: image
+      description: The image a run builds, chug/server, by which the trigger tells its runs apart. No step reads it.
       type: string
   results:
     - name: digest

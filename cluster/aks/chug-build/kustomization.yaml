@@ -2,7 +2,8 @@
 # app's, from the private chuggy-ai/chuggy. It is not the older chuggy, whose
 # images the `build-system` layer builds from kasofsk/chuggy, and it is apart
 # from that layer: its own namespace, identity, grant on the shared registry
-# and Task, no trigger, no admission held to the build system's run files,
+# and Task, a trigger of its own (../chug-triggers/), no admission held to the
+# build system's run files,
 # and nothing that reports to app.chug.gy (README.md, "The orchestrator at
 # chug.chug.gy").
 #
@@ -10,7 +11,8 @@
 # reads three of that layer's scripts as they are: fetch.sh, acr-login.sh and
 # image.sh. A change to one is a change to this build too.
 #
-# runs/ IS NOT APPLIED. runs/build-chug-run.yaml is a person's to create.
+# runs/ IS NOT APPLIED. The trigger creates runs/build-chug-run.yaml, and a
+# person may.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

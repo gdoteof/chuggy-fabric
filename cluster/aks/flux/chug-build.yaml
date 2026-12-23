@@ -1,10 +1,9 @@
 # What cluster/aks/chug-build/ declares: the orchestrator's own build, the
-# `chug` app's, apart from the `build-system` layer. Nothing depends on it.
+# `chug` app's, apart from the `build-system` layer. `chug-triggers` depends on it.
 #
 # NO `dependsOn`. Its Task is of a kind the `build-system` layer's Tekton
 # installs, and its Secret is written by the `secrets` layer once this has
-# made the namespace; until then each apply fails and is retried, and a run
-# waits on neither, since a person starts it.
+# made the namespace; until then each apply fails and is retried.
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

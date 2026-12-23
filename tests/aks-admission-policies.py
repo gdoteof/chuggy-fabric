@@ -51,6 +51,13 @@ subresource. The run file is written from it as run-trigger.sh writes it:
     administrator refused; a TaskRun from the controller in `apply` or
     `plan` mode is admitted, and from an administrator, or from the
     controller with `mode: destroy`, refused.
+
+THE POLICY ON THE ORCHESTRATOR'S TRIGGER IS RUN TOO (cluster/aks/chug-triggers/
+admission.yaml), over the source `chug` as its layer renders it, holding a
+commit. The run file written from it is admitted from the trigger's account, and
+refused from it with another commit, another image, a parameter more, steps of
+its own beside the Task, another account, a label, an annotation, or in another
+namespace; a person's run at another commit is admitted.
 Each refusal is held to its own rule's message, read off the policy: a
 policy whose param does not resolve refuses everything, and a refusal for
 that reason would otherwise pass for any of these.
@@ -152,6 +159,7 @@ def layer_documents(layer):
 
 policies = []
 azure_source = None
+chug_source = None
 for layer in kustomize(AKS / "flux"):
     for document in layer_documents(layer):
         if document.get("apiVersion", "").startswith("admissionregistration.k8s.io/") and document.get("kind") in KINDS:
@@ -159,6 +167,10 @@ for layer in kustomize(AKS / "flux"):
         metadata = document.get("metadata") or {}
         if (document.get("kind"), metadata.get("namespace"), metadata.get("name")) == ("GitRepository", "flux-system", "fabric-azure"):
             azure_source = substituted(document, settings)
+        if (document.get("kind"), metadata.get("namespace"), metadata.get("name")) == ("GitRepository", "chug-build", "chug"):
+            chug_source = substituted(document, settings)
+if chug_source is None:
+    cannot_run("no layer under cluster/aks/flux renders the GitRepository chug-build/chug")
 if azure_source is None:
     cannot_run("no layer under cluster/aks/flux renders the GitRepository flux-system/fabric-azure")
 if not any(document["kind"] == "ValidatingAdmissionPolicy" for _, document in policies):
@@ -498,10 +510,69 @@ def azure_runs(kubectl):
         time.sleep(2)
 
 
+# --- the orchestrator's trigger ---------------------------------------------
+
+CHUG_RUN_FILE = AKS / "chug-build" / "runs" / "build-chug-run.yaml"
+CHUG_TRIGGER = "system:serviceaccount:chug-triggers:build-trigger"
+CHUG_POLICY = "chug-trigger-creates-the-run-file"
+
+
+def chug_runs(kubectl):
+    """Each claim of the header's on the orchestrator's trigger, as a list of
+    what did not hold; empty when all of them did."""
+    rules = {
+        "kind": message(CHUG_POLICY, "request.namespace"),
+        "label": message(CHUG_POLICY, "metadata.labels"),
+        "annotation": message(CHUG_POLICY, "metadata.annotations"),
+        "spec": message(CHUG_POLICY, "variables.spec"),
+        "params": message(CHUG_POLICY, 'param.name != "image"'),
+        "source": message(CHUG_POLICY, "params.status.artifact"),
+    }
+
+    def run(change=lambda found: None, commit=AZURE_COMMIT):
+        found = yaml.safe_load(CHUG_RUN_FILE.read_text().replace("@source-commit@", commit))
+        change(found)
+        return found
+
+    def tried(what, document, rule=None, user=CHUG_TRIGGER):
+        result = subprocess.run(
+            kubectl + [f"--as={user}", "create", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(document),
+            capture_output=True,
+            text=True,
+        )
+        error = " ".join(result.stderr.split())
+        if rule is None:
+            return [] if result.returncode == 0 else [f"{what} is refused: {error}"]
+        if result.returncode == 0:
+            return [f"{what} is admitted"]
+        return [] if rules[rule] in error else [f"{what} is refused, but not by the rule `{rules[rule]}`: {error}"]
+
+    other = "e" * 40
+    checks = [
+        ("the run file, written from chug", run(), None),
+        ("the run file at another commit", run(commit=other), "source"),
+        ("the run file for another image", run(lambda r: r["spec"]["params"][1].update(value="chug/other")), "params"),
+        ("a parameter more", run(lambda r: r["spec"]["params"].append({"name": "x", "value": "y"})), "params"),
+        ("steps of its own", run(lambda r: r["spec"].update(taskSpec={"steps": [{"name": "x", "image": "x"}]})), "spec"),
+        ("another account", run(lambda r: r["spec"].update(serviceAccountName="default")), "spec"),
+        ("a label", run(lambda r: r["metadata"].update(labels={"x": "y"})), "label"),
+        ("an annotation", run(lambda r: r["metadata"].update(annotations={"x": "y"})), "annotation"),
+        ("a run in another namespace", run(lambda r: r["metadata"].update(namespace=APPLY)), "kind"),
+    ]
+    deadline = time.monotonic() + 60
+    while True:
+        wrong = [finding for check in checks for finding in tried(*check)]
+        wrong += tried("a person's run at another commit", run(commit=other), user="admin")
+        if not wrong or time.monotonic() > deadline:
+            return wrong
+        time.sleep(2)
+
+
 def install_kinds_and_source(kubectl):
     """Tekton's and Flux's kinds, `Established`; then the namespaces, the
-    account a run's pods name, and `fabric-azure` holding a commit and a
-    digest."""
+    account a run's pods name, and `fabric-azure` and `chug` holding a commit
+    and a digest."""
     names = []
     for definition in definitions():
         created = subprocess.run(kubectl + ["create", "-f", "-"], input=json.dumps(definition), capture_output=True, text=True)
@@ -513,32 +584,39 @@ def install_kinds_and_source(kubectl):
     )
     if waited.returncode != 0:
         cannot_run(f"the CRDs are not Established: {waited.stderr.strip()}")
-    for namespace in ("flux-system", APPLY):
+    for namespace in ("flux-system", APPLY, "chug-build"):
         subprocess.run(kubectl + ["create", "namespace", namespace], check=True, capture_output=True)
     subprocess.run(kubectl + ["-n", APPLY, "create", "serviceaccount", "azure-applier"], check=True, capture_output=True)
-    source = {key: value for key, value in azure_source.items() if key != "status"}
+    for source in (azure_source, chug_source):
+        install_source(kubectl, source)
+
+
+def install_source(kubectl, rendered):
+    """The source as its layer renders it, holding a commit and a digest."""
+    namespace, name = rendered["metadata"]["namespace"], rendered["metadata"]["name"]
+    source = {key: value for key, value in rendered.items() if key != "status"}
     created = subprocess.run(kubectl + ["create", "-f", "-"], input=json.dumps(source), capture_output=True, text=True)
     if created.returncode != 0:
-        cannot_run(f"GitRepository fabric-azure is refused: {created.stderr.strip()}")
+        cannot_run(f"GitRepository {name} is refused: {created.stderr.strip()}")
     status = {
         "status": {
             "artifact": {
                 "revision": f"main@sha1:{AZURE_COMMIT}",
                 "digest": AZURE_DIGEST,
-                "path": "gitrepository/flux-system/fabric-azure/" + AZURE_COMMIT + ".tar.gz",
-                "url": "http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/fabric-azure/latest.tar.gz",
+                "path": f"gitrepository/{namespace}/{name}/{AZURE_COMMIT}.tar.gz",
+                "url": f"http://source-controller.flux-system.svc.cluster.local./gitrepository/{namespace}/{name}/latest.tar.gz",
                 "lastUpdateTime": "2026-01-01T00:00:00Z",
             }
         }
     }
     patched = subprocess.run(
-        kubectl + ["-n", "flux-system", "patch", "gitrepositories.source.toolkit.fluxcd.io", "fabric-azure",
+        kubectl + ["-n", namespace, "patch", "gitrepositories.source.toolkit.fluxcd.io", name,
                    "--subresource=status", "--type=merge", "-p", json.dumps(status)],
         capture_output=True,
         text=True,
     )
     if patched.returncode != 0:
-        cannot_run(f"GitRepository fabric-azure's status is refused: {patched.stderr.strip()}")
+        cannot_run(f"GitRepository {name}'s status is refused: {patched.stderr.strip()}")
 
 
 # --- the server -------------------------------------------------------------
@@ -632,6 +710,8 @@ try:
             refuse(f"hosted workers: {finding}")
         for finding in azure_runs(kubectl):
             refuse(f"chuggy-apply: {finding}")
+        for finding in chug_runs(kubectl):
+            refuse(f"the orchestrator's trigger: {finding}")
 finally:
     # The server first: one whose etcd has gone waits on it and does not exit.
     for process in reversed(processes):

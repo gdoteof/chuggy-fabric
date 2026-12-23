@@ -1,0 +1,86 @@
+# WHAT THE TRIGGER CREATES IS THE RUN FILE, AT WHAT `main` HOLDS. RBAC cannot
+# say it: `create` on a TaskRun takes any steps, pod template, account and
+# parameters. So a run its account creates, wherever it is, is held to
+# ../chug-build/runs/build-chug-run.yaml: no annotation, no label but
+# Tekton's, every field of its `spec` but `params` the file's, its params
+# `commit` and `image`, in that order, and the commit the one the source `chug`
+# holds. With no such source to read, every run is refused.
+#
+# A person's run is not held: it may name an older commit, which is how one is
+# built again. tests/aks-chug-triggers.py holds the literal below to the run
+# file, and tests/aks-admission-policies.py runs the policy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: chug-trigger-creates-the-run-file
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: source.toolkit.fluxcd.io/v1
+    kind: GitRepository
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tekton.dev]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pipelineruns, taskruns]
+  matchConditions:
+    - name: created-by-the-chug-trigger
+      expression: request.userInfo.username == "system:serviceaccount:chug-triggers:build-trigger"
+  variables:
+    - name: params
+      expression: >-
+        has(object.spec.params) ? object.spec.params : []
+    - name: spec
+      expression: |-
+        {"taskRef": dyn({"name": dyn("build-chug"), "kind": dyn("Task")}), "timeout": dyn("2h0m0s"), "serviceAccountName": dyn("builder"), "podTemplate": dyn({"automountServiceAccountToken": dyn(false), "nodeSelector": dyn({"chuggy.dev/node-role": dyn("builder"), "kubernetes.io/os": dyn("linux"), "kubernetes.io/arch": dyn("arm64")}), "tolerations": dyn([{"key": dyn("chuggy.dev/node-role"), "operator": dyn("Equal"), "value": dyn("builder"), "effect": dyn("NoSchedule")}])})}
+  validations:
+    - expression: >-
+        object.apiVersion == "tekton.dev/v1" && request.resource.resource == "taskruns"
+        && request.namespace == "chug-build"
+      message: >-
+        a run the chug trigger creates is a tekton.dev/v1 TaskRun in chug-build
+    - expression: >-
+        !has(object.metadata.labels) || object.metadata.labels
+        == {"app.kubernetes.io/managed-by": "tekton-pipelines"}
+      message: >-
+        a run the chug trigger creates carries no label but the one Tekton's
+        defaulting writes on every run, and a run's labels are its pods'
+    - expression: >-
+        !has(object.metadata.annotations) || object.metadata.annotations.size() == 0
+      message: >-
+        a run the chug trigger creates carries no annotation, and a run's
+        annotations are its pods'
+    - expression: >-
+        object.spec.all(field, field == "params" || field in variables.spec)
+        && variables.spec.all(field, field in object.spec && object.spec[field] == variables.spec[field])
+      message: >-
+        a run the chug trigger creates is the run file's: of the Task
+        build-chug, within its time, its pod on the arm64 builder pool as
+        builder, with no token mounted
+    - expression: >-
+        variables.params.map(param, param.name) == ["commit", "image"]
+        && variables.params.all(param, param.name != "image" || param.value == "chug/server")
+      message: >-
+        a run the chug trigger creates passes the commit and the image
+        chug/server, in that order, and nothing else
+    - expression: >-
+        has(params.status) && has(params.status.artifact)
+        && variables.params.exists(param, param.name == "commit" && type(param.value) == string
+        && params.status.artifact.revision.endsWith("@sha1:" + param.value))
+      message: >-
+        a run the chug trigger creates is for the commit GitRepository chug
+        holds, and no other
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: chug-trigger-creates-the-run-file
+spec:
+  policyName: chug-trigger-creates-the-run-file
+  validationActions: [Deny]
+  paramRef:
+    name: chug
+    namespace: chug-build
+    parameterNotFoundAction: Deny
