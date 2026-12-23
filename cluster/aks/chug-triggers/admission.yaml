@@ -4,11 +4,19 @@
 # ../chug-build/runs/build-chug-run.yaml: no annotation, no label but
 # Tekton's, every field of its `spec` but `params` the file's, its params
 # `commit` and `image`, in that order, and the commit the one the source `chug`
-# holds. With no such source to read, every run is refused.
+# holds.
+#
+# TWO POLICIES, BECAUSE A BINDING'S SOURCE IS LOOKED FOR BEFORE ANYONE IS ASKED
+# WHO CREATES THE RUN. Were the source gone, `parameterNotFoundAction: Deny`
+# would refuse every Tekton run in the cluster, whoever creates it. So the one
+# that reads the source holds the commit alone and is `Allow`, and the other
+# reads nothing and always holds the trigger to the rest. Without the source
+# run-trigger.sh starts nothing, since it reads the commit there.
 #
 # A person's run is not held: it may name an older commit, which is how one is
 # built again. tests/aks-chug-triggers.py holds the literal below to the run
-# file, and tests/aks-admission-policies.py runs the policy.
+# file, and tests/aks-admission-policies.py runs the policies, with the source
+# there and without it.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -16,9 +24,6 @@ metadata:
   name: chug-trigger-creates-the-run-file
 spec:
   failurePolicy: Fail
-  paramKind:
-    apiVersion: source.toolkit.fluxcd.io/v1
-    kind: GitRepository
   matchConstraints:
     resourceRules:
       - apiGroups: [tekton.dev]
@@ -65,13 +70,6 @@ spec:
       message: >-
         a run the chug trigger creates passes the commit and the image
         chug/server, in that order, and nothing else
-    - expression: >-
-        has(params.status) && has(params.status.artifact)
-        && variables.params.exists(param, param.name == "commit" && type(param.value) == string
-        && params.status.artifact.revision.endsWith("@sha1:" + param.value))
-      message: >-
-        a run the chug trigger creates is for the commit GitRepository chug
-        holds, and no other
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -80,7 +78,42 @@ metadata:
 spec:
   policyName: chug-trigger-creates-the-run-file
   validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: chug-trigger-builds-what-chug-holds
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: source.toolkit.fluxcd.io/v1
+    kind: GitRepository
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [tekton.dev]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pipelineruns, taskruns]
+  matchConditions:
+    - name: created-by-the-chug-trigger
+      expression: request.userInfo.username == "system:serviceaccount:chug-triggers:build-trigger"
+  validations:
+    - expression: >-
+        has(params.status) && has(params.status.artifact) && has(object.spec.params)
+        && object.spec.params.exists(param, param.name == "commit" && type(param.value) == string
+        && params.status.artifact.revision.endsWith("@sha1:" + param.value))
+      message: >-
+        a run the chug trigger creates is for the commit GitRepository chug
+        holds, and no other
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: chug-trigger-builds-what-chug-holds
+spec:
+  policyName: chug-trigger-builds-what-chug-holds
+  validationActions: [Deny]
   paramRef:
     name: chug
     namespace: chug-build
-    parameterNotFoundAction: Deny
+    parameterNotFoundAction: Allow

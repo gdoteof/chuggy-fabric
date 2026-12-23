@@ -52,12 +52,14 @@ subresource. The run file is written from it as run-trigger.sh writes it:
     `plan` mode is admitted, and from an administrator, or from the
     controller with `mode: destroy`, refused.
 
-THE POLICY ON THE ORCHESTRATOR'S TRIGGER IS RUN TOO (cluster/aks/chug-triggers/
+THE POLICIES ON THE ORCHESTRATOR'S TRIGGER ARE RUN TOO (cluster/aks/chug-triggers/
 admission.yaml), over the source `chug` as its layer renders it, holding a
 commit. The run file written from it is admitted from the trigger's account, and
 refused from it with another commit, another image, a parameter more, steps of
 its own beside the Task, another account, a label, an annotation, or in another
-namespace; a person's run at another commit is admitted.
+namespace; a person's run at another commit is admitted. Then the source is
+deleted: a person's run in `chug-build` and one in another namespace are
+admitted, and one from the trigger with steps of its own is still refused.
 Each refusal is held to its own rule's message, read off the policy: a
 policy whose param does not resolve refuses everything, and a refusal for
 that reason would otherwise pass for any of these.
@@ -514,19 +516,20 @@ def azure_runs(kubectl):
 
 CHUG_RUN_FILE = AKS / "chug-build" / "runs" / "build-chug-run.yaml"
 CHUG_TRIGGER = "system:serviceaccount:chug-triggers:build-trigger"
-CHUG_POLICY = "chug-trigger-creates-the-run-file"
+CHUG_RUN_POLICY = "chug-trigger-creates-the-run-file"
+CHUG_COMMIT_POLICY = "chug-trigger-builds-what-chug-holds"
 
 
 def chug_runs(kubectl):
     """Each claim of the header's on the orchestrator's trigger, as a list of
     what did not hold; empty when all of them did."""
     rules = {
-        "kind": message(CHUG_POLICY, "request.namespace"),
-        "label": message(CHUG_POLICY, "metadata.labels"),
-        "annotation": message(CHUG_POLICY, "metadata.annotations"),
-        "spec": message(CHUG_POLICY, "variables.spec"),
-        "params": message(CHUG_POLICY, 'param.name != "image"'),
-        "source": message(CHUG_POLICY, "params.status.artifact"),
+        "kind": message(CHUG_RUN_POLICY, "request.namespace"),
+        "label": message(CHUG_RUN_POLICY, "metadata.labels"),
+        "annotation": message(CHUG_RUN_POLICY, "metadata.annotations"),
+        "spec": message(CHUG_RUN_POLICY, "variables.spec"),
+        "params": message(CHUG_RUN_POLICY, 'param.name != "image"'),
+        "source": message(CHUG_COMMIT_POLICY, "params.status.artifact"),
     }
 
     def run(change=lambda found: None, commit=AZURE_COMMIT):
@@ -559,14 +562,34 @@ def chug_runs(kubectl):
         ("a label", run(lambda r: r["metadata"].update(labels={"x": "y"})), "label"),
         ("an annotation", run(lambda r: r["metadata"].update(annotations={"x": "y"})), "annotation"),
         ("a run in another namespace", run(lambda r: r["metadata"].update(namespace=APPLY)), "kind"),
+        ("a person's run at another commit", run(commit=other), None, "admin"),
     ]
-    deadline = time.monotonic() + 60
-    while True:
-        wrong = [finding for check in checks for finding in tried(*check)]
-        wrong += tried("a person's run at another commit", run(commit=other), user="admin")
-        if not wrong or time.monotonic() > deadline:
-            return wrong
-        time.sleep(2)
+
+    def settled(checks):
+        deadline = time.monotonic() + 60
+        while True:
+            wrong = [finding for check in checks for finding in tried(*check)]
+            if not wrong or time.monotonic() > deadline:
+                return wrong
+            time.sleep(2)
+
+    wrong = settled(checks)
+    if wrong:
+        return wrong
+    subprocess.run(
+        kubectl + ["-n", "chug-build", "delete", "gitrepositories.source.toolkit.fluxcd.io", "chug"],
+        check=True, capture_output=True,
+    )
+    # The first is refused until the server has seen the source go, so the rest
+    # are not passed on the source it still remembers.
+    return settled([
+        ("with no source, the run file at another commit", run(commit=other)),
+        ("with no source, a person's run", run(commit=other), None, "admin"),
+        ("with no source, a person's run in another namespace",
+         run(lambda r: r["metadata"].update(namespace="elsewhere")), None, "admin"),
+        ("with no source, steps of its own",
+         run(lambda r: r["spec"].update(taskSpec={"steps": [{"name": "x", "image": "x"}]})), "spec"),
+    ])
 
 
 def install_kinds_and_source(kubectl):

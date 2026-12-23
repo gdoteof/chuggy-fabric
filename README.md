@@ -2926,8 +2926,10 @@ build runs at a time and none is cancelled: of the commits merged while one
 runs, the newest is built when it ends and the others never are. A build that
 failed is started again after five minutes, while its commit is the newest. The
 trigger's account may read that one source and list, create and delete TaskRuns
-in `chug-build`, and the policy `chug-trigger-creates-the-run-file` refuses it
-any run but the run file's at the commit the source holds.
+in `chug-build`. Two admission policies hold what it creates:
+`chug-trigger-creates-the-run-file` refuses it any run but the run file's, and
+`chug-trigger-builds-what-chug-holds` any commit but the one the source holds.
+With the source gone, the trigger starts nothing, and no other run is refused.
 `tests/aks-chug-triggers.py` holds the layer to this and runs the trigger.
 
 **Running it.** The `chug` layer, `cluster/aks/chug/`, makes the namespace

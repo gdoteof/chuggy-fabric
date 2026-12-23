@@ -11,9 +11,11 @@ ITS GRANT IS ONE SOURCE AND THE BUILD'S RUNS. The layer binds one Role, in
 granted more, and it renders no Secret. The source reads chuggy-ai/chuggy's
 `main` with the build's own deploy key, in the namespace that holds the key.
 
-WHAT IT CREATES IS THE RUN FILE. The policy's `spec` is every field of the run
-file's but `params`; it matches the account the CronJob runs as, denies, and is
-bound to the source `chug`, refusing every run where there is none. The CronJob
+WHAT IT CREATES IS THE RUN FILE. One policy's `spec` is every field of the run
+file's but `params`, and it reads no source; the other is bound to the source
+`chug`, and lets a run by where there is none, because it would otherwise refuse
+every Tekton run in the cluster. Both match the account the CronJob runs as, and
+deny. The CronJob
 mounts the run file as cluster/aks/chug-build/ holds it, and run-trigger.sh as
 the build system holds it. Whether each rule refuses what it should is
 tests/aks-admission-policies.py's, over an API server.
@@ -52,7 +54,7 @@ ROOT, BUSYBOX, WORK = (Path(argument).resolve() for argument in sys.argv[1:4])
 AKS = ROOT / "cluster" / "aks"
 LAYER, NAMESPACE, BUILD = "chug-triggers", "chug-triggers", "chug-build"
 ACCOUNT = "build-trigger"
-POLICY = "chug-trigger-creates-the-run-file"
+RUN_POLICY, COMMIT_POLICY = "chug-trigger-creates-the-run-file", "chug-trigger-builds-what-chug-holds"
 RUN_FILE = AKS / "chug-build" / "runs" / "build-chug-run.yaml"
 STAND_IN = ROOT / "tests" / "run-trigger.py"
 
@@ -152,7 +154,7 @@ expect("the files the trigger mounts", mounted, {
     "/runs/build-chug-run.yaml": RUN_FILE.read_text(),
 })
 
-# --- the admission policy ---------------------------------------------------
+# --- the admission policies -------------------------------------------------
 
 
 def literal(value):
@@ -166,17 +168,21 @@ def literal(value):
 
 run_file = yaml.safe_load(RUN_FILE.read_text())
 wanted_spec = literal({k: v for k, v in run_file["spec"].items() if k != "params"})
-policy = one("ValidatingAdmissionPolicy", POLICY)["spec"]
+policy = one("ValidatingAdmissionPolicy", RUN_POLICY)["spec"]
 variables = {v["name"]: v["expression"] for v in policy["variables"]}
 expect("the policy's `spec`", variables.get("spec"), wanted_spec)
-expect("the policy's failure", policy.get("failurePolicy"), "Fail")
-expect("whom the policy holds", [c["expression"] for c in policy.get("matchConditions", [])],
-       [f'request.userInfo.username == "system:serviceaccount:{NAMESPACE}:{ACCOUNT}"'])
-expect("the policy's binding", one("ValidatingAdmissionPolicyBinding")["spec"], {
-    "policyName": POLICY,
-    "validationActions": ["Deny"],
-    "paramRef": {"name": "chug", "namespace": BUILD, "parameterNotFoundAction": "Deny"},
-})
+for name, kind, bound in (
+    (RUN_POLICY, None, {}),
+    (COMMIT_POLICY, {"apiVersion": source["apiVersion"], "kind": source["kind"]},
+     {"paramRef": {"name": "chug", "namespace": BUILD, "parameterNotFoundAction": "Allow"}}),
+):
+    policy = one("ValidatingAdmissionPolicy", name)["spec"]
+    expect(f"{name}'s failure", policy.get("failurePolicy"), "Fail")
+    expect(f"what {name} reads", policy.get("paramKind"), kind)
+    expect(f"whom {name} holds", [c["expression"] for c in policy.get("matchConditions", [])],
+           [f'request.userInfo.username == "system:serviceaccount:{NAMESPACE}:{ACCOUNT}"'])
+    expect(f"{name}'s binding", one("ValidatingAdmissionPolicyBinding", name)["spec"],
+           {"policyName": name, "validationActions": ["Deny"], **bound})
 
 # --- where its pods may go --------------------------------------------------
 
@@ -296,4 +302,4 @@ nothing("no-commit-held", [], None)
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print("AKS chug triggers: its grant, its policy and its twelve cases, held")
+print("AKS chug triggers: its grant, its policies and its twelve cases, held")
