@@ -1461,6 +1461,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/external-secrets/   External Secrets Operator
     cluster/aks/secrets/            every Secret a workload reads, from the
                                     Key Vault
+    cluster/aks/chug-alerts/        what tells Discord that a build or a
+                                    deploy of the orchestrator failed
     cluster/aks/github-app-token-minter/
                                     the GitHub App tokens gtr's host mints
     cluster/aks/milestone/          the credit milestone's daily spend check
@@ -1588,8 +1590,8 @@ The operator runs as the service account `external-secrets` in the namespace
 client ID is `EXTERNAL_SECRETS_CLIENT_ID`. That identity holds Key Vault Secrets
 User on each Key Vault secret in the table below, one role assignment each
 (`external_secrets_reads` in `infra/azure/identities.tf`, and for the
-orchestrator's two rows `external_secrets_chug` and
-`external_secrets_chug_source` in `infra/azure/chug.tf`), and on nothing else:
+orchestrator's four rows the `external_secrets_chug*` in
+`infra/azure/chug.tf`), and on nothing else:
 the vault's other secrets, such as `chuggy-github-app-admit-private-key`, are
 out of its reach. A row added here is read only once its secret is loaded and its name is
 added there; until then its ExternalSecret fails to sync. The
@@ -1684,6 +1686,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chug-database-password` | `postgres-setup` | `chug-database` | `password` |
 | `chug-source-identity` | `chug-build` | `chug-source` | `identity` |
 | `chug-server-config` | `chug` | `chug-server` | `config` |
+| `chug-alert-discord` | `monitoring` | `chug-alert` | `discord` |
 | `chuggy-hosting-api-cloudflare-api-token` | `chuggy-hosting` | `chuggy-hosting-api` | `cloudflare-api-token` |
 | `chuggy-hosting-api-operator-token` | `chuggy-hosting` | `chuggy-hosting-api` | `operator-token` |
 | `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
@@ -1725,12 +1728,13 @@ AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
 ExternalSecret composes `database-url` as Ory's compose their DSNs.
 
-The last three rows are the orchestrator's ([The orchestrator at
-chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
+The four `chug-*` rows after `identity-source-identity` are the
+orchestrator's ([The orchestrator at chug.chug.gy](#the-orchestrator-at-chugchuggy)): `chug_owner`'s password, for
 the Job that gives it to the role and in no other namespace, since the server
 reads it from the vault itself; `chug-source-identity`, its own build's
-deploy key; and `chug-server-config`, its whole configuration, which the
-server mounts as a file, below.
+deploy key; `chug-server-config`, its whole configuration, which the
+server mounts as a file; and `chug-alert-discord`, the webhook its alerts are
+sent to, both below.
 
 SpiceDB's five rows are new, none of them gtr's, and read by
 `cluster/aks/spicedb/`, `cluster/aks/spicedb-serve/`, its database's Job and
@@ -2122,8 +2126,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   minutes. `tests/postgres-setup.py` holds the namespace to this and runs
   the script twice against a local PostgreSQL that answers as Azure's does.
 - **Monitoring.** `monitoring` is gtr's three releases, with Alertmanager,
-  which routes to no receiver yet. Prometheus, Alertmanager and Loki run two
-  replicas one per zone. Grafana runs one: its database is SQLite on a
+  which routes [the orchestrator's alerts](#the-orchestrator-at-chugchuggy) to
+  Discord and every other to no receiver yet. Prometheus, Alertmanager and
+  Loki run two replicas one per zone. Grafana runs one: its database is SQLite on a
   `ReadWriteOnce` disk. Loki keeps its chunks and index in the Blob container
   `loki`, writing as the identity Terraform federates with the service account
   `loki` in `monitoring`, whose client ID is `LOKI_CLIENT_ID`; each pod's disk
@@ -2830,7 +2835,7 @@ control plane, and sharing nothing with it. To keep the two apart, everything
 of the orchestrator's is named `chug` and kept in files of that name:
 `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
 `cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/`,
-`cluster/aks/chug-triggers/`,
+`cluster/aks/chug-triggers/`, `cluster/aks/chug-alerts/`,
 `cluster/aks/chug/`, `cluster/aks/chug-migrate/`, `cluster/aks/chug-effects/`
 and `cluster/aks/chug-api/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
@@ -2859,8 +2864,9 @@ no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
 to declare its record and the identity service's, and which nothing in the cluster
 reads, its build's deploy key, `chug-source-identity`, which External Secrets
-reads into `chug-build` and the server does not, and its configuration,
-`chug-server-config`, below.
+reads into `chug-build` and the server does not, its configuration,
+`chug-server-config`, and the webhook its alerts are sent to,
+`chug-alert-discord`, both below.
 
 Its database is `chug` on the Azure Postgres server, owned by `chug_owner`,
 which the server signs in as and which runs its migrations, once per image.
@@ -3039,6 +3045,32 @@ file by hand, as its header shows. To take a release back, delete its version
 from the registry, and the source falls back to the one before. That fails
 across a migration, which the image before does not have: fix forward there. Or
 hold what runs with `flux suspend source oci chug-release`.
+
+**When one fails.** Discord is told, by the layer `chug-alerts`,
+`cluster/aks/chug-alerts/`, over the cluster's Prometheus and Alertmanager:
+when the newest build to end failed, at once, and when `chug-migrate`,
+`chug-effects` or `chug-api` has not been ready for ten minutes. It is told
+again when that is over, and each day it is not. A failed layer is named with
+those that wait on it: the first of the three is the one to look at. Nothing
+is said when the trigger stops starting builds, or when the cluster or its
+monitoring is down.
+
+The channel is the webhook's, whose address is `chug-alert-discord` in the
+vault. Whoever has the address can post there, so it is typed at a prompt that
+does not show it, and to change it is to load another, made in the channel's
+settings under Integrations, and delete the old one there:
+
+    read -rs url && printf %s "$url" | az keyvault secret set --vault-name chuggy-production-kv --name chug-alert-discord --file /dev/stdin --output none; unset url
+    kubectl -n monitoring annotate externalsecret chug-alert force-sync=$(date +%s) --overwrite
+
+To see that a message arrives, send an alert with the rules' labels, which
+ends by itself after five minutes:
+
+    kubectl -n monitoring exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- \
+      amtool --alertmanager.url=http://127.0.0.1:9093 alert add ChugTest app=chug namespace=monitoring severity=warning \
+      --annotation=summary='A test of the orchestrator alerts' --annotation=description='Nothing failed.' --annotation=resolved='The test is over.'
+
+`tests/aks-chug-alerts.py` evaluates the rules and renders the messages.
 
 `tests/aks-chug.py` holds the layers to this.
 

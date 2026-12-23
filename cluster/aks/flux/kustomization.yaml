@@ -17,6 +17,7 @@ resources:
   - azure-apply.yaml
   - build-system.yaml
   - chug.yaml
+  - chug-alerts.yaml
   - chug-api.yaml
   - chug-build.yaml
   - chug-effects.yaml

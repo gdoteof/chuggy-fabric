@@ -80,7 +80,9 @@ spec:
       alertmanagerConfigNamespaces: [monitoring]
       thanosRulerInstanceNamespaces: [monitoring]
     # Two, which cluster as one: a silence or an alert one holds, the other
-    # holds too. It routes to no receiver yet, as gtr routed nowhere.
+    # holds too. It routes the orchestrator's alerts to
+    # Discord (../chug-alerts/) and every other to no receiver yet, as gtr
+    # routed nowhere.
     alertmanager:
       enabled: true
       alertmanagerSpec:

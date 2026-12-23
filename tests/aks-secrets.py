@@ -33,7 +33,9 @@ with, in `chuggy-build`, and in no other; and
 `chug-source-identity`, the one the orchestrator's own build fetches
 chuggy-ai/chuggy with, in `chug-build`, and in no other; and
 `chug-server-config`, the orchestrator's configuration, in `chug`, and in no
-other; and the Hosting API's `chuggy-hosting-api-cloudflare-api-token` and
+other; and `chug-alert-discord`, the webhook the orchestrator's alerts are sent
+to, in `monitoring`, and in no other; and the Hosting API's
+`chuggy-hosting-api-cloudflare-api-token` and
 `chuggy-hosting-api-operator-token` in `chuggy-hosting`, and in no other, and
 its `chuggy-hosting-api-password` there and in `postgres-setup`, where the Job
 that gives it to the role reads it, and in no other; and the identity
@@ -109,7 +111,8 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # chuggy-ai/chuggy-hosting, chuggy-ai/identity and chuggy-ai/chuggy, the
 # orchestrator's, each into the one namespace whose build fetches it,
 # `chuggy-build` for the first two and the orchestrator's own `chug-build`; the orchestrator's configuration, into
-# the one namespace whose server mounts it; and the orchestrator's
+# the one namespace whose server mounts it; the webhook its alerts are sent to,
+# into the one namespace whose Alertmanager posts to it; and the orchestrator's
 # database password, into the one namespace whose Job gives it to the role:
 # the server reads it from the vault itself; and the Hosting API's
 # Cloudflare key and operator token, into its namespace alone, and its
@@ -126,6 +129,7 @@ CONFINED = {
     "chug-database-password": {"postgres-setup"},
     "chug-source-identity": {"chug-build"},
     "chug-server-config": {"chug"},
+    "chug-alert-discord": {"monitoring"},
     "chuggy-hosting-api-cloudflare-api-token": {"chuggy-hosting"},
     "chuggy-hosting-api-operator-token": {"chuggy-hosting"},
     "chuggy-hosting-api-password": {"chuggy-hosting", "postgres-setup"},
@@ -183,6 +187,10 @@ def reads(value, namespace, found):
         if isinstance(projected, dict) and isinstance(projected.get("name"), str):
             keys = [item.get("key") for item in projected.get("items") or []]
             found[(namespace, projected["name"])].update(keys or [WHOLE])
+        # An AlertmanagerConfig's receiver, whose address is a Secret's key.
+        ref = value.get("apiURL")
+        if isinstance(ref, dict):
+            found[(namespace, ref.get("name"))].add(ref.get("key"))
         # A chart's own reference, as kube-prometheus-stack's Grafana takes its
         # admin credential: the Secret, and each key a sibling `...Key` names.
         if isinstance(value.get("existingSecret"), str):

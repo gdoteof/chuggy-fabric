@@ -1,0 +1,67 @@
+# When a build or a deploy of the orchestrator's has failed.
+#
+# A BUILD: THE NEWEST ONE TO END FAILED. The trigger starts a failed build
+# again after five minutes, and while that one runs the newest build is
+# neither failed nor good, so what is compared is when each finished TaskRun
+# in `chug-build` ended: the alert starts at the first failure, holds through
+# every retry, and ends when a build succeeds, of that commit or a newer one.
+# The TaskRuns are read (../monitoring/taskruns.yaml) and not their pods: a
+# pod goes with its builder node minutes after it ends, and Tekton deletes the
+# pod of a run that timed out. A failure with no success beside it counts,
+# since the trigger keeps the newest ten runs alone.
+#
+# A DEPLOY: A LAYER NOT READY FOR TEN MINUTES. Each deploy takes all three
+# through not ready for a minute or two. `max by (name)` because a layer that
+# fails goes back and forth between `False` and `Unknown` as Flux tries again,
+# each a series of its own, and one after the other would start the ten
+# minutes over. A layer waits on the one before it, so one that fails is
+# announced with those after it, in one message. A layer a person suspended is
+# silent.
+#
+# THE LABELS ARE HOW AN ALERT REACHES ITS RECEIVER: `app: chug` is what
+# ./receiver.yaml routes by, and `namespace: monitoring` what the operator adds
+# to that route, the namespace of the AlertmanagerConfig. `release` is what
+# this Prometheus selects a rule by. tests/aks-chug-alerts.py evaluates both
+# rules and renders the messages they make.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chug
+  namespace: monitoring
+  labels:
+    app: chug
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: chug
+      rules:
+        - alert: ChugBuildFailed
+          expr: |-
+            max(tekton_taskrun_completion_time{exported_namespace="chug-build", succeeded="False"})
+            > (max(tekton_taskrun_completion_time{exported_namespace="chug-build", succeeded="True"}) or vector(0))
+          labels:
+            app: chug
+            namespace: monitoring
+            severity: warning
+          annotations:
+            summary: The newest build of the orchestrator failed
+            description: >-
+              Nothing newer than the last good build is deployed. It is tried
+              again every five minutes until it succeeds.
+              `kubectl -n chug-build get taskruns` lists the builds.
+            resolved: A newer build succeeded.
+        - alert: ChugDeployFailed
+          expr: |-
+            max by (name) (gotk_resource_info{customresource_kind="Kustomization", exported_namespace="flux-system", name=~"chug-migrate|chug-effects|chug-api", ready!="True", suspended!="true"})
+          for: 10m
+          labels:
+            app: chug
+            namespace: monitoring
+            severity: warning
+          annotations:
+            summary: A deploy of the orchestrator failed
+            description: >-
+              `{{ $labels.name }}` has not been ready for ten minutes.
+              `kubectl -n flux-system get kustomization {{ $labels.name }}`
+              says why.
+            resolved: "`{{ $labels.name }}` is ready again."
