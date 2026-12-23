@@ -2,8 +2,15 @@
 # `chug.chug.gy`: the `chug` app, not the older chuggy. The namespace, the
 # service account, the disk, the Service and what the pods may reach are here;
 # its processes are ../chug-migrate/, ../chug-effects/ and ../chug-api/, layers
-# after this one. Both `chug.chug.gy` here and `next.chug.gy` (./next.yaml)
-# serve it through the door, by the Middleware `door` in ./next.yaml.
+# after this one.
+#
+# IT IS SERVED THROUGH THE DOOR. Traefik puts every request first to the door,
+# Ory Oathkeeper (../door/door.yaml), by the Middleware `door` here. The door's
+# refusal or redirect to sign-in is what the client is answered. The chug CLI
+# signs in at Hydra and is let through by its access token for
+# https://chug.chug.gy/door; a runner's self-signed token is 401 at the door
+# (README.md, "The door"). tests/aks-door.py holds the Middleware and the
+# Ingress, and tests/aks-chug.py what the Ingress serves.
 #
 # ITS CONFIGURATION IS NOT IN THIS REPOSITORY. The whole server.json is the
 # vault secret `chug-server-config`, which External Secrets writes into the
@@ -130,6 +137,23 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
 ---
+# The door decides by the X-Forwarded-Method, -Host and -Uri Traefik sets, so
+# a client's own must not reach it. The server is given the
+# Authorization and Cookie the door answers with in place of the client's: on
+# every route the door signs, its token, and no session cookie.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: door
+  namespace: chug
+spec:
+  forwardAuth:
+    address: http://door.door.svc.cluster.local:4456/decisions
+    trustForwardHeader: false
+    authResponseHeaders: [Authorization, Cookie]
+---
+# Without the middleware annotation this Ingress would serve chug.chug.gy
+# without asking the door.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

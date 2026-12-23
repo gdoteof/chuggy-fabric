@@ -8,7 +8,7 @@ errors:
     redirect:
       enabled: true
       config:
-        to: https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fnext.chug.gy%2F
+        to: https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fchug.chug.gy%2F
         when: [{error: [unauthorized], request: {header: {accept: [text/html]}}}]
 authenticators:
   noop: {enabled: true}

@@ -135,9 +135,9 @@ it has run; a whole plan also reads through `terraform-chug-gy-dns` (below).
 ## The company account's DNS
 
 The company administrator holds no DNS right, so the records declared here
-in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy` and
-`next.chug.gy`, both the orchestrator's, the second through the door; and
-`identity.tf`, `identity.chug.gy`, the identity service's, through the door)
+in the company account's chug.gy zone (`chug.tf`, `chug.chug.gy`, the
+orchestrator's, and `identity.tf`, `identity.chug.gy`, the identity
+service's, both through the door)
 are written with a token made once in that account's dashboard and governed here
 since (`company.tf`), `terraform-chug-gy-dns`:
 DNS Write on chug.gy alone, from the operators' addresses and not the
