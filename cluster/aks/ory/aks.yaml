@@ -1,7 +1,8 @@
 # What AKS changes in gtr's Ory: two replicas of each server, one in each of
 # two zones, the requests and limits gdoteof/chuggy-fabric#614 measured on
 # gtr over 2026-11-25 to 2026-12-09, the priority they are placed by, the
-# hosts, and how long Hydra lets a used refresh token be used again.
+# hosts, Google as Kratos's second provider beside GitHub, and how long Hydra
+# lets a used refresh token be used again.
 #
 # THE HOSTS ARE chug.gy's, SAID IN THE ENVIRONMENT. Hydra is auth.chug.gy,
 # Kratos and the UI are id.chug.gy, and the console they return to is
@@ -123,6 +124,15 @@ spec:
             - { name: SELFSERVICE_FLOWS_LOGOUT_AFTER_DEFAULT_BROWSER_RETURN_URL, value: 'https://id.chug.gy/login' }
             - { name: SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ID, value: 'id.chug.gy' }
             - { name: SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ORIGINS, value: '["https://id.chug.gy"]' }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_ID, value: 'google' }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_PROVIDER, value: 'google' }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_LABEL, value: 'Google' }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_CLIENT_ID, value: '478491109032-t5uvv924kh6uhlvevcqh1bc3h14055oe.apps.googleusercontent.com' }
+            - name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: kratos-google, key: client-secret }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_MAPPER_URL, value: 'file:///etc/config/oidc.google.jsonnet' }
+            - { name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_1_SCOPE, value: '["email"]' }
             - { name: SESSION_COOKIE_DOMAIN, value: 'chug.gy' }
           resources:
             requests: { cpu: 10m, memory: 80Mi }

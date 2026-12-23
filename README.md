@@ -1664,6 +1664,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `kratos-secrets-cipher` | `ory` | `kratos` | `secrets-cipher` |
 | `kratos-courier-smtp-token` | `ory` | `kratos` | `courier-smtp-token` |
 | `kratos-github-app-portal-client-client-secret` | `ory` | `kratos-github-app-portal-client` | `client-secret` |
+| `kratos-google-client-secret` | `ory` | `kratos-google` | `client-secret` |
 | `keto-owner-password` | `ory`, `postgres-setup` | `keto` | `owner-password` |
 | `keto-app-password` | `ory`, `postgres-setup` | `keto` | `app-password` |
 | `ory-ui-cookie-secret` | `ory` | `ory-ui` | `cookie-secret` |
@@ -1701,14 +1702,16 @@ minter mints them ([GitHub App tokens](#github-app-tokens)). The four rows after
 `chuggy` ([Before any of it runs](#before-any-of-it-runs), step 5); the twelve
 Postgres passwords also land in `postgres-setup`, for the Job that gives them
 to the roles ([chuggy on AKS](#chuggy-on-aks)). Ory's rows are what gtr's operator creates by hand in `ory`
-(cluster/apps/ory-namespace.yaml), but for the DSNs and for
-`kratos-courier-smtp-token`: each of `hydra`, `kratos`
+(cluster/apps/ory-namespace.yaml), but for the DSNs,
+`kratos-courier-smtp-token` and `kratos-google-client-secret`: each of `hydra`, `kratos`
 and `keto` also carries `dsn` and `migrate-dsn`, which its ExternalSecret
 composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
 once. `kratos-courier-smtp-token` is not gtr's, which runs no courier: it is
 the password of Cloudflare's relay, from which `kratos`'s ExternalSecret
 composes `courier-smtp-connection-uri`, the one value Kratos's courier reads
-and its servers do not. The six passwords also land in `postgres-setup`,
+and its servers do not. `kratos-google-client-secret` is not gtr's either,
+which does not offer Google: Kratos's servers read it and its courier does not.
+The six passwords also land in `postgres-setup`,
 without the DSNs, for the Job that gives them to the roles. `postgres-admin-password` is
 Terraform's, the server administrator's, and lands in `postgres-setup` and no
 other namespace: whoever reads Secrets there holds the server, and nothing
@@ -2079,7 +2082,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 
 - **Ory.** `ory` is an overlay naming gtr's files under `cluster/apps/`, which
   Flux builds as kustomize does with `--load-restrictor LoadRestrictionsNone`,
-  so its generated configuration is gtr's to the byte. Its four servers,
+  so its generated configuration is gtr's to the byte, but for the welcome page
+  and the mapper of Google, which gtr does not offer. Its four servers,
   Hydra, Kratos, Keto and the UI, run two replicas one per zone, each with a
   disruption budget keeping one, and read the Azure server, PostgreSQL 16 or
   later, over TLS; every pod there runs as the service account `default`,
@@ -2642,7 +2646,8 @@ the hosts are environment overrides in `cluster/aks/ory/aks.yaml`, and
 `aks-entry-point` holds every value naming a vteng.io host that gtr's
 `hydra.yaml` and `kratos.yaml` give, a URL or the passkey's relying party, to
 an override. Ory's UI's welcome page is a copy of gtr's
-with the console's host (`cluster/aks/ory/ui/welcome.hbs`).
+with the console's host (`cluster/aks/ory/ui/welcome.hbs`), and Kratos's second
+provider, Google, is AKS's alone ([Signing in with GitHub](#signing-in-with-github)).
 
 **DNS.** `cutover/cloudflare.py` wrote the ten and the site's `chug.gy` and
 `www.chug.gy` by Cloudflare's API, all at the cutover but `oidc.chug.gy`,
@@ -4067,7 +4072,7 @@ without being printed:
 
 and every other value in [the mapping](#secrets-from-the-key-vault) is loaded
 the same way before the layer that reads it. Ory's are new, none of them
-gtr's, and all but the two after the commands below are generated as
+gtr's, and all but the three after the commands below are generated as
 `cluster/apps/ory-namespace.yaml` generates them: hex for
 a password, which the DSN carries unescaped, and exactly 32 characters for
 Kratos's cipher key, without a newline:
@@ -4087,6 +4092,8 @@ Kratos's cipher key, without a newline:
 
 `kratos-github-app-portal-client-client-secret` is GitHub's, the Chuggy Portal
 App's client secret that `cluster/apps/ory-namespace.yaml` copies on gtr.
+`kratos-google-client-secret` is Google's, the secret of the OAuth client that
+`cluster/aks/ory/aks.yaml` names.
 `kratos-courier-smtp-token` is Cloudflare's: the company account's send-only
 token `kratos-courier`, made by that account's token administrator
 (infra/cloudflare/README.md).
@@ -5003,6 +5010,13 @@ accounts. Admitted, the person is given an identity and signed in. Refused,
 they are sent to `https://chuggy.vteng.io/invite` with the flow's id and no
 identity. Registering with a password asks the same gate with no token and is
 always refused.
+
+`id.chug.gy` offers Google beside it, by the variables in
+`cluster/aks/ory/aks.yaml` and its mapper, `cluster/aks/ory/oidc.google.jsonnet`,
+under the same gate, and makes an identity only of an address Google verified.
+A person whose identity holds only GitHub links Google at `/settings` first:
+until then the gate takes them for a stranger. `tests/aks-kratos-providers.py`
+holds it.
 
 An identity also holds an account because its owner, signed in by password or
 by passkey, pressed `Link GitHub` on `https://id.vteng.io/settings`, or because whoever

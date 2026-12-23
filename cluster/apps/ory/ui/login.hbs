@@ -49,21 +49,21 @@
 <style>
   {{! The card links sign-up and recovery whether or not kratos.yaml enables
       them. It enables no recovery. It opens registration only to a person who
-      signs in with GitHub from a browser holding an invite link, and that is
-      the GitHub button on this card. The sign-up link starts a registration by
-      hand instead, which kratos.yaml sends to a page of the console that
-      registers nobody, so the link stays hidden. }}
+      signs in with a provider from a browser holding an invite link, and that
+      is a provider's button on this card. The sign-up link starts a
+      registration by hand instead, which kratos.yaml sends to a page of the
+      console that registers nobody, so the link stays hidden. }}
   div:has(> a[data-testid="forgot-password-link"]),
   div:has(> div > a[data-testid="signup-link"]) {
     display: none;
   }
 
-  {{! THE CARD OPENS ON GITHUB ALONE. A person new here has no password and
-      cannot make one on this card, for the reasons above, and the image draws
-      the password form open all the same, which reads as an account to be
-      made. An identity that holds a password still signs in with it, so the
-      form stays in the card, closed, and the link under the GitHub button
-      opens it.
+  {{! THE CARD OPENS ON ITS PROVIDERS ALONE, GitHub and on AKS Google. A person
+      new here has no password and cannot make one on this card, for the
+      reasons above, and the image draws the password form open all the same,
+      which reads as an account to be made. An identity that holds a password
+      still signs in with it, so the form stays in the card, closed, and the
+      link under the providers' buttons opens it.
 
       NO SCRIPT CLOSES THEM. The link names the empty element before the
       card, and the form is closed only while the page's address does not.
@@ -75,42 +75,41 @@
       fragment, and a closed form would hide what the message is about. A
       refresh carries one too, so it is drawn as the image draws it.
 
-      BUT NOT BY THE MESSAGE THAT ITS FLOW EXPIRED. Kratos answers either
+      BUT NOT BY THE MESSAGE THAT ITS FLOW EXPIRED. Kratos answers any
       button of a card left past its flow's lifetime with a new flow carrying
-      that message, and a person new here who pressed the GitHub button would
+      that message, and a person new here who pressed a provider's button would
       come back to a password form. So the message is drawn and the card stays
       closed. A person who had the form open comes back to it closed too, and
       asks again: a form's post keeps no fragment and the new flow nothing
       that was typed, so the page cannot tell the two people apart.
 
-      NOR ON A FLOW THAT HAS BEEN SENT TO GITHUB, whatever message it carries,
-      a refresh apart.
-      A person new here who pressed the GitHub button and pressed Cancel there
-      comes back to the same flow under a message, and would be drawn a
-      password form. So the message is drawn and the card stays closed. A
-      password posted to such a flow leaves it a flow sent to GitHub, so a
-      person who holds one and gets it wrong there comes back to a closed card
-      as well, that refusal drawn over it, and asks once more; the E-Mail that
-      was typed is kept.
+      NOR ON A FLOW THAT HAS BEEN SENT TO A PROVIDER, whatever message it
+      carries, a refresh apart. A person new here who pressed a provider's
+      button and pressed Cancel there comes back to the same flow under a
+      message, and would be drawn a password form. So the message is drawn and
+      the card stays closed. A password posted to such a flow leaves it a flow
+      sent to a provider, so a person who holds one and gets it wrong there
+      comes back to a closed card as well, that refusal drawn over it, and asks
+      once more; the E-Mail that was typed is kept.
 
-      SUCH A FLOW IS KNOWN BY ITS CARD. The image draws the card's E-Mail
-      field a second time on it, in the GitHub form above the button. The
-      button signs in without it, and to a person new here it is something to
-      fill in, so it is hidden: a person who pressed the button, did not
-      finish at GitHub and opens the same address again meets the card they
-      first met. A refresh keeps the identity's address in that form as well,
-      in a field of the hidden type, sent to GitHub or not; so the card is
-      asked for a field of another type, and a refresh turned back at GitHub
-      is drawn open under GitHub's message, as the image draws it.
+      SUCH A FLOW IS KNOWN BY ITS CARD. The image draws the card's E-Mail field
+      a second time on it, in the providers' form above the buttons. A button
+      signs in without it, and to a person new here it is something to fill in,
+      so it is hidden: a person who pressed a button, did not finish at the
+      provider and opens the same address again meets the card they first met.
+      A refresh keeps the identity's address in that form as well, in a field
+      of the hidden type, sent to a provider or not; so the card is asked for a
+      field of another type, and a refresh turned back at a provider is drawn
+      open under the provider's message, as the image draws it.
 
       PRESSED FOR A BROWSER THAT CAME FROM AN INVITE LINK. The console's page
       for a link sets `chuggy_invite` for the parent domain before it signs in,
       and that cookie is what the registration gate in kratos.yaml reads. Such
-      a browser has one answer on this card, the GitHub button, which is the
-      only method that registers, so the script presses it: once per flow, by
+      a browser is answered by the GitHub button, whichever other provider the
+      card draws, so the script presses it: once per flow, by
       the flow's id kept in sessionStorage before the press, and only on a card
-      that draws the button, carries no message and has not been sent to
-      GitHub, by the test the rules here use. A person who presses Cancel at
+      that draws the button, carries no message and has not been sent to a
+      provider, by the test the rules here use. A person who presses Cancel at
       GitHub comes back to the card, which is not pressed again, and nor is a
       refresh of the flow. The button is read by its name and value, which a
       form has to post under whatever draws it. A failure is not a stop: where
@@ -119,20 +118,19 @@
       card. tests/ory-ui-view.py holds the script to pressing that button
       alone, and tests/kratos-github.py its cookie to the gate's.
 
-      ONLY A CARD THAT OFFERS BOTH IS CLOSED. Without the GitHub button a
+      ONLY A CARD THAT OFFERS BOTH IS CLOSED. Without a provider's button a
       closed card would offer nothing but the link that opens it, and a
       password form comes without it on a refresh for an identity that holds
-      no GitHub account, and on the card that asks for an identity's password
-      before a GitHub account is added to it.
+      no provider's account, and on the card that asks for an identity's
+      password before a provider's account is added to it.
 
       The fields are read by the names Kratos gives them, which a form has to
-      post under whatever draws it. The message is read by the image's test
-      id, and so is the GitHub form where the card is asked which form holds
-      an E-Mail field, because one :has() cannot hold another. Another image
-      may carry neither id. Without the message's a refused password is still
-      told, above a form that is closed; without the form's a card sent to
-      GitHub is drawn open under its message, its second E-Mail field hidden
-      still. }}
+      post under whatever draws it. The message is read by the image's test id,
+      and so is the providers' form where the card is asked which form holds an
+      E-Mail field, because one :has() cannot hold another. Another image may
+      carry neither id. Without the message's a refused password is still told,
+      above a form that is closed; without the form's a card sent to a provider
+      is drawn open under its message, its second E-Mail field hidden still. }}
   #login {
     position: relative;
   }
@@ -167,7 +165,7 @@
           input[name="identifier"]:not([type="hidden"])
       )
     ) {
-    {{! The room under the GitHub button that the link is drawn in. }}
+    {{! The room under the providers' buttons that the link is drawn in. }}
     padding-bottom: 5.25rem;
     & form:has(input[name="password"]),
     & form:has(button[name="provider"]) + hr {
@@ -177,7 +175,7 @@
       display: block;
     }
   }
-  {{! The E-Mail field of a flow that has been sent to GitHub. }}
+  {{! The E-Mail field of a flow that has been sent to a provider. }}
   #login
     form:has(button[name="provider"])
     div:has(input[name="identifier"]):not(:has(button[name="provider"])) {
@@ -200,25 +198,28 @@
     display: none;
   }
 
-  {{! The image draws the GitHub button outlined and the password's filled.
-      This one is filled in the colours the image gives it while it is
-      pressed. The image marks focus on it by the colour of its border, which
-      a filled button does not show, so a ring is drawn: around the link, and
-      inside the button, because the card's grids clip what is drawn outside
-      one. }}
-  #login button[name="provider"] {
+  {{! The image draws a provider's button outlined and the password's filled.
+      GitHub's is filled in the colours the image gives it while it is
+      pressed, and another's stays outlined. The image marks focus on one by
+      the colour of its border, which a filled button does not show, so a ring
+      is drawn: around the link, and inside each provider's button, because
+      the card's grids clip what is drawn outside one. }}
+  #login button[name="provider"][value="github"] {
     color: var(--ory-theme-foreground-on-dark);
     background-color: var(--ory-theme-foreground-def);
     border-color: var(--ory-theme-foreground-def);
   }
-  #login button[name="provider"]:hover,
-  #login button[name="provider"]:active {
+  #login button[name="provider"][value="github"]:hover,
+  #login button[name="provider"][value="github"]:active {
     background-color: var(--ory-theme-foreground-muted);
     border-color: var(--ory-theme-foreground-muted);
   }
   #login button[name="provider"]:focus-visible {
-    outline: 2px solid var(--ory-theme-foreground-on-dark);
+    outline: 2px solid var(--ory-theme-foreground-def);
     outline-offset: -5px;
+  }
+  #login button[name="provider"][value="github"]:focus-visible {
+    outline-color: var(--ory-theme-foreground-on-dark);
   }
   a[href="#use-password"]:focus-visible {
     outline: 2px solid var(--ory-theme-accent-def);

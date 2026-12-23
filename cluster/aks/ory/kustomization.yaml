@@ -20,7 +20,8 @@
 #
 # THE FIRST FOUR GENERATORS ARE cluster/apps/kustomization.yaml's Ory ones, the
 # same names from the same files, so a pod here mounts what a pod there mounts,
-# but for ./ui/welcome.hbs, gtr's page with the console's host changed.
+# but for ./ui/welcome.hbs, gtr's page with the console's host changed, and
+# ./oidc.google.jsonnet, the mapper of a provider gtr does not offer.
 # tests/aks-entry-point.py holds the two lists to each other. The fifth is
 # ./chug-client.yaml's, and gtr has none of it.
 #
@@ -71,6 +72,7 @@ configMapGenerator:
       - kratos.yaml=../../apps/ory/kratos.yaml
       - identity.default.schema.json=../../apps/ory/identity.default.schema.json
       - oidc.github.jsonnet=../../apps/ory/oidc.github.jsonnet
+      - oidc.google.jsonnet
       - registration.gate.jsonnet=../../apps/ory/registration.gate.jsonnet
       - registration.refusal.jsonnet=../../apps/ory/registration.refusal.jsonnet
       - verification-code.subject.gotmpl=../../apps/ory/courier/verification-code.subject.gotmpl
@@ -82,8 +84,8 @@ configMapGenerator:
       - login.hbs=../../apps/ory/ui/login.hbs
       - consent.hbs=../../apps/ory/ui/consent.hbs
       # AKS's own: the page Hydra's logout ends on sends a browser to the
-      # console, app.chug.gy here. The one file of the four generators that
-      # is not gtr's.
+      # console, app.chug.gy here. With oidc.google.jsonnet, all in the four
+      # generators that is not gtr's.
       - welcome.hbs=ui/welcome.hbs
       - logout.hbs=../../apps/ory/ui/logout.hbs
       - standard_headers.hbs=../../apps/ory/ui/standard_headers.hbs
