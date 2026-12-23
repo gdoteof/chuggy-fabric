@@ -625,7 +625,7 @@
 
         # And the orchestrator itself: its image the build's, its
         # configuration its Secret's file alone, no API token, its disk
-        # retained, no metadata egress, and its two hosts alone served, by
+        # retained, no metadata egress, and chug.chug.gy alone served, by
         # its API; migrated, then its effects stopped before they start, then
         # its API rolled, each with its own `effects`, by the Secret's
         # template run in helm.

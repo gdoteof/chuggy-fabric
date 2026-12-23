@@ -2852,7 +2852,7 @@ by `import`; Terraform never makes or changes one, and ignores every
 attribute of each, since a write through Resource Manager without a value is
 no way to keep one. The same file declares the company account's DNS token
 for chug.gy, `cloudflare-token-company-dns`, which `infra/cloudflare` is given
-to declare the records of its two hosts, and which nothing in the cluster
+to declare its record and the identity service's, and which nothing in the cluster
 reads, its build's deploy key, `chug-source-identity`, which External Secrets
 reads into `chug-build` and the server does not, and its configuration,
 `chug-server-config`, below.
