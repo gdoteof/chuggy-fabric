@@ -1,0 +1,27 @@
+# What cluster/aks/chug-alerts/ declares: what tells a person that a build or
+# a deploy of the orchestrator's, the `chug` app's, failed. Nothing depends on
+# it.
+#
+# IT DEPENDS ON `monitoring`, whose release installs the kinds this applies,
+# which a dry run of one layer would not find.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chug-alerts
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: monitoring
+  interval: 5m
+  path: ./cluster/aks/chug-alerts
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

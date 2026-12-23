@@ -1,0 +1,30 @@
+# When each finished TaskRun ended and whether it succeeded, as a series, for
+# the orchestrator's alert on its builds (../chug-alerts/rules.yaml): Tekton's
+# own metrics count runs and never say which is the newest.
+#
+# Added to the end of the lists gtr's release gives kube-state-metrics, since
+# a merge would replace them. A kind needs both halves: the rule that lets it
+# be listed, and what is read. An unfinished run has no `completionTime` and
+# makes no series.
+- op: add
+  path: /spec/values/kube-state-metrics/rbac/extraRules/-
+  value:
+    apiGroups: [tekton.dev]
+    resources: [taskruns]
+    verbs: [list, watch]
+- op: add
+  path: /spec/values/kube-state-metrics/customResourceState/config/spec/resources/-
+  value:
+    groupVersionKind: { group: tekton.dev, version: v1, kind: TaskRun }
+    metricNamePrefix: tekton
+    metrics:
+      - name: taskrun_completion_time
+        help: When a finished TaskRun ended, in Unix time.
+        each:
+          type: Gauge
+          gauge:
+            path: [status, completionTime]
+        labelsFromPath:
+          exported_namespace: [metadata, namespace]
+          name: [metadata, name]
+          succeeded: [status, conditions, "[type=Succeeded]", status]

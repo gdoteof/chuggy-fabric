@@ -1,7 +1,8 @@
 # What the `monitoring` layer applies on AKS: kube-prometheus-stack, Loki and
 # Alloy, from gtr's own files under cluster/apps/, read by path as the `ory`
 # layer reads its own (../ory/kustomization.yaml says why that is allowed).
-# What differs here is ./aks.yaml, and the bindings in ./operator.yaml and
+# What differs here is ./aks.yaml, the one kind ./taskruns.yaml adds to what
+# kube-state-metrics reads, and the bindings in ./operator.yaml and
 # ./traefik.yaml that it and ../platform/traefik.yaml narrow readers of
 # Secrets to.
 #
@@ -17,3 +18,7 @@ resources:
   - traefik.yaml
 patches:
   - path: aks.yaml
+  - path: taskruns.yaml
+    target:
+      kind: HelmRelease
+      name: kube-prometheus-stack
