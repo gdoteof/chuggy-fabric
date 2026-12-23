@@ -16,16 +16,17 @@
 # for the domain chug.gy, where gtr's is id.vteng.io's alone, so the console
 # reads the session a sign-in at id.chug.gy made; and Kratos answers the
 # console's origin, with credentials, as gtr's Kratos answers no origin. It
-# answers https://next.chug.gy too, whose page ends that session by reading
-# Kratos's logout URL. A script of an origin answered can call Kratos as the
-# person signed in, so there is no third.
+# answers https://chug.chug.gy and https://next.chug.gy too, the
+# orchestrator's, whose page ends that session by reading Kratos's logout URL.
+# A script of an origin answered can call Kratos as the person signed in, so
+# there is no fourth.
 # Hydra's cookies stay host-only: auth.chug.gy and id.chug.gy are one site,
 # which is all `Lax` asks.
 #
 # THE DOOR IS AKS's ALONE (../door/). Hydra publishes its keys, the set
-# `chuggy.door`, beside its own two, and Kratos returns a sign-in to the one
-# product a browser enters by it, https://next.chug.gy. Neither is gtr's, and gtr's files do not
-# change.
+# `chuggy.door`, beside its own two, and Kratos returns a sign-in to the
+# products a browser enters by it, https://chug.chug.gy and
+# https://next.chug.gy. Neither is gtr's, and gtr's files do not change.
 #
 # The identity schema's `$id`, https://id.vteng.io/schemas/default, is a
 # name and not a place: Kratos serves the schema at its own URL and stores
@@ -109,11 +110,11 @@ spec:
           env:
             - { name: SERVE_PUBLIC_BASE_URL, value: 'https://id.chug.gy/' }
             - { name: SERVE_PUBLIC_CORS_ENABLED, value: 'true' }
-            - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy", "https://next.chug.gy"]' }
+            - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy", "https://chug.chug.gy", "https://next.chug.gy"]' }
             - { name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: 'https://app.chug.gy/' }
             # And the door's product, which a sign-in the door sends a browser
             # to returns to (../door/config.yaml).
-            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy", "https://next.chug.gy"]' }
+            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy", "https://chug.chug.gy", "https://next.chug.gy"]' }
             - { name: SELFSERVICE_FLOWS_ERROR_UI_URL, value: 'https://id.chug.gy/error' }
             - { name: SELFSERVICE_FLOWS_LOGIN_UI_URL, value: 'https://id.chug.gy/login' }
             - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://app.chug.gy/invite' }

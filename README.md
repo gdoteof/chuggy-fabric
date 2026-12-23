@@ -2819,8 +2819,8 @@ pull its worker image through `registry.chug.gy` and take the job.
 ### The orchestrator at chug.chug.gy
 
 chuggy-ai/chuggy's server, which runs chuggy's own tickets, moves here from
-the machine it runs on now, served at `chug.chug.gy`, and at `next.chug.gy`
-through [the door](#the-door). It is the `chug` app: not the `chuggy` layer's
+the machine it runs on now, served at `chug.chug.gy` and at `next.chug.gy`,
+both through [the door](#the-door). It is the `chug` app: not the `chuggy` layer's
 control plane, and sharing nothing with it. To keep the two apart, everything
 of the orchestrator's is named `chug` and kept in files of that name:
 `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
@@ -2947,8 +2947,13 @@ stopped.
 
 The Service `chug` is the API's alone. Two Ingresses serve it through
 Traefik and the company account's tunnel: `chug` at `chug.chug.gy`, and
-`chug-next` at `next.chug.gy`, every request of which Traefik first asks [the
-door](#the-door) about (`cluster/aks/chug/next.yaml`). The pods' egress is
+`chug-next` at `next.chug.gy`. Traefik first asks [the door](#the-door) about
+every request of either, by the Middleware `door` in
+`cluster/aks/chug/next.yaml`. The door signs its token for each host's own
+audience, `https://chug.chug.gy` or `https://next.chug.gy`, and the server
+must accept both while clients move from `next.chug.gy` to `chug.chug.gy`; a
+browser without a session is sent to sign in at `id.chug.gy` and returned to
+the host it came from. `next.chug.gy` is removed by a later change. The pods' egress is
 DNS, Postgres and the Key Vault at their private addresses, and HTTPS at
 public ones, never the metadata addresses.
 
@@ -3410,13 +3415,14 @@ serve.
 ### The door
 
 Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
-front of https://next.chug.gy and https://identity.chug.gy: two pods over two
+front of https://chug.chug.gy, https://next.chug.gy and
+https://identity.chug.gy: two pods over two
 zones, read-only, with no API token, answering Traefik's forward-auth on its
 API port, 4456, alone. Traefik asks it of every request at those hosts, by a
 Middleware `door` in each product's namespace. What it lets through at
-`next.chug.gy` (`cluster/aks/chug/next.yaml`) goes to
-[the orchestrator](#the-orchestrator-at-chugchuggy), the same server
-`chug.chug.gy` reaches without it; what it lets through at
+`chug.chug.gy` (`cluster/aks/chug/chug.yaml`) and at `next.chug.gy`
+(`cluster/aks/chug/next.yaml`) goes to
+[the orchestrator](#the-orchestrator-at-chugchuggy), one server; what it lets through at
 `identity.chug.gy` (`cluster/aks/identity/route.yaml`) goes to
 [the identity service](#the-identity-service). Nothing routes to the door
 itself, and nothing serves its proxy port.
@@ -3429,7 +3435,8 @@ A path that reaches the door with a percent-encoded character in it, such as
 before it routes, and Oathkeeper before it matches, so the rule decides on
 the path the service is sent.
 
-At `next.chug.gy` every request must carry a Hydra access token or a Kratos
+At `chug.chug.gy` and `next.chug.gy` alike, each by its own rules (`chug-`
+and `next-`), every request must carry a Hydra access token or a Kratos
 session cookie, but these, which the door lets through asking no one: GET and
 HEAD of a file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
 tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
@@ -3448,10 +3455,11 @@ caller's method. Either way the person is the token's or the session's
 subject, Kratos's identity id, and the door asks the identity service
 whether that person may make that request of that tenant, from that origin,
 and passes on the claims the service answers with as a token, which the
-product is given in place of the client's. At `next.chug.gy`, without either,
-a browser is sent to sign in at https://id.chug.gy and is returned to
-https://next.chug.gy; anything else is 401. A runner's token is not served
-through `next.chug.gy` yet, and uses `chug.chug.gy`. A refusal is 403; a
+product is given in place of the client's, for the audience of the host it
+came to: `https://chug.chug.gy` or `https://next.chug.gy`. Without either,
+a browser is sent to sign in at https://id.chug.gy and is returned to the
+host it came to, which Kratos allows; anything else is 401. A runner's
+self-signed token is not taken at either host. A refusal is 403; a
 URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
 
 **What a product must check** of the token, on every request, before it

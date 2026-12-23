@@ -44,6 +44,50 @@
   "mutators": [{"handler": "noop"}]
  },
  {
+  "id": "chug-tenant",
+  "match": {"url": "http<s?>://chug.chug.gy/v1/tenants/<([^/?]+)><(?!/sign-in$)(/.*)?>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+  "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://chug.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "redirect", "config": {"to": "https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fchug.chug.gy%2F", "when": [{"error": ["unauthorized"], "request": {"header": {"accept": ["text/html"]}}}]}}]
+ },
+ {
+  "id": "chug-page",
+  "match": {"url": "http<s?>://chug.chug.gy/<((?!v1/tenants/|files/|client/(?:chug\\.mjs|chug\\.mjs\\.sha256|install\\.sh)$).*)>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+  "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://chug.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "redirect", "config": {"to": "https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fchug.chug.gy%2F", "when": [{"error": ["unauthorized"], "request": {"header": {"accept": ["text/html"]}}}]}}]
+ },
+ {
+  "id": "chug-files",
+  "match": {"url": "http<s?>://chug.chug.gy/files/<.+>", "methods": ["GET", "HEAD"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ },
+ {
+  "id": "chug-file-upload",
+  "match": {"url": "http<s?>://chug.chug.gy/files/<[^/]+>", "methods": ["PUT"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ },
+ {
+  "id": "chug-sign-in",
+  "match": {"url": "http<s?>://chug.chug.gy/v1/tenants/<[^/?]+>/sign-in", "methods": ["GET", "HEAD"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ },
+ {
+  "id": "chug-client",
+  "match": {"url": "http<s?>://chug.chug.gy/client/<(chug\\.mjs|chug\\.mjs\\.sha256|install\\.sh)>", "methods": ["GET", "HEAD"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ },
+ {
   "id": "identity-machines",
   "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/machines<(/[A-Za-z0-9._~-]+)*>", "methods": ["GET", "POST"]},
   "authenticators": [{"handler": "jwt"}],
