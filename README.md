@@ -3368,7 +3368,7 @@ sends no record of that day; the next run's counts still show a dip in it.
 chuggy-ai/chuggy-hosting's `services/api`, which deploys and runs apps on the
 hosting Cloudflare account, runs as the layer `chuggy-hosting`
 (`cluster/aks/chuggy-hosting/api.yaml`): one pod, at
-`chuggy-hosting/api:b763afa83499cbfad71020f4eaba756792e710ff` by that tag and
+`chuggy-hosting/api:489775af43ad941b3218f2876995273097cf8a89` by that tag and
 its digest, built from `runs/build-chuggy-hosting-run.yaml`. Its records are
 the database `chuggy_hosting` on the Azure server, owned by the role
 `chuggy_hosting_owner`, which `chuggy-hosting-database` in `postgres-setup`
