@@ -1,0 +1,27 @@
+# What cluster/aks/chug-triggers/ declares: what starts a build of the
+# orchestrator's, the `chug` app's, for each commit to its `main`. Nothing
+# depends on it.
+#
+# IT DEPENDS ON `chug-build`, whose namespace holds the source, the grants and
+# the runs this makes, and whose Task a run is of.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: chug-triggers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: chug-build
+  interval: 5m
+  path: ./cluster/aks/chug-triggers
+  sourceRef:
+    kind: GitRepository
+    name: fabric
+  prune: true
+  wait: true
+  timeout: 3m
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: azure-settings

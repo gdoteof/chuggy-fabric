@@ -1,0 +1,29 @@
+# What the `chug-triggers` layer applies: each minute, whether a build of the
+# orchestrator starts for the newest commit of chuggy-ai/chuggy's `main`
+# (README.md, "The orchestrator at chug.chug.gy"). It is apart from the build
+# system's triggers, ../build-system/triggers.yaml, as the build is from its
+# builds, and reads two files elsewhere as they are: the build system's
+# run-trigger.sh and the build's own run file. A change to either is a change
+# to this trigger too.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - source.yaml
+  - trigger.yaml
+  - admission.yaml
+
+configMapGenerator:
+  - name: chug-trigger-scripts
+    namespace: chug-triggers
+    files:
+      - ../build-system/run-trigger.sh
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  - name: chug-trigger-runs
+    namespace: chug-triggers
+    files:
+      - ../chug-build/runs/build-chug-run.yaml
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled

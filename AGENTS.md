@@ -29,8 +29,9 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
   `identity-source`, on chuggy-ai/identity, in `build-half-identity`;
   `tests/aks-build-system.py` holds each there. The fifth is `chug-source`, a
   read-only deploy key on chuggy-ai/chuggy, mounted only in the `fetch` step
-  of the `build-chug` Task in `chug-build`; `tests/aks-chug-build.py` holds it
-  there.
+  of the `build-chug` Task in `chug-build`, where Flux's source-controller reads
+  it too, for the GitRepository `chug`; `tests/aks-chug-build.py` and
+  `tests/aks-chug-triggers.py` hold it there.
 - `cluster/` is Flux-managed Kubernetes state. `main` is live, so merging a
   manifest change is a deployment action.
 - `cluster/chuggy-migrate` and `cluster/chuggy` are the exception: Flux applies
@@ -41,8 +42,9 @@ ownership boundaries, deployment sequence, recovery path, and required checks.
   refuses it.
 - `cluster/aks/chug-migrate`, `cluster/aks/chug-effects` and
   `cluster/aks/chug-api` are exceptions too: Flux applies them from the release
-  `chug-build` publishes, so a change there deploys with the next build a
-  person starts. The image commit each carries is written over by the release.
+  `chug-build` publishes, so a change there deploys with the next build,
+  which the next merge to chuggy-ai/chuggy's `main` starts. The image commit each
+  carries is written over by the release.
 - Credentials remain outside Git. Commit references, projections, and delivery
   mechanisms, but never private keys or token values.
 

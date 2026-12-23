@@ -35,7 +35,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/chug/server:94848692e1aab380b7eb489ac9b90b0ef82d3b54
+          image: ${REGISTRY_LOGIN_SERVER}/chug/server:0000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/chug/server.json]
           resources:

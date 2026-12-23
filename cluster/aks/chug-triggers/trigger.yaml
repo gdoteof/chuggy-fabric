@@ -1,0 +1,168 @@
+# Each minute, whether a build of the orchestrator starts, by run-trigger.sh:
+# one at a time, for the newest commit `chug` holds. Commits merged while a
+# build runs start none of their own: the minute after it ends, the newest of
+# them does. A build is never cancelled. One that failed is started again
+# after RETRY_DELAY_SECONDS, while its commit is still the newest.
+#
+# A BUILD DEPLOYS WHAT IT BUILDS, so to pause this CronJob is to stop the
+# orchestrator deploying itself. `suspend: false` is written so that Flux,
+# resuming this layer, starts it again (README.md, "The orchestrator at
+# chug.chug.gy").
+#
+# A NAMESPACE OF ITS OWN, because this is the one part that reads the API
+# server, as ../build-system/triggers.yaml argues for its own. The account gets
+# the one source, and lists, creates and deletes TaskRuns in `chug-build`. What
+# it creates is held to the run file by admission.yaml.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chug-triggers
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: build-trigger
+  namespace: chug-triggers
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chug-trigger
+  namespace: chug-build
+rules:
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories]
+    resourceNames: [chug]
+    verbs: [get]
+  - apiGroups: [tekton.dev]
+    resources: [taskruns]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chug-trigger
+  namespace: chug-build
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: chug-trigger
+subjects:
+  - kind: ServiceAccount
+    name: build-trigger
+    namespace: chug-triggers
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: chug-triggers
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The cluster's DNS, and 443 outside the pod and service ranges, where AKS
+# serves the API server at an address no setting names; never the metadata
+# service, through which a pod would act as its node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trigger-egress
+  namespace: chug-triggers
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 168.63.129.16/32]
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except: [10.42.0.0/16, 10.43.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: build-trigger
+  namespace: chug-triggers
+  labels: { app: build-trigger }
+spec:
+  schedule: "* * * * *"
+  suspend: false
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 55
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels: { app: build-trigger }
+        spec:
+          serviceAccountName: build-trigger
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: trigger
+              image: alpine/k8s:1.33.1@sha256:7f8133af0dd210cb5b168f889c5bc77dd65ecc935f3e3cb72d1b98ff96bfed40
+              imagePullPolicy: IfNotPresent
+              command: [/bin/sh, /scripts/run-trigger.sh]
+              env:
+                # kubectl keeps a discovery cache under it.
+                - { name: HOME, value: /tmp }
+                - { name: SOURCES_NAMESPACE, value: chug-build }
+                - { name: SOURCE, value: chug }
+                - { name: RUNS_NAMESPACE, value: chug-build }
+                - { name: KIND, value: taskruns }
+                - { name: TASK, value: build-chug }
+                - { name: IMAGE, value: chug/server }
+                - { name: RUN_MANIFEST, value: /runs/build-chug-run.yaml }
+                - { name: RETRY_DELAY_SECONDS, value: "300" }
+                - { name: KEEP_RUNS, value: "10" }
+              resources:
+                requests: { cpu: 25m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: runs, mountPath: /runs, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap:
+                name: chug-trigger-scripts
+            - name: runs
+              configMap:
+                name: chug-trigger-runs
+            - name: tmp
+              emptyDir: {}

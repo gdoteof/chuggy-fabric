@@ -22,6 +22,7 @@ resources:
   - chug-effects.yaml
   - chug-gy.yaml
   - chug-migrate.yaml
+  - chug-triggers.yaml
   - chuggy-apps.yaml
   - chuggy-git.yaml
   - chuggy-hosting.yaml

@@ -566,7 +566,7 @@ BROKEN = [
     ("the Job on the claim", check_workloads, set_volume("chug-migrate", CLAIM)),
     ("the effects off the claim", check_workloads, set_volume("chug-effects", SCRATCH)),
     ("another image in one layer", check_workloads,
-     lambda v: container(v, "chug-api").update(image="${REGISTRY_LOGIN_SERVER}/chug/server:" + "0" * 40)),
+     lambda v: container(v, "chug-api").update(image="${REGISTRY_LOGIN_SERVER}/chug/server:" + "1" * 40)),
     ("a Job that serves", check_workloads, lambda v: container(v, "chug-migrate").update(args=SERVE)),
     ("another account", check_workloads, lambda v: v.pod("chug-effects").update(serviceAccountName="default")),
     ("an API token", check_workloads, lambda v: v.pod("chug-api").pop("automountServiceAccountToken")),

@@ -1804,9 +1804,9 @@ deploy keys.
 
 `chug-source-identity` is the same for chuggy-ai/chuggy, the orchestrator's
 repository: the private half of a read-only deploy key on it, with which the
-orchestrator's own build in `chug-build` fetches the server's source, and to
-which its ExternalSecret adds the same host keys as `known_hosts`. The
-server never reads it. It was loaded, and is rotated, as
+orchestrator's own build in `chug-build` fetches the server's source and Flux
+reads its newest commit, and to which its ExternalSecret adds the same host
+keys as `known_hosts`. The server never reads it. It was loaded, and is rotated, as
 `chuggy-hosting-source-identity` is, with that repository and that name, the
 key's comment `chug-build` and its title `chug-build <date>`:
 
@@ -2825,6 +2825,7 @@ control plane, and sharing nothing with it. To keep the two apart, everything
 of the orchestrator's is named `chug` and kept in files of that name:
 `infra/azure/chug.tf`, `cluster/aks/secrets/chug.yaml`,
 `cluster/aks/postgres-setup/chug.{yaml,sql}`, `cluster/aks/chug-build/`,
+`cluster/aks/chug-triggers/`,
 `cluster/aks/chug/`, `cluster/aks/chug-migrate/`, `cluster/aks/chug-effects/`
 and `cluster/aks/chug-api/`.
 Its identities are tagged `app = "chug"`. Its vault secrets are `chug-*`, which the
@@ -2902,8 +2903,7 @@ alone on the arm64 builder pool, and pushes
 `${REGISTRY_LOGIN_SERVER}/chug/server:<commit>` directly, with no staging
 and no publish. The steps that fetch and build hold no
 Azure token. It reuses the build system's `fetch.sh`, `acr-login.sh` and
-`image.sh` as they are, and has no trigger, no admission policy and no
-report.
+`image.sh` as they are, and reports nowhere.
 
 It ends by pushing a release, `${REGISTRY_LOGIN_SERVER}/chug/release`, an OCI
 artifact with a directory for each of `chug-migrate`, `chug-effects` and
@@ -2914,11 +2914,23 @@ the highest there fails. The `OCIRepository` `chug-release` in `flux-system`,
 which the `chug` layer applies, takes the highest, and the three layers apply it.
 `tests/aks-chug-release.py` runs the script over this repository.
 
-A person starts each build: write the commit's full hash for `@chug-commit@`
-in `cluster/aks/chug-build/runs/build-chug-run.yaml`, which the layer does not
-apply, and create it in `chug-build`, as its header shows. That deploys the
-commit (**Deploying it**, below).
 `tests/aks-chug-build.py` holds the layer to all of this.
+
+Each merge to chuggy-ai/chuggy's `main` starts a build, by the layer
+`chug-triggers`, `cluster/aks/chug-triggers/`. Flux reads that repository each
+minute, as the GitRepository `chug` in `chug-build`, with the same deploy key;
+and each minute the CronJob `build-trigger` in `chug-triggers` runs the build
+system's `run-trigger.sh`, which creates
+`cluster/aks/chug-build/runs/build-chug-run.yaml` for the newest commit. One
+build runs at a time and none is cancelled: of the commits merged while one
+runs, the newest is built when it ends and the others never are. A build that
+failed is started again after five minutes, while its commit is the newest. The
+trigger's account may read that one source and list, create and delete TaskRuns
+in `chug-build`. Two admission policies hold what it creates:
+`chug-trigger-creates-the-run-file` refuses it any run but the run file's, and
+`chug-trigger-builds-what-chug-holds` any commit but the one the source holds.
+With the source gone, the trigger starts nothing, and no other run is refused.
+`tests/aks-chug-triggers.py` holds the layer to this and runs the trigger.
 
 **Running it.** The `chug` layer, `cluster/aks/chug/`, makes the namespace
 `chug` and what the server stands on there, and three layers after it run
@@ -2997,7 +3009,8 @@ To copy a database in, suspend all four layers first, or Flux starts what was
 stopped: `flux suspend kustomization chug-api chug-effects chug-migrate chug`.
 
 **Deploying it.** The three layers apply the newest release `chug-build`
-pushed, so a build that ends is deployed within minutes, with no merge here.
+pushed, so a merge to chuggy-ai/chuggy's `main` is built and deployed with no
+merge here and nobody starting it.
 They keep what this repository sets on the layers themselves, such as the
 replicas of `chug-effects`. A change to a manifest under
 `cluster/aks/chug-migrate/`, `chug-effects/` or `chug-api/` is carried by the
@@ -3008,10 +3021,21 @@ commit it was last given, which its pods run once it is ready:
     kubectl -n flux-system get ocirepository chug-release
     kubectl -n chug get deployment,job -o yaml | grep chug.chug.gy/commit
 
-To take a release back, delete its version from the registry, and the source
-falls back to the one before. That fails across a migration, which the image
-before does not have: fix forward there. Or hold what runs with `flux suspend
-source oci chug-release`.
+To pause that, stop the trigger; the layer is suspended first, or Flux starts
+the trigger again. A build that is running still ends and deploys:
+
+    flux suspend kustomization chug-triggers
+    kubectl -n chug-triggers patch cronjob build-trigger -p '{"spec":{"suspend":true}}'
+
+`flux resume kustomization chug-triggers` starts it again, and the newest
+commit is built if the newest build is of another.
+
+To build an older commit, or take a release back, pause it first, or the next
+merge deploys over what was done. An older commit is built by creating the run
+file by hand, as its header shows. To take a release back, delete its version
+from the registry, and the source falls back to the one before. That fails
+across a migration, which the image before does not have: fix forward there. Or
+hold what runs with `flux suspend source oci chug-release`.
 
 `tests/aks-chug.py` holds the layers to this.
 

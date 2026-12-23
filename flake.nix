@@ -614,6 +614,11 @@
         # own grant and identity, and nothing reporting to app.chug.gy.
         aks-chug-build = import ./tests/aks-chug-build.nix { inherit pkgs; };
 
+        # And what starts that build: a grant on one source and the build's
+        # runs, admission equal to the run file, and its script run over
+        # recorded states, one build at a time and the newest commit next.
+        aks-chug-triggers = import ./tests/aks-chug-triggers.nix { inherit pkgs; };
+
         # And the release that build ends with, its script run over this
         # tree: the three layers as they are here, at the image it built.
         aks-chug-release = import ./tests/aks-chug-release.nix { inherit pkgs; };
