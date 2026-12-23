@@ -3458,7 +3458,7 @@ product is given in place of the client's, for the audience of the host it
 came to: `https://chug.chug.gy` or `https://next.chug.gy`. Without either,
 a browser is sent to sign in at https://id.chug.gy and is returned to the
 host it came to, which Kratos allows; anything else is 401. A runner's
-token is not taken at either host. A refusal is 403; a
+self-signed token is not taken at either host. A refusal is 403; a
 URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
 
 **What a product must check** of the token, on every request, before it

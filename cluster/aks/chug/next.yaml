@@ -5,7 +5,7 @@
 # client is answered.
 #
 # The chug CLI signs in at Hydra and is let through by its access token for
-# https://chug.chug.gy/door; a runner's token is 401 at the door on both
+# https://chug.chug.gy/door; a runner's self-signed token is 401 at the door on both
 # hosts (README.md, "The door").
 #
 # tests/aks-door.py holds this file, and tests/aks-chug.py what the layer's
