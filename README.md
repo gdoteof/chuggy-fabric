@@ -2938,11 +2938,12 @@ retained), at `/var/lib/chuggy`. All three run as the service account
 `chug`, annotated with `CHUG_CLIENT_ID`, with no API token. Flux never prunes
 the namespace or the claim.
 
-`chug-effects` has 0 replicas, set in `cluster/aks/flux/chug-effects.yaml`,
-where turning it on is a change of that number. While it is off nothing here
-delivers, finalizes or follows the journals: tickets reach no runner, and
-what is read of them goes stale. That is meant while the orchestrator still
-runs elsewhere.
+`cluster/aks/flux/chug-effects.yaml` sets the replicas of `chug-effects`, 0 or
+1, and turning it on or off is a change of that number. While it is off
+nothing here delivers, finalizes or follows the journals: tickets reach no
+runner, and what is read of them goes stale. It is off while the
+orchestrator serves elsewhere, and on for a rehearsal only with that one
+stopped.
 
 The Service `chug` is the API's alone. Two Ingresses serve it through
 Traefik and the company account's tunnel: `chug` at `chug.chug.gy`, and
