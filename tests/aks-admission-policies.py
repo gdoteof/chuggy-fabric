@@ -561,7 +561,7 @@ def chug_runs(kubectl):
         ("another account", run(lambda r: r["spec"].update(serviceAccountName="default")), "spec"),
         ("a label", run(lambda r: r["metadata"].update(labels={"x": "y"})), "label"),
         ("an annotation", run(lambda r: r["metadata"].update(annotations={"x": "y"})), "annotation"),
-        ("a run in another namespace", run(lambda r: r["metadata"].update(namespace=APPLY)), "kind"),
+        ("a run in another namespace", run(lambda r: r["metadata"].update(namespace="elsewhere")), "kind"),
         ("a person's run at another commit", run(commit=other), None, "admin"),
     ]
 
