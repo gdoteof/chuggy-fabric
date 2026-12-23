@@ -236,6 +236,33 @@ resource "azurerm_storage_container" "chug_files" {
   container_access_type = "private"
 }
 
+# How long an agent's session is kept after it was last written. The server
+# keeps sessions beside the files, under the prefix sessions/, and deletes
+# none itself.
+locals {
+  chug_session_days = 14
+}
+
+resource "azurerm_storage_management_policy" "chug" {
+  storage_account_id = azurerm_storage_account.chug.id
+
+  rule {
+    name    = "delete-old-sessions"
+    enabled = true
+
+    filters {
+      prefix_match = ["${azurerm_storage_container.chug_files.name}/sessions/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = local.chug_session_days
+      }
+    }
+  }
+}
+
 # The server reaches the account at a private endpoint in the cluster's blob
 # zone (private-endpoints.tf). That zone is linked to the network and answers
 # for every blob.core.windows.net name inside it, so an account without a
