@@ -8,6 +8,12 @@
 # authenticates nobody, and verifies the door's token by the keys at the
 # public one.
 #
+# IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
+# reader: the orchestrator's server in `chug` (../chug/), which asks it inside
+# the cluster and not through the door. The configuration's `events` says which
+# token opens it: Hydra's, for the audience https://identity.chug.gy/events
+# alone, to the client `chug-events`.
+#
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
 # digest written here.
@@ -25,14 +31,18 @@
 # A RELEASE WITH A NEW MIGRATION makes the old pods unready: `serve` answers
 # /readyz only while the database is at exactly its build's migrations, and
 # the first new pod's `migrate` moves it past them. The Service then has no
-# endpoint until a new pod serves. Each process holds at most twelve
-# connections, ten to answer by and two to carry out client work, so a
-# rollout, two pods and one more, holds at most thirty-six.
+# endpoint until a new pod serves. Each process holds at most fifteen
+# connections, ten to answer by, two to carry out client work, two the streams
+# read on and one that listens, so a rollout, two pods and one more, holds at
+# most forty-five.
 #
-# THE DOOR'S PODS AND TRAEFIK'S IN, AND NOTHING ELSE: a policy admits them to
-# 8080 alone. /check, /healthz and /readyz are on that port, and no route
-# reaches them (./route.yaml). An operator reaches it through `kubectl exec`
-# or `kubectl port-forward`, which NetworkPolicy does not see.
+# THE DOOR'S PODS, TRAEFIK'S AND THE ORCHESTRATOR'S IN, AND NOTHING ELSE: a
+# policy admits them to 8080 alone. /v1/events, /check, /healthz and /readyz
+# are on that port, and no route reaches them (./route.yaml). A policy admits
+# to a port and not to a path, so the orchestrator's pods reach /check too,
+# which says whether a person may enter a tenant and changes nothing. An
+# operator reaches it through `kubectl exec` or `kubectl port-forward`, which
+# NetworkPolicy does not see.
 # Out, the resolver, 5432 outside the cluster's pod and service ranges
 # (infra/azure/aks.tf), where the Azure server is, and Hydra's pods on their
 # public and admin ports, and nothing else. ../ory/identity-network-policy.yaml
@@ -90,7 +100,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:66c3a2e3b88642909b48b9bc0205fc246dcbbeef@sha256:f7c54d8a309acd497ff71bebc86eede4df008a3921c3dbc4ded219d42d8b466a
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:658790fc435c4700c79b971438506135ebecb663@sha256:9968314ad036a1dba2e5e124a9b3c75bc235d4edfc8cf3f19a830a883ab8a594
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -107,7 +117,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:66c3a2e3b88642909b48b9bc0205fc246dcbbeef@sha256:f7c54d8a309acd497ff71bebc86eede4df008a3921c3dbc4ded219d42d8b466a
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:658790fc435c4700c79b971438506135ebecb663@sha256:9968314ad036a1dba2e5e124a9b3c75bc235d4edfc8cf3f19a830a883ab8a594
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
@@ -154,7 +164,8 @@ spec:
               - { key: database-url, path: url }
         - name: tmp
           emptyDir: {}
-      # SIGTERM lets what it is answering finish, and it exits 0.
+      # SIGTERM ends every stream at once and lets what else it is answering
+      # finish, and it exits 0.
       terminationGracePeriodSeconds: 30
 ---
 # One of the two stays up through a node drain, as ../spicedb/disruption.yaml
@@ -182,8 +193,10 @@ spec:
       port: 8080
       targetPort: http
 ---
-# In, the door's pods (../door/door.yaml) and Traefik's
-# (../platform/traefik.yaml), to 8080 alone, and no other pod.
+# In, the door's pods (../door/door.yaml), Traefik's
+# (../platform/traefik.yaml) and the orchestrator's two, which read the stream
+# (../chug-api/, ../chug-effects/), to 8080 alone, and no other pod. What
+# leaves `chug` is that namespace's own policy (../chug/chug.yaml).
 # Out: the resolver, and 5432 outside the cluster's pod and service ranges,
 # as ../chuggy-hosting/api.yaml's first two rules are; and Hydra's pods, at
 # their own ports, 4444 for the keys and 4445 for the machines' clients. No
@@ -212,6 +225,19 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chug
+          podSelector:
+            matchLabels: { app: chug-api }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chug
+          podSelector:
+            matchLabels: { app: chug-effects }
       ports:
         - { protocol: TCP, port: 8080 }
   egress:

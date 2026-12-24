@@ -10,5 +10,11 @@
   "hydra": {
     "adminUrl": "http://hydra-admin.ory.svc.cluster.local:4445",
     "tokenUrl": "https://auth.chug.gy/oauth2/token"
+  },
+  "events": {
+    "issuer": "https://auth.chug.gy",
+    "audience": "https://identity.chug.gy/events",
+    "jwksUrl": "http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json",
+    "subject": "chug-events"
   }
 }

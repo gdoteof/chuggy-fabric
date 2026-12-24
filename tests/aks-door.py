@@ -135,9 +135,9 @@ admits Traefik's pods in `kube-system` to the API port and nothing else, and
 lets out the resolver, Hydra's and Kratos's public ports and the identity
 service's,
 each as the pods the Service selects and the port it targets, and nothing
-else. The identity service admits the door's pods and Traefik's, by its
-policies, each by their labels, and no other pod; Kratos's public port admits
-the door's.
+else. The identity service admits the door's pods, Traefik's and the
+orchestrator's two, by its policies, each by their labels, and no other pod;
+Kratos's public port admits the door's.
 
 EACH CHECK IS SHOWN FAILING. Every check below is run over the render, which
 it must pass, and over one broken copy of it, which it must refuse; each run
@@ -210,6 +210,15 @@ TRAEFIK = {
     "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
 }
+# The orchestrator's pods, which read the identity service's stream of events;
+# tests/aks-identity.py holds that these labels are theirs.
+ORCHESTRATOR = [
+    {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "chug"}},
+        "podSelector": {"matchLabels": {"app": app}},
+    }
+    for app in ("chug-api", "chug-effects")
+]
 KUBE_DNS = {
     "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
     "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
@@ -958,15 +967,15 @@ def check_network(view):
         for pod_namespace, pod_labels in pods:
             if not admitted(view, pod_namespace, pod_labels, *traefik, port, "Ingress"):
                 out.append(f"the identity service does not admit Traefik on {port}")
-            for peer in (("chuggy", {"app": "chuggy-api"}), (NAMESPACE, {"app": "other"}), ("ory", labels), ("kube-system", {"app": "other"}), ("chuggy", traefik[1])):
+            for peer in (("chuggy", {"app": "chuggy-api"}), (NAMESPACE, {"app": "other"}), ("ory", labels), ("kube-system", {"app": "other"}), ("chuggy", traefik[1]), ("chug", {"app": "chug-migrate"}), ("chuggy", {"app": "chug-api"})):
                 if admitted(view, pod_namespace, pod_labels, *peer, port, "Ingress"):
-                    out.append(f"the identity service admits {peer} on {port}, not the door's pods and Traefik's alone")
+                    out.append(f"the identity service admits {peer} on {port}, not the door's pods, Traefik's and the orchestrator's alone")
             for policy in view.of("NetworkPolicy", pod_namespace):
                 for rule in policy["spec"].get("ingress") or []:
-                    if rule == {"from": [TRAEFIK], "ports": [{"protocol": "TCP", "port": port}]}:
+                    if rule in [{"from": peers, "ports": [{"protocol": "TCP", "port": port}]} for peers in ([TRAEFIK], ORCHESTRATOR)]:
                         continue
                     if not rule.get("from") or not all(peer_matches(p, NAMESPACE, labels, pod_namespace) for p in rule["from"]):
-                        out.append(f"{name(policy)} admits {rule}, which is neither the door's pods nor Traefik's to {port} alone")
+                        out.append(f"{name(policy)} admits {rule}, which is neither the door's pods, Traefik's nor the orchestrator's to {port} alone")
                     if not all(peer_matches(p, NAMESPACE, labels, pod_namespace) and dig(p, "podSelector", "matchLabels") for p in rule.get("from") or []):
                         out.append(f"{name(policy)} admits {rule}, not by the door's labels")
     return out
@@ -1253,6 +1262,8 @@ CHECKS = [
      lambda v: pod_of(v.one("Job", "ory", JOB))["containers"][0]["command"].__setitem__(4, "http://hydra-public.ory.svc.cluster.local:4444")),
     ("the network", check_network, "identity admitting `chuggy`",
      lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"].append({"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "chuggy"}}}], "ports": [{"protocol": "TCP", "port": 8080}]})),
+    ("the network", check_network, "identity admitting all of `chug`",
+     lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"][2]["from"][0].pop("podSelector")),
     ("the network", check_network, "identity not admitting Traefik",
      lambda v: v.of("NetworkPolicy", "identity")[0]["spec"]["ingress"].pop(1)),
     ("the network", check_network, "identity admitting all of kube-system",
