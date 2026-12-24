@@ -5,8 +5,8 @@
 # whether that person may enter the tenant the URL names, and signs the answer into a token for the product
 # (./config.yaml, ./rules.json). Its products are the orchestrator at
 # https://chug.chug.gy and the identity service at https://identity.chug.gy,
-# which takes the CLI's token alone and no cookie, each signed for its own
-# audience.
+# each signed for its own audience. The identity service's machines take the
+# CLI's token alone and no cookie; its /v1/tenants takes either.
 #
 # ASKED, AND NOT ROUTED TO. Two Middlewares name it, each Traefik's
 # forwardAuth to /decisions and carried by its product's Ingresses, in that

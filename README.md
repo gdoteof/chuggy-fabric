@@ -1494,7 +1494,8 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
     cluster/aks/door/               the door, Ory Oathkeeper, and the Job
                                     that publishes its key; asked of every
                                     request at chug.chug.gy and
-                                    identity.chug.gy
+                                    identity.chug.gy, but a preflight
+                                    at the latter
                                     ([The door](#the-door))
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
@@ -3440,9 +3441,10 @@ container mounts nothing of the owner's ([Secrets from the Key
 Vault](#secrets-from-the-key-vault)).
 
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
-lets through at `https://identity.chug.gy`, a tenant's machines
-(`cluster/aks/identity/route.yaml`), which it adds, lists, rekeys and ends. It
-keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
+lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
+a tenant's machines, which it adds, lists, rekeys and ends, and `/v1/tenants`,
+the tenants the caller may enter, which an image without that route answers
+404. It keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
 let in, on 8080, and a NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
 `/check`, `/healthz` and `/readyz`, on the same port, are reached by no
 route. Out, it reaches the resolver, Postgres on 5432 outside the cluster's
@@ -3476,21 +3478,34 @@ serve.
 Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
 front of https://chug.chug.gy and https://identity.chug.gy: two pods over two
 zones, read-only, with no API token, answering Traefik's forward-auth on its
-API port, 4456, alone. Traefik asks it of every request at those hosts, by a
-Middleware `door` in each product's namespace. What it lets through at
+API port, 4456, alone. Traefik asks it of every request at those hosts, but a
+preflight at `identity.chug.gy`, by a Middleware `door` in each product's
+namespace. What it lets through at
 `chug.chug.gy` (`cluster/aks/chug/chug.yaml`) goes to
 [the orchestrator](#the-orchestrator-at-chugchuggy); what it lets through at
 `identity.chug.gy` (`cluster/aks/identity/route.yaml`) goes to
 [the identity service](#the-identity-service). Nothing routes to the door
 itself, and nothing serves its proxy port.
 
-At `identity.chug.gy` one rule, `identity-machines`, lets through GET and
-POST of `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra
-access token for the door and never by a cookie, and every refusal is JSON.
+At `identity.chug.gy` two rules let requests through, and every refusal is
+JSON. `identity-machines` takes GET and POST of
+`/v1/tenants/<tenant>/machines` and what is below it, with a Hydra access
+token for the door and never by a cookie. `identity-tenants` takes GET of
+`/v1/tenants` itself, with that token or a Kratos session cookie, and asks the
+identity service of no tenant, as a page of the orchestrator's is asked.
 A path that reaches the door with a percent-encoded character in it, such as
 `%2F`, matches no rule. Traefik resolves doubled slashes and dot segments
 before it routes, and Oathkeeper before it matches, so the rule decides on
-the path the service is sent.
+the path the service is sent, but for a slash at its end, which Oathkeeper
+drops and the service is sent: `/v1/tenants/` is let through as `/v1/tenants`
+is.
+
+The console, a page of `https://chug.chug.gy`, reads those answers from the
+browser. The Middleware `console-origin`, before the door's in the Ingress's
+list, allows that origin alone, with credentials and by GET, on every answer,
+a 401 among them, and answers a preflight without asking the door. Any other
+origin's answer carries no `Access-Control-Allow-Origin`, so its browser
+keeps it from the page.
 
 At `chug.chug.gy`, by the rules `chug-*`, every request must carry a Hydra access token or a Kratos
 session cookie, but these, which the door lets through asking no one: GET and
@@ -3511,9 +3526,9 @@ caller's method. Either way the person is the token's or the session's
 subject, Kratos's identity id, and the door asks the identity service
 whether that person may make that request of that tenant, from that origin,
 and passes on the claims the service answers with as a token, which the
-product is given in place of the client's, for the audience
-`https://chug.chug.gy`. Without either,
-a browser is sent to sign in at https://id.chug.gy and is returned to
+product is given in place of the client's, for the product's own audience,
+`https://chug.chug.gy` or `https://identity.chug.gy`. Without either, at
+`chug.chug.gy`, a browser is sent to sign in at https://id.chug.gy and is returned to
 https://chug.chug.gy, which Kratos allows; anything else is 401. A runner's
 self-signed token is not taken. A refusal is 403; a
 URL no rule matches, 404. Its rules are `cluster/aks/door/rules.json`.
@@ -3559,8 +3574,10 @@ written to disk:
    old key out, `rewrite '{keys: [.keys[-1]]}'`, and raise the round again.
 
 `tests/aks-door.py` holds all of this, its route included, to the render,
-and runs the rules in Oathkeeper itself, the template in helm and the Job's
-script against a stand-in Hydra.
+and runs the rules in Oathkeeper itself, `identity.chug.gy`'s Middlewares in
+the Traefik release the cluster runs, the template in helm and the Job's
+script against a stand-in Hydra. A new Traefik in `platform/traefik.yaml` is a
+new one in `tests/aks-door.nix` too.
 
 ### Postgres backup
 
