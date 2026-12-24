@@ -24,8 +24,9 @@ else, itself or by a group it is in, but Tekton's for every account, which
 reads its version. The admission policy
 holds that account's writes of Secrets to creating that name, there, Opaque,
 with `key.json` alone; tests/aks-admission-policies.py runs it. No other pod in
-`ory` runs as the account or mounts a token. No policy isolates its pod for
-egress, and `ory`'s admit it to Hydra's admin port.
+`ory` runs as the account or mounts a token, but the test people's job, which
+tests/aks-test-people.py holds to an account of its own. No policy isolates its
+pod for egress, and `ory`'s admit it to Hydra's admin port.
 
 ITS SCRIPT, RUN. SCENARIOS below are what the API server holds or answers, and
 what has to follow: a key made and created on a 404 alone; the one held, or the
@@ -239,6 +240,9 @@ def check_token(documents):
     for d in documents:
         pod = ((pod_template(d) if d["metadata"].get("namespace") == NAMESPACE else None) or {}).get("spec")
         if not pod or (d["kind"], d["metadata"]["name"]) == ("CronJob", NAME):
+            continue
+        # The test people's job is tests/aks-test-people.py's.
+        if (d["kind"], d["metadata"]["name"]) == ("CronJob", "kratos-test-people"):
             continue
         if pod.get("serviceAccountName", "default") != "default" or pod.get("automountServiceAccountToken") \
                 or "serviceAccountToken" in json.dumps(pod.get("volumes") or []):

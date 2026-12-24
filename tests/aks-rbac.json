@@ -12295,6 +12295,61 @@
           "namespace": "ory"
         }
       ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "kratos-test-people",
+        "namespace": "chug"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "resourceNames": [
+            "chug-test-people"
+          ],
+          "verbs": [
+            "get"
+          ]
+        },
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "create"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "kratos-test-people",
+        "namespace": "chug"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "kratos-test-people"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "kratos-test-people",
+          "namespace": "ory"
+        }
+      ]
     }
   ]
 }

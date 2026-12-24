@@ -71,6 +71,10 @@ refused from it under another name or a generated one, in another namespace, of
 another type, or with another key, one more or none. An administrator's Secret
 of any name is admitted.
 
+THE POLICY ON THE TEST PEOPLE'S SECRET IS RUN THE SAME WAY (cluster/aks/ory/
+test-people.yaml): the Secret chug-test-people, with `people.json` alone, from
+the account `kratos-test-people`.
+
 A LAYER WITH NO POLICY IS A RUN THAT DID NOT HAPPEN. The layers declare
 policies today; a render that finds none has stopped reading them, and that is
 refused rather than passed.
@@ -599,46 +603,51 @@ def chug_runs(kubectl):
     ])
 
 
-# --- the orchestrator's key --------------------------------------------------
+# --- the Secrets a job in `ory` makes in `chug` --------------------------------
 
-EVENTS_ACCOUNT = "system:serviceaccount:ory:hydra-client-chug-events"
-EVENTS_POLICY = "hydra-client-chug-events-creates-its-key"
+# (what the Secret is, the job's account in `ory`, its policy, the Secret, its key)
+MADE_SECRETS = (
+    ("the orchestrator's key", "hydra-client-chug-events", "hydra-client-chug-events-creates-its-key",
+     "chug-events-key", "key.json"),
+    ("the test people's Secret", "kratos-test-people", "kratos-test-people-creates-its-secret",
+     "chug-test-people", "people.json"),
+)
 
 
-def events_key(kubectl):
-    """Each claim of the header's on the orchestrator's key, as a list of what
+def made_secret(kubectl, account, policy, name, key):
+    """Each claim of the header's on a Secret a job makes, as a list of what
     did not hold; empty when all of them did."""
     rules = {
-        "name": message(EVENTS_POLICY, "request.namespace"),
-        "type": message(EVENTS_POLICY, "object.type"),
-        "data": message(EVENTS_POLICY, "object.data"),
+        "name": message(policy, "request.namespace"),
+        "type": message(policy, "object.type"),
+        "data": message(policy, "object.data"),
     }
 
-    def secret(type="Opaque", data=("key.json",), namespace="chug", **metadata):
+    def secret(type="Opaque", data=(key,), namespace="chug", **metadata):
         return {
             "apiVersion": "v1",
             "kind": "Secret",
             "type": type,
-            "metadata": {"namespace": namespace, **(metadata or {"name": "chug-events-key"})},
-            "data": {key: "e30=" for key in data},
+            "metadata": {"namespace": namespace, **(metadata or {"name": name})},
+            "data": {each: "e30=" for each in data},
         }
 
     checks = [
         ("the job's Secret", secret(), None),
         ("another name", secret(name="chug-server"), "name"),
-        ("a generated name", secret(generateName="chug-events-key"), "name"),
+        ("a generated name", secret(generateName=name), "name"),
         ("another namespace", secret(namespace="elsewhere"), "name"),
         ("another type", secret(type="example.com/other"), "type"),
         ("an account's token Secret",
-         secret(type="kubernetes.io/service-account-token", name="chug-events-key",
+         secret(type="kubernetes.io/service-account-token", name=name,
                 annotations={"kubernetes.io/service-account.name": "default"}), "type"),
         ("another key", secret(data=("token",)), "data"),
-        ("a key more", secret(data=("key.json", "token")), "data"),
+        ("a key more", secret(data=(key, "token")), "data"),
         ("no key", secret(data=()), "data"),
         ("an administrator's Secret", secret(name="chug-server", data=("server.json",)), None, "admin"),
     ]
 
-    def tried(what, document, rule, user=EVENTS_ACCOUNT):
+    def tried(what, document, rule, user=f"system:serviceaccount:ory:{account}"):
         result = subprocess.run(
             kubectl + [f"--as={user}", "create", "--dry-run=server", "-o", "name", "-f", "-"],
             input=json.dumps(document),
@@ -652,7 +661,6 @@ def events_key(kubectl):
             return [f"{what} is admitted"]
         return [] if rules[rule] in error else [f"{what} is refused, but not by the rule `{rules[rule]}`: {error}"]
 
-    subprocess.run(kubectl + ["create", "namespace", "chug"], check=True, capture_output=True)
     deadline = time.monotonic() + 60
     while True:
         wrong = [finding for check in checks for finding in tried(*check)]
@@ -804,8 +812,10 @@ try:
             refuse(f"chuggy-apply: {finding}")
         for finding in chug_runs(kubectl):
             refuse(f"the orchestrator's trigger: {finding}")
-        for finding in events_key(kubectl):
-            refuse(f"the orchestrator's key: {finding}")
+        subprocess.run(kubectl + ["create", "namespace", "chug"], check=True, capture_output=True)
+        for what, *made in MADE_SECRETS:
+            for finding in made_secret(kubectl, *made):
+                refuse(f"{what}: {finding}")
 finally:
     # The server first: one whose etcd has gone waits on it and does not exit.
     for process in reversed(processes):

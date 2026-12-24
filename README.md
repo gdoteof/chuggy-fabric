@@ -1890,6 +1890,7 @@ the fixture as the live cluster has them.
 | Alloy | nowhere | It reads pods and nothing else. A component reading more, such as `remote.kubernetes.secret`, needs its rule in `monitoring/aks.yaml`. |
 | External Secrets' certificate controller | `external-secrets`, one Secret | Nothing: it reads its webhook's certificate by name. |
 | The job `hydra-client-chug-events`, in `ory` | `chug`, one Secret | Nothing: it reads `chug-events-key`, which it makes, by name. |
+| The job `kratos-test-people`, in `ory` | `chug`, one Secret | Nothing: it reads `chug-test-people`, which it makes, by name. |
 
 Traefik's, the operator's and the certificate controller's charts have no
 setting that narrows their ClusterRoles but for one that breaks them, so each
@@ -2742,6 +2743,38 @@ read that Secret and create Secrets in `chug`, which an admission policy holds
 to that one (`cluster/aks/ory/chug-events-client.yaml`).
 `tests/aks-hydra-events-client.py` holds the client and the rights, and runs
 the script.
+
+**Four test people** have accounts at Kratos and are nobody real:
+`owner-one@test.invalid`, `member-one@test.invalid`, `owner-two@test.invalid`
+and `nobody@test.invalid`. The orchestrator's smoke test signs in as them at
+`https://id.chug.gy`, to try what an owner, a member and a stranger may do.
+They are ordinary accounts, with a verified address, a password and nothing
+else; what an owner or a member may reach is granted elsewhere. No address under
+`.invalid` can receive mail, so mail to them goes nowhere. The CronJob
+`kratos-test-people` in `ory` makes the accounts, and keeps their passwords in
+the Secret `chug-test-people` in `chug`, whose one key `people.json` is a list
+of the four, each its `email`, `password` and `id`, Kratos's identity id. A pod
+in `chug` mounts it; an administrator tries it without printing a password by
+
+    kubectl -n chug get secret chug-test-people -o jsonpath='{.data.people\.json}' |
+      base64 -d | jq 'map(del(.password))'
+
+Every ten minutes the job holds each account to the Secret and writes only what
+differs. It never replaces the Secret, so to rotate the passwords, delete it and
+run the job:
+
+    kubectl -n chug delete secret chug-test-people
+    kubectl -n ory create job --from=cronjob/kratos-test-people test-people-rotated
+
+Each account gets a new password and keeps its id. A session begun with the old
+password lasts until it expires. If an account was deleted, the job makes
+another with the password the Secret holds, but Kratos gives it another id: the
+job then fails, naming the person, until the Secret is deleted as above, and
+whatever that person was granted is granted again to the new id. The account the
+job runs as may read that Secret and create Secrets in `chug`, which an
+admission policy holds to that one (`cluster/aks/ory/test-people.yaml`).
+`tests/aks-test-people.py` holds the rights, and runs the script against Kratos
+itself.
 
 A machine's client is made with Hydra's admin API, `POST /admin/clients`, and
 not the command, because `hydra create oauth2-client --file` ignores a
