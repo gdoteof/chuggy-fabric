@@ -584,7 +584,8 @@
         aks-open-sign-up = import ./tests/aks-open-sign-up.nix { inherit pkgs; };
 
         # And its Secrets: each one a workload there reads is written from the
-        # Key Vault, as gtr's workloads read it.
+        # Key Vault, as gtr's workloads read it, by the token minter, or by the
+        # job that makes the orchestrator's events key.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
 
         # And the job identity issuer: the worker plane's two variables as
