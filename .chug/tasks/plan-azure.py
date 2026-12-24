@@ -34,12 +34,13 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlencode
 
-KEYWORDS = ("terraform", "provider", "data", "module", "import", "check")
+KEYWORDS = ("terraform", "provider", "data", "ephemeral", "action", "action_trigger", "module", "import", "check")
 CALL = re.compile(
     r"\b(file[A-Za-z0-9_]*|templatefile|nonsensitive)"
     r"(?:\s|/\*.*?\*/|#[^\n]*\n|//[^\n]*\n)*\(",
     re.DOTALL,
 )
+OUTSIDE_CHANGES = ("action_invocations", "deferred_action_invocations", "deferred_changes")
 LOCK = ".terraform.lock.hcl"
 BACKEND = "environments/production.backend.hcl"
 ADDRESS_MAX = 512
@@ -191,7 +192,9 @@ def tokens(text):
 
 def blocks(text):
     """Every block named by one of KEYWORDS, at any depth, as (keyword, text):
-    the tokens from the keyword through its closing `}`, joined by a space."""
+    the tokens from the keyword through its closing `}`, joined by a space.
+    An `action` with no label is an argument block of a resource, as an
+    alert's is, and not one of them."""
     toks = tokens(text)
     found = []
     for start, (kind, word) in enumerate(toks):
@@ -201,6 +204,8 @@ def blocks(text):
         while j < len(toks) and toks[j][0] in ("string", "ident", "newline"):
             j += 1
         if j >= len(toks) or toks[j] != ("punct", "{"):
+            continue
+        if word == "action" and all(k == "newline" for k, _ in toks[start + 1:j]):
             continue
         depth = 0
         for end in range(j, len(toks)):
@@ -331,6 +336,9 @@ def summary(plan, effect):
     (address, effect) in the plan's order; Refused where it cannot be one."""
     if not isinstance(plan, dict):
         raise Refused("the plan is not a JSON object")
+    for key in OUTSIDE_CHANGES:
+        if plan.get(key) not in (None, []):
+            raise Refused(f"the plan holds `{key}`, which a change summary cannot name")
     changes = plan.get("resource_changes", [])
     if not isinstance(changes, list):
         raise Refused("the plan's resource changes are not a list")

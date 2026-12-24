@@ -26,8 +26,10 @@ THE CASES:
   something, and 1, 124 or 137 a failure that leaves apply.sh nothing; the
   plan's JSON in $WORK_DIR/plan.json and not in what was printed; `apply` mode
   waits for the lease and `plan` takes none; infra/cloudflare is planned as
-  infra/azure is; and another MODE, or a ROOT that is not infra/ and one
-  directory, runs no Terraform;
+  infra/azure is; another MODE, or a ROOT that is not infra/ and one
+  directory, runs no Terraform; and an `ephemeral` block, in the root or in a
+  module init installed, is refused before the plan, while the word in a
+  comment, an argument or a function's name is not;
 - record.py, run by this Python against an Entra and a Logs Ingestion API on
   loopback: one record of drift.tf's columns, by the rule, with the token Entra
   gave for the ingestion scope in exchange for the pod's; the differences
@@ -322,6 +324,32 @@ for variable, values in (
         status, printed = refusing.run("plan.sh", **{variable: value})
         check(status != 0 and not refusing.calls() and f"plan.sh: {variable} " in printed,
               f"plan.sh with {variable} {value!r}: {status} {refusing.calls()}: {printed}")
+
+# An ephemeral block, wherever Terraform would load it from, is never planned.
+EPHEMERAL = 'ephemeral "azapi_resource_action" "x" {\n  method = "POST"\n}\n'
+for name, relative, text in (
+    ("quoted", "source/infra/azure/extra.tf", EPHEMERAL),
+    ("unquoted", "source/infra/azure/extra.tf", "  ephemeral azapi_resource_action x {}\n"),
+    ("commented", "source/infra/azure/extra.tf", "/* a\n*/ ephemeral/**/azapi_resource_action x {}\n"),
+    ("json", "source/infra/azure/extra.tf.json", '{"ephemeral": {"azapi_resource_action": {"x": {}}}}\n'),
+    ("below", "source/infra/azure/m/extra.tf", EPHEMERAL),
+    ("module", "work/terraform-data/modules/m/main.tf", EPHEMERAL),
+):
+    for mode in ("plan", "apply"):
+        held = Run(f"ephemeral-{name}-{mode}", plan=2)
+        (held.base / relative).parent.mkdir(parents=True, exist_ok=True)
+        (held.base / relative).write_text(text)
+        status, printed = held.run("plan.sh", MODE=mode)
+        check(status != 0 and terraform_commands(held) == ["init"] and "ephemeral" in printed,
+              f"plan.sh, ephemeral {name}, {mode}: exit {status}, ran {terraform_commands(held)}: {printed}")
+        check(not (held.work / "changes").exists(), f"plan.sh, ephemeral {name}, {mode}: recorded changes")
+named = Run("ephemeral-named", plan=2)
+(named.infra / "extra.tf").write_text(
+    '# ephemeral "x" "y" {\n/* prose on\nephemeral values */\nvariable "v" {\n  ephemeral = true\n}\n'
+    'locals {\n  ephemeral = { a = 1 }\n  x = ephemeralasnull({})\n}\n')
+status, printed = named.run("plan.sh")
+check(status == 0 and terraform_commands(named) == ["init", "plan", "show"],
+      f"plan.sh, ephemeral only named: exit {status}, ran {terraform_commands(named)}: {printed}")
 
 # apply.sh: plan mode, nothing to change, and modes it does not know.
 plan.log.write_text("")
