@@ -7,14 +7,16 @@
 # owner ends it, and its /invitations, by which its owner invites a person by
 # email address, lists the open invitations and cancels one; and
 # /v1/invitations/<id>, by which the person invited reads and accepts it; and
-# /console, its pages for the deployment's operators. It
+# /console, its pages for the deployment's operators, who see it there and act
+# on it by forms (README.md, "The identity service"). It
 # keeps each machine's OAuth client at Hydra (../ory/), by the admin port,
 # which authenticates nobody, and verifies the door's token by the keys at the
 # public one. The console shows people by the addresses it reads from Kratos
 # (../ory/) at the configuration's `kratos.adminUrl`, an admin port that
 # authenticates nobody either. It sends its pages `no-transform`: without it
 # Cloudflare, in front, replaces each address in the HTML and adds scripts the
-# pages' Content-Security-Policy refuses.
+# pages' Content-Security-Policy refuses. It refuses a form that the browser
+# does not say came from the console, whatever the door let through.
 #
 # IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
 # reader: the orchestrator's server in `chug` (../chug/), which asks it inside
@@ -115,7 +117,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:fb06d6b92858c6d12efb86e41835b3d1e854c542@sha256:0a34fe8f01cda3a4d7c82e1c7ba00687c1d2620c4dd4e50ecedf71db2e8158d8
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3@sha256:c5209de0235335f241b1a9347d62dec9874fb930bca3a2039ec34d47cffe9e50
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -132,7 +134,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:fb06d6b92858c6d12efb86e41835b3d1e854c542@sha256:0a34fe8f01cda3a4d7c82e1c7ba00687c1d2620c4dd4e50ecedf71db2e8158d8
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3@sha256:c5209de0235335f241b1a9347d62dec9874fb930bca3a2039ec34d47cffe9e50
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
