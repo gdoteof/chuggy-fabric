@@ -31,7 +31,8 @@ ITS SCRIPT, RUN. SCENARIOS below are what the API server holds or answers, and
 what has to follow: a key made and created on a 404 alone; the one held, or the
 one another run made meanwhile, registered as it is; and any other answer, or a
 Secret that is not its key's JWK, exiting 1 with nothing written and Hydra not
-asked. Whenever it exits 0, the Secret is Opaque and holds `key.json` alone, a
+asked. An API server whose certificate `ca.crt` does not sign is sent nothing,
+the account's token least of all, and the script exits 1. Whenever it exits 0, the Secret is Opaque and holds `key.json` alone, a
 P-256 JWK of full-length coordinates whose `kid` is its RFC 7638 thumbprint;
 Hydra holds the client as declared; and what the stored private half signs
 verifies by the registered public half. Run again it changes neither; it puts
@@ -646,11 +647,13 @@ def prepared(directory, authority):
     recorder.chmod(0o755)
 
 
-def scenario(files_of, certificate, what, given, status, calls):
+def scenario(files_of, certificate, what, given, status, calls, trusted=None):
+    """One run against an API server that serves `certificate`, by an account
+    whose CA is `trusted`, or that certificate itself."""
     world = World(certificate, **copy.deepcopy(given))
     before = copy.deepcopy(world.secret or world.raced)
     with tempfile.TemporaryDirectory() as directory:
-        prepared(directory, certificate[0])
+        prepared(directory, (trusted or certificate)[0])
         try:
             result, wrong = run(world, directory, files_of)
             if (result.returncode, (world.asked, world.declared)) != (status, calls):
@@ -696,9 +699,18 @@ def life(files_of, certificate):
     return out
 
 
-def trial(files_of, certificate, pool):
-    """Every scenario over one copy of the script, as futures."""
-    return [pool.submit(scenario, files_of, certificate, *case) for case in SCENARIOS] + [pool.submit(life, files_of, certificate)]
+# Met by a server that would answer it as one with the key does.
+UNTRUSTED = ("an API server whose certificate it does not trust", {"secret": secret_of(HELD)}, 1, ([], []))
+
+
+def trial(files_of, certificate, stranger, pool):
+    """Every scenario over one copy of the script, as futures; `stranger` is
+    a certificate for the same address that the account's CA did not sign."""
+    return [
+        *(pool.submit(scenario, files_of, certificate, *case) for case in SCENARIOS),
+        pool.submit(scenario, files_of, stranger, *UNTRUSTED, certificate),
+        pool.submit(life, files_of, certificate),
+    ]
 
 
 def edited(name, before, after):
@@ -718,6 +730,7 @@ BROKEN = [
     ("a kid that is no thumbprint", SCRIPT, '"kid": base64url(thumbprint)', '"kid": "chug-events"'),
     ("two keys in the Secret", SCRIPT, '"data": {KEY:', '"data": {"more": "", KEY:'),
     ("the private half registered", SCRIPT, 'if member != "d"', "if True"),
+    ("any certificate trusted", SCRIPT, "context.verify_flags &= ~ssl.VERIFY_X509_STRICT", "context.check_hostname, context.verify_mode = False, ssl.CERT_NONE"),
     ("d printed", SCRIPT, "created, key {key['kid']}", "created, key {key['d']}"),
     ("the Secret printed", SCRIPT, "    return stored_key(secret)", "    print(secret)\n    return stored_key(secret)"),
     ("d in openssl's environment", SCRIPT, "timeout=60,", 'timeout=60, env={**__import__("os").environ, "D": d.hex()},'),
@@ -726,24 +739,25 @@ BROKEN = [
 ]
 
 with tempfile.TemporaryDirectory() as work:
-    certificate = (Path(work, "ca.crt"), Path(work, "ca.key"))
-    openssl(
-        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
-        "-subj", "/CN=stand-in", "-addext", "subjectAltName=IP:127.0.0.1",
-        "-out", str(certificate[0]), "-keyout", str(certificate[1]),
-    )
+    certificate, stranger = ((Path(work, f"{name}.crt"), Path(work, f"{name}.key")) for name in ("ca", "stranger"))
+    for made, key in (certificate, stranger):
+        openssl(
+            "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+            "-subj", "/CN=stand-in", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-out", str(made), "-keyout", str(key),
+        )
     if len(unb64(SHORT["x"]).lstrip(b"\0")) == 32:
         failures.append("the key meant to have an x that begins with a zero byte has not")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for found in trial(FILES, certificate, pool):
+        for found in trial(FILES, certificate, stranger, pool):
             failures += [f"the script, {wrong}" for wrong in found.result()]
         stop()
-        trials = [(what, trial(edited(*change), certificate, pool)) for what, *change in BROKEN]
+        trials = [(what, trial(edited(*change), certificate, stranger, pool)) for what, *change in BROKEN]
         for what, found in trials:
             if not any(f.result() for f in found):
                 failures.append(f"the script: the copy broken by `{what}` is not refused")
 stop()
 print(
     f"AKS Hydra events client: {shown} broken copies of the render and {len(BROKEN)} of the script refused; "
-    f"the script run {len(SCENARIOS) + 4} ways; held"
+    f"the script run {len(SCENARIOS) + 5} ways; held"
 )

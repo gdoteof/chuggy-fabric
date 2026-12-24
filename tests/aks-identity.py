@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Refuse an identity service that `serve` could reach the owner's database
 URL from, that a pod but the door's, Traefik's and the orchestrator's could
-reach, that a route serves more of than /v1/tenants, that opens its stream of
+reach, that a route serves more of than /v1/tenants and /v1/invitations, whose
+relay's token anything but `serve` could read, that opens its stream of
 events to a token meant for something else, that is configured otherwise than the door and
 Hydra are, or that runs other than as it is meant to; and an admin port in
 `ory` that admits a caller not declared here; read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
@@ -36,7 +37,8 @@ identity.chug.gy puts in its token, `door.audience` the whole of the door's
 `door.jwksUrl` and `hydra.adminUrl` are the Services `hydra-public` and
 `hydra-admin` in `ory`, at the port each publishes, which lands on 4444 and
 4445 of Hydra's pods; `hydra.tokenUrl` is /oauth2/token at Hydra's own issuer.
-Run over broken copies too.
+`invitations` is INVITATIONS whole: the relay, who the mail is from and the page
+its link is to. Run over broken copies too.
 
 ONE TOKEN OPENS THE STREAM, /v1/events. `events` is EVENTS whole: its issuer
 and `jwksUrl` are `door`'s too, so Hydra signs it; its audience is not the
@@ -54,6 +56,13 @@ environment, and `identity` mounts no volume that projects
 `identity-owner` composes its URL as `identity_owner` and `identity-app` as
 `identity_app_login`, each from its own vault password alone.
 
+`serve` ALONE HOLDS THE RELAY'S TOKEN. The file `invitations.relay.passwordFile`
+names resolves, through the mounts of `identity`, to `kratos-courier`'s
+`smtp-token`, which the secrets layer maps into `identity` from the vault's
+`kratos-courier-smtp-token` and from nothing else. The Secrets `identity` mounts
+are that one and `identity-app`, and `migrate` mounts `identity-owner` alone.
+Run over broken copies too.
+
 THE POD HOLDS NO API TOKEN AND NOTHING IT NEED NOT. The pod and every
 ServiceAccount in the namespace mount no token; every container runs with a
 read-only root filesystem, no privilege escalation and every capability
@@ -63,9 +72,9 @@ probe /healthz, readiness /readyz, on the configuration's port.
 A CLUSTERIP SERVICE `identity` ON 8080, selecting the pods, and the
 namespace's only Service.
 
-ONE ROUTE, /v1/tenants AT identity.chug.gy. One Ingress in the namespace
-serves that host at that path, by prefix, to the Service `identity`'s port
-`http`, and nothing else: so /v1/events, /check, /healthz and /readyz, on the
+TWO PATHS, /v1/tenants AND /v1/invitations AT identity.chug.gy. One Ingress in
+the namespace serves that host at those paths, by prefix, to the Service
+`identity`'s port `http`, and nothing else: so /v1/events, /check, /healthz and /readyz, on the
 same port, are on no route. No other kind of route is in the namespace, and
 in no layer does an Ingress serve the host elsewhere, or a route of any kind
 name this Service or an ExternalName that is it. That it asks the door first is
@@ -80,9 +89,10 @@ labelled `app.kubernetes.io/name: traefik`; and from `chug`, pods labelled
 renders are those two Deployments' and no other's; run over broken copies
 too. That the first are the door's pods, and that the door reaches this Service's pods at
 that port, is tests/aks-door.py's. Each egress rule names its ports and peers
-and is one of three: 53 alone to kube-dns; TCP 5432 alone to address blocks that
-except the cluster's pod and service ranges (infra/azure/aks.tf); or TCP 4444
-and 4445 alone to the pods labelled `app: hydra` in `ory`. All three are there,
+and is one of four: 53 alone to kube-dns; TCP 5432 alone, or 465 alone, to
+address blocks that except the cluster's pod and service ranges
+(infra/azure/aks.tf); or TCP 4444
+and 4445 alone to the pods labelled `app: hydra` in `ory`. All four are there,
 and no rule lets out 443 or anything else; run over broken copies too.
 
 EACH ADMIN PORT IN `ory` ADMITS ITS DECLARED CALLERS. Hydra's 4445, Kratos's
@@ -97,7 +107,8 @@ which has not that policy. Run over broken copies too.
 
 WHAT THIS CANNOT SEE: that the image's commit was built, that its program
 reads its configuration as written, that Hydra holds no client `chug-events`
-made by hand for another use, what leaves `chug`, that the vault holds both passwords, and
+made by hand for another use, what leaves `chug`, that the vault holds both
+passwords and the token, that the relay takes it and delivers, and
 what the CNI does with the policy, which only the cluster shows.
 """
 
@@ -121,6 +132,7 @@ LAYER_PATH = "./cluster/aks/identity"
 NAMESPACE = "identity"
 DEPLOYMENT = "identity"
 OWNER, APP = "identity-owner", "identity-app"
+RELAY, TOKEN_KEY, TOKEN_VAULT = "kratos-courier", "smtp-token", "kratos-courier-smtp-token"
 URL_KEY = "database-url"
 PORT = 8080
 IMAGE = re.compile(r"\$\{REGISTRY_LOGIN_SERVER\}/identity/server:[0-9a-f]{40}@sha256:[0-9a-f]{64}")
@@ -153,6 +165,17 @@ EVENTS = {
     "audience": "https://identity.chug.gy/events",
     "jwksUrl": "http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json",
     "subject": "chug-events",
+}
+# What invitations are mailed through, whom from, and the page their link is to.
+INVITATIONS = {
+    "relay": {
+        "host": "smtp.mx.cloudflare.net",
+        "port": 465,
+        "user": "api_token",
+        "passwordFile": "/var/run/identity/relay/password",
+    },
+    "sender": {"address": "no-reply@mail.chug.gy", "name": "chuggy"},
+    "link": "https://chug.chug.gy/invitations/",
 }
 
 
@@ -190,7 +213,9 @@ ROUTES = {
     "IngressRoute", "IngressRouteTCP", "IngressRouteUDP", "TraefikService",
     "HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute",
 }
-ROUTE = (HOST, "/v1/tenants", "Prefix", {"service": {"name": "identity", "port": {"name": "http"}}})
+PATHS = ("/v1/tenants", "/v1/invitations")
+BACKEND = {"service": {"name": "identity", "port": {"name": "http"}}}
+SERVED = [(HOST, path, "Prefix", BACKEND) for path in PATHS]
 
 failures = []
 
@@ -347,7 +372,7 @@ volumes = {v["name"]: v for v in pod.get("volumes") or []}
 configmaps = {d["metadata"]["name"]: d for d in of("ConfigMap")}
 
 
-def source(container, path):
+def source(container, path, volumes=volumes):
     """The volume and the item within it a container reads `path` from, by its
     deepest mount: (volume, relative path)."""
     best = None
@@ -422,6 +447,7 @@ CONFIGURED = {
     "door": {"issuer", "jwksUrl", "audience"},
     "hydra": {"adminUrl", "tokenUrl"},
     "events": set(EVENTS),
+    "invitations": set(INVITATIONS),
 }
 
 
@@ -531,6 +557,8 @@ def misconfigured(held):
             if carried != [configured["audience"]]:
                 out.append(f"audience is {configured['audience']}, and the door's rule {rule['id']} puts {carried} in its token")
     out += misstreamed(configured, documents, door, rules)
+    if configured["invitations"] != INVITATIONS:
+        out.append(f"invitations is {configured['invitations']}, not {INVITATIONS}")
     asked = door["authenticators"]["jwt"]["config"]["target_audience"]
     if asked != [configured["door"]["audience"]]:
         out.append(f"door.audience is {configured['door']['audience']}, and the door asks {asked} of an access token")
@@ -607,6 +635,11 @@ if not found:
         ("an app signing people in as the stream's client", lambda held: held[1].append({
             "kind": "Deployment", "metadata": {"name": "another", "namespace": "headlamp"},
             "spec": {"env": [{"name": "OIDC_CLIENT_ID", "value": EVENTS["subject"]}]}})),
+        ("no invitations", lambda held: held[0].pop("invitations")),
+        ("invitations through another relay", lambda held: held[0]["invitations"]["relay"].update(host="smtp.example.com")),
+        ("invitations by STARTTLS's port", lambda held: held[0]["invitations"]["relay"].update(port=587)),
+        ("invitations from another address", lambda held: held[0]["invitations"]["sender"].update(address="no-reply@chug.gy")),
+        ("a link to another host", configure("invitations", "link", "https://identity.chug.gy/invitations/")),
         ("no audience", lambda held: held[0].pop("audience")),
         ("a key `serve` does not take", configure("hydra", "publicUrl", "https://auth.chug.gy")),
         ("another product's audience", configure(None, "audience", "https://chug.chug.gy")),
@@ -658,6 +691,61 @@ for secret, role, vault in ((OWNER, "identity_owner", "identity-owner-password")
     if not re.fullmatch(rf"postgres://{role}:\{{\{{ index \. \"password\" \}}\}}@\$\{{POSTGRES_HOST\}}:5432/identity\?sslmode=(require|verify-full)", url):
         refuse(f"{secret}'s {URL_KEY} is {url!r}, not {role}'s on the database identity over TLS")
 
+# --- the relay's token --------------------------------------------------------
+
+
+def misheld(held):
+    """What is wrong with who holds the relay's token, in (pod, mapping into
+    the namespace by Secret)."""
+    pod, mapped = held
+    out, volumes = [], {v["name"]: v for v in pod.get("volumes") or []}
+    for container, wanted in [(c, {OWNER}) for c in pod["initContainers"]] + [(c, {APP, RELAY}) for c in pod["containers"]]:
+        mounted = [volumes.get(m["name"]) or {} for m in container.get("volumeMounts") or []]
+        secrets = {s for volume in mounted for s in projected_secrets(volume)}
+        if secrets != wanted:
+            out.append(f"container {container['name']} mounts the Secrets {sorted(secrets)}, not {sorted(wanted)} alone")
+    file = INVITATIONS["relay"]["passwordFile"]
+    for container in pod["containers"]:
+        volume, relative = source(container, file, volumes)
+        got = secret_item(volume, relative)
+        if got != (RELAY, TOKEN_KEY):
+            out.append(f"container {container['name']} reads {file} from {got}, not {RELAY}'s {TOKEN_KEY}")
+    external = mapped.get(RELAY) or {}
+    data = [((e.get("remoteRef") or {}).get("key"), e.get("secretKey")) for e in external.get("data") or []]
+    if data != [(TOKEN_VAULT, TOKEN_KEY)] or "template" in (external.get("target") or {}):
+        out.append(f"{RELAY} in {NAMESPACE} maps {data}, not {TOKEN_VAULT} alone, as it is")
+    return out
+
+
+def pod_volume(held, wanted):
+    return next(v for v in held[0]["volumes"] if v["name"] == wanted)
+
+
+def mounts(held, containers):
+    return held[0][containers][0]["volumeMounts"]
+
+
+def relay_mount(held):
+    return next(m for m in mounts(held, "containers") if m["name"] == "relay")
+
+
+found = misheld((pod, mapped))
+failures += found
+if not found:
+    show_refused("the relay's token", misheld, (pod, mapped), (
+        ("`migrate` mounting it", lambda h: mounts(h, "initContainers").append(relay_mount(h))),
+        ("`migrate` given it beside the owner's URL", lambda h: pod_volume(h, "owner-database").update(
+            projected={"sources": [{"secret": {"name": OWNER}}, {"secret": {"name": RELAY}}]})),
+        ("`serve` without it", lambda h: mounts(h, "containers").remove(relay_mount(h))),
+        ("`serve` finding it at another path", lambda h: relay_mount(h).update(mountPath="/var/run/relay")),
+        ("another key at its path", lambda h: pod_volume(h, "relay")["secret"]["items"][0].update(key="password")),
+        ("all of Kratos's Secret in its place", lambda h: pod_volume(h, "relay")["secret"].update(secretName="kratos")),
+        ("nothing mapped", lambda h: h[1].pop(RELAY)),
+        ("another vault value", lambda h: h[1][RELAY]["data"][0]["remoteRef"].update(key="kratos-secrets-cipher")),
+        ("a second vault value beside it", lambda h: h[1][RELAY]["data"].append(
+            {"secretKey": "cipher", "remoteRef": {"key": "kratos-secrets-cipher"}})),
+    ))
+
 # --- what the pod holds -----------------------------------------------------
 
 if pod.get("automountServiceAccountToken") is not False:
@@ -692,7 +780,7 @@ for container in containers:
         if probe(container, kind) != (path, PORT):
             refuse(f"container {container['name']}'s {kind} asks {probe(container, kind)}, not {path} on {PORT}")
 
-# --- the Service, and its one route -----------------------------------------
+# --- the Service, and its route ---------------------------------------------
 
 services = of("Service")
 if [s["metadata"]["name"] for s in services] != [DEPLOYMENT]:
@@ -725,7 +813,7 @@ def named(node, namespace):
 
 def misrouted(documents):
     """What the routes in the namespace, those anywhere naming HOST and those
-    anywhere to this Service serve, where it is not ROUTE alone; None where it
+    anywhere to this Service serve, where it is not SERVED alone; None where it
     is."""
     served = []
     # The Service, and every ExternalName that is it or a name in its namespace.
@@ -750,7 +838,7 @@ def misrouted(documents):
         for rule in rules:
             for path in (rule.get("http") or {}).get("paths") or [{}]:
                 served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
-    return None if served == [ROUTE] else served
+    return None if served == SERVED else served
 
 
 def own(documents):
@@ -776,7 +864,7 @@ def by_external_name(documents):
 ROUTED = [d for d in everything if d.get("kind") in {"Ingress", "Service"} | ROUTES]
 served = misrouted(ROUTED)
 if served is not None:
-    refuse(f"the routes to {NAMESPACE} and {HOST} serve {served}, not {ROUTE} alone")
+    refuse(f"the routes to {NAMESPACE} and {HOST} serve {served}, not {SERVED} alone")
 else:
     for breakage, change in (
         ("no Ingress", lambda i: i.remove(own(i))),
@@ -791,9 +879,12 @@ else:
             {"backendRefs": [{"name": DEPLOYMENT, "namespace": NAMESPACE, "port": PORT}]}]})),
         ("another kind of route in the namespace", lambda i: i.append(
             {"kind": "IngressRouteTCP", "metadata": {"name": "other", "namespace": NAMESPACE}, "spec": {}})),
+        ("no invitations", lambda i: paths(i).pop(1)),
+        ("one invitation alone", lambda i: paths(i)[1].update(pathType="Exact")),
+        ("the invitations twice", lambda i: paths(i).append(paths(i)[1])),
         ("/check beside it", lambda i: paths(i).append(dict(paths(i)[0], path="/check"))),
         ("a second host", lambda i: own(i)["spec"]["rules"].append(dict(own(i)["spec"]["rules"][0], host="other.chug.gy"))),
-        ("every other host, by a default backend", lambda i: own(i)["spec"].update(defaultBackend=ROUTE[3])),
+        ("every other host, by a default backend", lambda i: own(i)["spec"].update(defaultBackend=BACKEND)),
         ("another Service", lambda i: paths(i)[0]["backend"]["service"].update(name="other")),
         ("the host in another namespace too", lambda i: i.append(
             dict(copy.deepcopy(own(i)), metadata={"name": "other", "namespace": "chuggy"}))),
@@ -803,7 +894,7 @@ else:
         if misrouted(copied) is None:
             refuse(f"the route: the broken copy `{breakage}` is not refused")
 
-# --- the door's pods, Traefik's and the orchestrator's in; DNS, Postgres and Hydra out -----------
+# --- the door's pods, Traefik's and the orchestrator's in; DNS, Postgres, the relay and Hydra out -----------
 
 aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
 CLUSTER = [
@@ -818,6 +909,10 @@ if not any(
     refuse(f"no NetworkPolicy in {NAMESPACE} isolates every pod there for ingress and egress")
 
 
+# What is outside the cluster, by its port.
+OUTSIDE = {5432: "postgres", 465: "the relay"}
+
+
 def kind_of(rule):
     ports, peers = rule.get("ports") or [], rule.get("to") or []
     if not ports or not peers or any("endPort" in p for p in ports):
@@ -825,7 +920,8 @@ def kind_of(rule):
     pairs = {(p.get("protocol", "TCP"), p.get("port")) for p in ports}
     if pairs <= {("UDP", 53), ("TCP", 53)} and all(peer == KUBE_DNS for peer in peers):
         return "dns"
-    if pairs == {("TCP", 5432)} and all(set(peer) == {"ipBlock"} for peer in peers):
+    outside = next((what for port, what in OUTSIDE.items() if pairs == {("TCP", port)}), None)
+    if outside and all(set(peer) == {"ipBlock"} for peer in peers):
         for peer in peers:
             block = peer["ipBlock"]
             inside = ipaddress.ip_network(block["cidr"])
@@ -833,7 +929,7 @@ def kind_of(rule):
             for network in CLUSTER:
                 if network.overlaps(inside) and not any(network.subnet_of(e) for e in excepted):
                     return None
-        return "postgres"
+        return outside
     if pairs == {("TCP", PUBLIC_PORT), ("TCP", ADMIN_PORT)} and all(peer == HYDRA for peer in peers):
         return "hydra"
     return None
@@ -847,11 +943,11 @@ def mislet(policies):
             kind = kind_of(rule)
             if kind is None:
                 out.append(
-                    f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns, 5432 outside the cluster, "
+                    f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns, 5432 or 465 outside the cluster, "
                     f"nor {PUBLIC_PORT} and {ADMIN_PORT} to Hydra's pods"
                 )
             kinds.add(kind)
-    missing = {"dns", "postgres", "hydra"} - kinds
+    missing = {"dns", "hydra", *OUTSIDE.values()} - kinds
     if missing:
         out.append(f"{NAMESPACE}'s policies do not let out {sorted(missing)}")
     return out
@@ -937,6 +1033,10 @@ def to_hydra(policies):
     return next(r for p in policies for r in p["spec"].get("egress") or [] if HYDRA in (r.get("to") or []))
 
 
+def to_relay(policies):
+    return next(r for p in policies for r in p["spec"].get("egress") or [] if r["ports"] == [{"protocol": "TCP", "port": 465}])
+
+
 found = mislet(policies)
 failures += found
 if not found:
@@ -949,6 +1049,12 @@ if not found:
         ("Kratos's admin port", lambda p: to_hydra(p)["ports"].append({"protocol": "TCP", "port": 4434})),
         ("Hydra on every port", lambda p: to_hydra(p).pop("ports")),
         ("Hydra by the pods' addresses", lambda p: to_hydra(p).update(to=[{"ipBlock": {"cidr": str(CLUSTER[0])}}])),
+        ("the relay not reached", lambda p: next(q for q in p if q["spec"].get("egress"))["spec"]["egress"].remove(to_relay(p))),
+        ("the relay's port on the cluster's pods and Services", lambda p: to_relay(p)["to"][0]["ipBlock"].pop("except")),
+        ("the relay's port on the cluster's Services", lambda p: to_relay(p)["to"][0]["ipBlock"]["except"].pop()),
+        ("the relay on every port", lambda p: to_relay(p).pop("ports")),
+        ("the relay on 587 too", lambda p: to_relay(p)["ports"].append({"protocol": "TCP", "port": 587})),
+        ("Postgres's port and the relay's in one rule", lambda p: to_relay(p)["ports"].append({"protocol": "TCP", "port": 5432})),
         ("HTTPS anywhere", lambda p: p[0]["spec"]["egress"].append(
             {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"protocol": "TCP", "port": 443}]})),
     ))
@@ -1062,4 +1168,4 @@ if not found:
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods, Traefik's and the orchestrator's alone in, {ROUTE[1]} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, Hydra's admin port its callers' alone, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app and alone with the relay's token, the door's pods, Traefik's and the orchestrator's alone in, {' and '.join(PATHS)} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, Hydra's admin port its callers' alone, held")

@@ -40,7 +40,9 @@ to, in `monitoring`, and in no other; and the Hosting API's
 its `chuggy-hosting-api-password` there and in `postgres-setup`, where the Job
 that gives it to the role reads it, and in no other; and the identity
 service's `identity-owner-password` and `identity-app-password` in `identity`
-and in `postgres-setup`, and in no other; and the door's `door-keys-jwks` in
+and in `postgres-setup`, and in no other; and the mail relay's
+`kratos-courier-smtp-token` in `ory`, for Kratos's courier, and in `identity`,
+and in no other; and the door's `door-keys-jwks` in
 `door` and, through a template that writes its public members alone, in
 `ory`, and in no other. A key a template composes, as Ory's DSNs are, merges over the mapped
 keys with engine v2 and names only them, but for the orchestrator's two
@@ -118,6 +120,7 @@ UNMAPPED = "chuggy-github-app-admit-private-key"
 # Cloudflare key and operator token, into its namespace alone, and its
 # database password, there and into the one namespace whose Job gives it to
 # the role; and the identity service's two database passwords likewise;
+# and the mail relay's token, into the two namespaces whose pods send mail;
 # and the door's signing keys, into its namespace, and into `ory` only as the
 # input of the template that keeps their public members (tests/aks-door.py
 # runs it).
@@ -135,6 +138,7 @@ CONFINED = {
     "chuggy-hosting-api-password": {"chuggy-hosting", "postgres-setup"},
     "identity-owner-password": {"identity", "postgres-setup"},
     "identity-app-password": {"identity", "postgres-setup"},
+    "kratos-courier-smtp-token": {"ory", "identity"},
     "door-keys-jwks": {"door", "ory"},
 }
 # Mapped before anything mounts it, because a pod naming a Secret that is not

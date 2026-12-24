@@ -10,7 +10,7 @@
 # MAIL IS QUEUED HERE AND SENT ONLY ON AKS. `ory/kratos.yaml` turns on address
 # verification by a one-time code, which this server queues as mail and does
 # not send: Kratos's courier sends it, a process of its own. AKS runs one,
-# cluster/aks/ory/courier.yaml, the one pod holding the relay's credential;
+# cluster/aks/ory/courier.yaml, the one Ory pod holding the relay's credential;
 # this rig runs none and holds no mail credential, so a code queued here waits
 # unsent and an address stays unverified. Account recovery stays off on both:
 # a person who forgets their password has no self-service way back, and an

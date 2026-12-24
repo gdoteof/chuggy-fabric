@@ -12,9 +12,11 @@
 # ITS OWN LABEL, NOT `app: kratos`. kratos's Services, its disruption budget
 # and its zone spread select that label, and this pod serves nothing.
 #
-# THE ONE POD THAT HOLDS THE SMTP TOKEN. COURIER_SMTP_CONNECTION_URI is
-# composed in the `kratos` Secret from `kratos-courier-smtp-token`
-# (cluster/aks/secrets/ory.yaml), and only this container reads it. The rest of
+# THE ONE POD OF `ory` THAT HOLDS THE SMTP TOKEN. COURIER_SMTP_CONNECTION_URI
+# is composed in the `kratos` Secret from `kratos-courier-smtp-token`
+# (cluster/aks/secrets/ory.yaml), and only this container reads it. The
+# identity service mails invitations by the same token, from a Secret of its
+# own (cluster/aks/identity/identity.yaml). The rest of
 # its environment is the server's because Kratos validates the whole document
 # before it runs any command: `ciphers.algorithm` requires `secrets.cipher`,
 # and the GitHub provider its client secret.
