@@ -232,7 +232,7 @@ spec:
         nodeSelector:
           chuggy.dev/durable: "true"
         resources:
-          requests: { cpu: 100m, memory: 512Mi }
+          requests: { cpu: 50m, memory: 1792Mi }
           limits: { memory: 3Gi }
         storageSpec:
           volumeClaimTemplate:
@@ -269,8 +269,8 @@ spec:
         # leaving no room for what the Go runtime does not account for, which
         # here is the page cache behind the mmap'd bleve search index. The
         # cgroup went over on memory Go was never counting.
-        requests: { cpu: 50m, memory: 256Mi }
-        limits: { memory: 1Gi }
+        requests: { cpu: 10m, memory: 1Gi }
+        limits: { memory: 1536Mi }
       # The README's Grafana section says how `grafana-oauth` is made, and
       # what applying this before it exists costs.
       envValueFrom:

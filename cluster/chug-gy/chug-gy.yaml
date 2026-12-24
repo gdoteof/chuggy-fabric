@@ -164,7 +164,7 @@ spec:
           # heap: GOMEMLIMIT above holds the heap under the limit to leave
           # them the rest.
           resources:
-            requests: { cpu: 10m, memory: 32Mi }
+            requests: { cpu: 10m, memory: 48Mi }
             limits: { memory: 128Mi }
           securityContext:
             allowPrivilegeEscalation: false

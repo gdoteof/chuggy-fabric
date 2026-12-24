@@ -98,8 +98,8 @@ spec:
             - name: pgdata
               mountPath: /var/lib/postgresql
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
+            requests: { cpu: 390m, memory: 1280Mi }
+            limits: { memory: 2Gi }
           # pg_isready -- not a TCP check. The postmaster accepts connections
           # while still recovering and refuses queries; a port probe calls that
           # ready and sends a writer at a database that will reject it.

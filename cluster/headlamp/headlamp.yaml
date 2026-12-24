@@ -151,7 +151,7 @@ spec:
       runAsGroup: 101
       privileged: false
     resources:
-      requests: { cpu: 10m, memory: 64Mi }
+      requests: { cpu: 10m, memory: 96Mi }
       limits: { memory: 512Mi }
 ---
 # The company's own people read every namespace, each a user by their Kratos
