@@ -7,7 +7,8 @@
 # One policy and not three. Ingress only, and the same set of pods either way,
 # so there is one question here and one object to answer it. AKS applies this
 # file too, and adds cluster/aks/ory/identity-network-policy.yaml, which admits
-# the identity service, a workload gtr does not run, to Hydra's admin port.
+# the identity service, a workload gtr does not run, to Hydra's admin port and
+# to Kratos's.
 #
 # NO EGRESS RULE. Naming Egress would mean enumerating DNS, PostgreSQL, the
 # edge, GitHub, which Kratos calls to sign a person in, and the access plane's
@@ -138,7 +139,7 @@ spec:
     # And the access plane, cluster/chuggy/chuggy-access-plane.yaml: writing the
     # tuple a role granted or removed is, and finding or making the account an
     # invitation names and reading who the people on a list are, which is
-    # kratos-admin. IT IS THE ONE WORKLOAD OUTSIDE `ory` ADMITTED THERE, and
+    # kratos-admin. IT IS THE ONE WORKLOAD OUTSIDE `ory` THIS ADMITS THERE, and
     # what it is admitted to is everything that port does, whatever the plane
     # asks of it. Not hydra-admin -- it registers no client -- which is why it
     # is an element of its own and not a second pod on the one above: there it

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse an identity service that `serve` could reach the owner's database
 URL from, that a pod but the door's, Traefik's and the orchestrator's could
-reach, that a route serves more of than /v1/tenants and /v1/invitations, whose
+reach, that a route serves more of than /v1/tenants, /v1/invitations and /console, whose
 relay's token anything but `serve` could read, that opens its stream of
 events to a token meant for something else, that is configured otherwise than the door and
 Hydra are, or that runs other than as it is meant to; and an admin port in
@@ -72,8 +72,9 @@ probe /healthz, readiness /readyz, on the configuration's port.
 A CLUSTERIP SERVICE `identity` ON 8080, selecting the pods, and the
 namespace's only Service.
 
-TWO PATHS, /v1/tenants AND /v1/invitations AT identity.chug.gy. One Ingress in
-the namespace serves that host at those paths, by prefix, to the Service
+THREE PATHS, /v1/tenants, /v1/invitations AND /console, AT identity.chug.gy.
+The Ingress `identity` serves that host at the first two and the Ingress
+`identity-console` at the last alone, by prefix, to the Service
 `identity`'s port `http`, and nothing else: so /v1/events, /check, /healthz and /readyz, on the
 same port, are on no route. No other kind of route is in the namespace, and
 in no layer does an Ingress serve the host elsewhere, or a route of any kind
@@ -89,10 +90,11 @@ labelled `app.kubernetes.io/name: traefik`; and from `chug`, pods labelled
 renders are those two Deployments' and no other's; run over broken copies
 too. That the first are the door's pods, and that the door reaches this Service's pods at
 that port, is tests/aks-door.py's. Each egress rule names its ports and peers
-and is one of four: 53 alone to kube-dns; TCP 5432 alone, or 465 alone, to
+and is one of five: 53 alone to kube-dns; TCP 5432 alone, or 465 alone, to
 address blocks that except the cluster's pod and service ranges
-(infra/azure/aks.tf); or TCP 4444
-and 4445 alone to the pods labelled `app: hydra` in `ory`. All four are there,
+(infra/azure/aks.tf); TCP 4444
+and 4445 alone to the pods labelled `app: hydra` in `ory`; or TCP 4434 alone to
+those labelled `app: kratos` there. All five are there,
 and no rule lets out 443 or anything else; run over broken copies too.
 
 EACH ADMIN PORT IN `ory` ADMITS ITS DECLARED CALLERS. Hydra's 4445, Kratos's
@@ -100,10 +102,11 @@ EACH ADMIN PORT IN `ory` ADMITS ITS DECLARED CALLERS. Hydra's 4445, Kratos's
 in `ory` that selects the server's pods, the peers admitted to its port from
 outside `ory` are exactly CALLERS: a caller missing, one more, a whole
 namespace or everyone is refused, and so is a port this cannot read as a
-number. This service is Hydra's alone, by a rule that names 4445 and nothing
-else, in a policy that selects Hydra's pods alone: a pod selected is closed to
-what no policy admits. tests/ory-admin.py and tests/keto.py hold gtr's render,
-which has not that policy. Run over broken copies too.
+number. This service is Hydra's and Kratos's, each by a rule that names that
+server's admin port and nothing else, in a policy that selects that server's
+pods alone: a pod selected is closed to what no policy admits. On Kratos's,
+the access plane is the one other caller from outside `ory`. tests/ory-admin.py and tests/keto.py hold gtr's render,
+which has not those policies. Run over broken copies too.
 
 WHAT THIS CANNOT SEE: that the image's commit was built, that its program
 reads its configuration as written, that Hydra holds no client `chug-events`
@@ -195,14 +198,14 @@ THE_ORCHESTRATOR = {
     "ports": [{"protocol": "TCP", "port": PORT}],
 }
 ORY = "ory"
-HYDRA = pods(ORY, "hydra")
-PUBLIC_PORT, ADMIN_PORT = 4444, 4445
+HYDRA, KRATOS = pods(ORY, "hydra"), pods(ORY, "kratos")
+PUBLIC_PORT, ADMIN_PORT, KRATOS_ADMIN_PORT = 4444, 4445, 4434
 IDENTITY, API, ACCESS_PLANE = pods(NAMESPACE, "identity"), pods("chuggy", "chuggy-api"), pods("chuggy", "chuggy-access-plane")
 # Each admin port in `ory`: its server, its Service, the pods' port, and whom
 # it admits from outside `ory`.
 CALLERS = (
     ("hydra", "hydra-admin", ADMIN_PORT, [API, IDENTITY]),
-    ("kratos", "kratos-admin", 4434, [ACCESS_PLANE]),
+    ("kratos", "kratos-admin", KRATOS_ADMIN_PORT, [ACCESS_PLANE, IDENTITY]),
     ("keto", "keto-write", 4467, [API, ACCESS_PLANE]),
 )
 HOST = "identity.chug.gy"
@@ -213,9 +216,11 @@ ROUTES = {
     "IngressRoute", "IngressRouteTCP", "IngressRouteUDP", "TraefikService",
     "HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute",
 }
-PATHS = ("/v1/tenants", "/v1/invitations")
+# By the Ingress that serves them, in the order rendered.
+PATHS = ("/v1/tenants", "/v1/invitations", "/console")
+SERVED_BY = {"identity": PATHS[:2], "identity-console": PATHS[2:]}
 BACKEND = {"service": {"name": "identity", "port": {"name": "http"}}}
-SERVED = [(HOST, path, "Prefix", BACKEND) for path in PATHS]
+SERVED = [(by, HOST, path, "Prefix", BACKEND) for by, paths in SERVED_BY.items() for path in paths]
 
 failures = []
 
@@ -834,19 +839,19 @@ def misrouted(documents):
         if namespace != NAMESPACE and not to_us and not any(r.get("host") == HOST for r in rules):
             continue
         if "defaultBackend" in ispec:
-            served.append((None, None, None, ispec["defaultBackend"]))
+            served.append((ingress["metadata"]["name"], None, None, None, ispec["defaultBackend"]))
         for rule in rules:
             for path in (rule.get("http") or {}).get("paths") or [{}]:
-                served.append((rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
+                served.append((ingress["metadata"]["name"], rule.get("host"), path.get("path"), path.get("pathType"), path.get("backend")))
     return None if served == SERVED else served
 
 
-def own(documents):
-    return next(d for d in documents if d["kind"] == "Ingress" and d["metadata"].get("namespace") == NAMESPACE)
+def own(documents, wanted="identity"):
+    return next(d for d in documents if d["kind"] == "Ingress" and (d["metadata"].get("namespace"), d["metadata"]["name"]) == (NAMESPACE, wanted))
 
 
-def paths(ingresses):
-    return own(ingresses)["spec"]["rules"][0]["http"]["paths"]
+def paths(ingresses, of="identity"):
+    return own(ingresses, of)["spec"]["rules"][0]["http"]["paths"]
 
 
 def elsewhere(kind, spec):
@@ -882,6 +887,11 @@ else:
         ("no invitations", lambda i: paths(i).pop(1)),
         ("one invitation alone", lambda i: paths(i)[1].update(pathType="Exact")),
         ("the invitations twice", lambda i: paths(i).append(paths(i)[1])),
+        ("no console", lambda i: i.remove(own(i, "identity-console"))),
+        ("the console in the other Ingress", lambda i: paths(i).append(paths(i, "identity-console").pop())),
+        ("the whole host in the console's place", lambda i: paths(i, "identity-console")[0].update(path="/")),
+        ("/console alone and not what is under it", lambda i: paths(i, "identity-console")[0].update(pathType="Exact")),
+        ("the stream beside the console", lambda i: paths(i, "identity-console").append(dict(paths(i)[0], path=EVENTS_PATH))),
         ("/check beside it", lambda i: paths(i).append(dict(paths(i)[0], path="/check"))),
         ("a second host", lambda i: own(i)["spec"]["rules"].append(dict(own(i)["spec"]["rules"][0], host="other.chug.gy"))),
         ("every other host, by a default backend", lambda i: own(i)["spec"].update(defaultBackend=BACKEND)),
@@ -894,7 +904,7 @@ else:
         if misrouted(copied) is None:
             refuse(f"the route: the broken copy `{breakage}` is not refused")
 
-# --- the door's pods, Traefik's and the orchestrator's in; DNS, Postgres, the relay and Hydra out -----------
+# --- the door's pods, Traefik's and the orchestrator's in; DNS, Postgres, the relay, Hydra and Kratos out -----------
 
 aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
 CLUSTER = [
@@ -932,6 +942,8 @@ def kind_of(rule):
         return outside
     if pairs == {("TCP", PUBLIC_PORT), ("TCP", ADMIN_PORT)} and all(peer == HYDRA for peer in peers):
         return "hydra"
+    if pairs == {("TCP", KRATOS_ADMIN_PORT)} and all(peer == KRATOS for peer in peers):
+        return "kratos"
     return None
 
 
@@ -944,10 +956,10 @@ def mislet(policies):
             if kind is None:
                 out.append(
                     f"{name(policy)} lets out {rule}, which is neither 53 to kube-dns, 5432 or 465 outside the cluster, "
-                    f"nor {PUBLIC_PORT} and {ADMIN_PORT} to Hydra's pods"
+                    f"{PUBLIC_PORT} and {ADMIN_PORT} to Hydra's pods, nor {KRATOS_ADMIN_PORT} to Kratos's"
                 )
             kinds.add(kind)
-    missing = {"dns", "hydra", *OUTSIDE.values()} - kinds
+    missing = {"dns", "hydra", "kratos", *OUTSIDE.values()} - kinds
     if missing:
         out.append(f"{NAMESPACE}'s policies do not let out {sorted(missing)}")
     return out
@@ -1029,8 +1041,11 @@ if not found:
     ))
 
 
-def to_hydra(policies):
-    return next(r for p in policies for r in p["spec"].get("egress") or [] if HYDRA in (r.get("to") or []))
+def to_ory(server):
+    return lambda policies: next(r for p in policies for r in p["spec"].get("egress") or [] if server in (r.get("to") or []))
+
+
+to_hydra, to_kratos = to_ory(HYDRA), to_ory(KRATOS)
 
 
 def to_relay(policies):
@@ -1049,6 +1064,12 @@ if not found:
         ("Kratos's admin port", lambda p: to_hydra(p)["ports"].append({"protocol": "TCP", "port": 4434})),
         ("Hydra on every port", lambda p: to_hydra(p).pop("ports")),
         ("Hydra by the pods' addresses", lambda p: to_hydra(p).update(to=[{"ipBlock": {"cidr": str(CLUSTER[0])}}])),
+        ("Kratos not reached", lambda p: next(q for q in p if q["spec"].get("egress"))["spec"]["egress"].remove(to_kratos(p))),
+        ("Kratos's public port too", lambda p: to_kratos(p)["ports"].append({"protocol": "TCP", "port": 4433})),
+        ("Kratos on every port", lambda p: to_kratos(p).pop("ports")),
+        ("all of `ory` on Kratos's port", lambda p: to_kratos(p)["to"][0].pop("podSelector")),
+        ("Kratos's label in any namespace", lambda p: to_kratos(p)["to"][0].update(namespaceSelector={})),
+        ("Keto beside Kratos", lambda p: to_kratos(p)["to"].append(pods(ORY, "keto"))),
         ("the relay not reached", lambda p: next(q for q in p if q["spec"].get("egress"))["spec"]["egress"].remove(to_relay(p))),
         ("the relay's port on the cluster's pods and Services", lambda p: to_relay(p)["to"][0]["ipBlock"].pop("except")),
         ("the relay's port on the cluster's Services", lambda p: to_relay(p)["to"][0]["ipBlock"]["except"].pop()),
@@ -1105,30 +1126,35 @@ def misopened(documents):
                             if peer not in callers:
                                 out.append(f"{name(policy)} admits {peer} to {service}, {port}, which is no declared caller of it")
             out += [f"{service}, {port}, does not admit its caller {caller}" for caller in callers if caller not in found]
-        selector = {"matchLabels": ory_admin.one(documents, "Service", "hydra-admin", ORY)["spec"]["selector"]}
+        # What a policy admitting this service is: the pods it selects, and the one port.
+        ours = [
+            ({"matchLabels": ory_admin.one(documents, "Service", service, ORY)["spec"]["selector"]}, port)
+            for _, service, port, callers in CALLERS if IDENTITY in callers
+        ]
     except SystemExit as error:
         return out + [str(error)]
     for policy in admitting:
         for rule in policy["spec"].get("ingress") or []:
             if IDENTITY not in (rule.get("from") or []):
                 continue
-            if rule != {"from": [IDENTITY], "ports": [{"protocol": "TCP", "port": ADMIN_PORT}]}:
-                out.append(f"{name(policy)} admits {NAMESPACE}'s pods by {rule}, not them alone to {ADMIN_PORT} alone")
-            if policy["spec"].get("podSelector") != selector:
-                out.append(f"{name(policy)} selects {policy['spec'].get('podSelector')}, not Hydra's pods alone")
+            port = next((port for selector, port in ours if policy["spec"].get("podSelector") == selector), None)
+            if port is None:
+                out.append(f"{name(policy)} selects {policy['spec'].get('podSelector')}, not Hydra's pods alone or Kratos's alone")
+            if rule != {"from": [IDENTITY], "ports": [{"protocol": "TCP", "port": port}]}:
+                out.append(f"{name(policy)} admits {NAMESPACE}'s pods by {rule}, not them alone to that server's admin port alone")
     return out
 
 
-def opening(documents):
-    """The policy that admits this service to Hydra's admin port."""
+def opening(documents, port):
+    """The policy that admits this service to one admin port."""
     return next(
         d for d in documents
-        if d["kind"] == "NetworkPolicy" and any(IDENTITY in (r.get("from") or []) for r in d["spec"].get("ingress") or [])
+        if d["kind"] == "NetworkPolicy" and any(IDENTITY in (r.get("from") or []) and takes(r, port) for r in d["spec"].get("ingress") or [])
     )
 
 
-def rule_of(documents):
-    return opening(documents)["spec"]["ingress"][0]
+def rule_of(documents, port):
+    return opening(documents, port)["spec"]["ingress"][0]
 
 
 def also(app, port, peer=IDENTITY):
@@ -1145,27 +1171,33 @@ def also(app, port, peer=IDENTITY):
 
 
 if not IDENTITY["podSelector"]["matchLabels"].items() <= labels.items():
-    refuse(f"Hydra's admin port admits {IDENTITY}, which are not {DEPLOYMENT}'s pods, labelled {labels}")
+    refuse(f"`ory`'s admin ports admit {IDENTITY}, which are not {DEPLOYMENT}'s pods, labelled {labels}")
 found = misopened(NEIGHBOURS)
 failures += found
 if not found:
     show_refused("`ory`'s admin ports", misopened, NEIGHBOURS, (
-        ("this service not admitted", lambda d: d.remove(opening(d))),
-        ("this service on Kratos's admin port, by a policy", also("kratos", 4434)),
-        ("this service on Kratos's admin port, in its rule", lambda d: rule_of(d)["ports"].append({"protocol": "TCP", "port": 4434})),
         ("this service on Keto's write port", also("keto", 4467)),
-        ("all of its namespace", lambda d: rule_of(d)["from"][0].pop("podSelector")),
-        ("all of its namespace, by an empty selector", lambda d: rule_of(d)["from"][0].update(podSelector={})),
-        ("its label in any namespace", lambda d: rule_of(d)["from"][0].update(namespaceSelector={})),
-        ("a third namespace, in its rule", lambda d: rule_of(d)["from"].append(pods("chug", "chug"))),
-        ("a third namespace, by a policy", also("hydra", ADMIN_PORT, pods("chug", "chug"))),
+        ("this service on Kratos's admin port, in Hydra's rule", lambda d: rule_of(d, ADMIN_PORT)["ports"].append({"protocol": "TCP", "port": KRATOS_ADMIN_PORT})),
+        ("this service on Kratos's public port too", lambda d: rule_of(d, KRATOS_ADMIN_PORT)["ports"].append({"protocol": "TCP", "port": 4433})),
+        ("the access plane not on Kratos's admin port", lambda d: [
+            p["spec"]["ingress"].remove(r) for p in d if p["kind"] == "NetworkPolicy"
+            for r in list(p["spec"].get("ingress") or []) if ACCESS_PLANE in (r.get("from") or [])]),
         ("a third namespace, by the port's name", also("hydra", "admin", pods("chug", "chug"))),
-        ("everyone", lambda d: rule_of(d).pop("from")),
-        ("every port", lambda d: rule_of(d).pop("ports")),
-        ("every pod of `ory` selected", lambda d: opening(d)["spec"].update(podSelector={})),
+        *((f"{server}'s, {how}", change) for server, port in (("hydra", ADMIN_PORT), ("kratos", KRATOS_ADMIN_PORT)) for how, change in (
+            ("this service not admitted", lambda d, port=port: d.remove(opening(d, port))),
+            ("all of its namespace", lambda d, port=port: rule_of(d, port)["from"][0].pop("podSelector")),
+            ("all of its namespace, by an empty selector", lambda d, port=port: rule_of(d, port)["from"][0].update(podSelector={})),
+            ("its label in any namespace", lambda d, port=port: rule_of(d, port)["from"][0].update(namespaceSelector={})),
+            ("a third namespace, in its rule", lambda d, port=port: rule_of(d, port)["from"].append(pods("chug", "chug"))),
+            ("a third namespace, by a policy", also(server, port, pods("chug", "chug"))),
+            ("another pod of its namespace, by a policy", also(server, port, pods(NAMESPACE, "other"))),
+            ("everyone", lambda d, port=port: rule_of(d, port).pop("from")),
+            ("every port", lambda d, port=port: rule_of(d, port).pop("ports")),
+            ("every pod of `ory` selected", lambda d, port=port: opening(d, port)["spec"].update(podSelector={})),
+        )),
     ))
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app and alone with the relay's token, the door's pods, Traefik's and the orchestrator's alone in, {' and '.join(PATHS)} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, Hydra's admin port its callers' alone, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app and alone with the relay's token, the door's pods, Traefik's and the orchestrator's alone in, {' and '.join(PATHS)} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, each admin port in `ory` its callers' alone, held")

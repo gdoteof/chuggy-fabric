@@ -9,7 +9,8 @@
 # CLI's token alone and no cookie; its /v1/tenants, and a tenant's /end and
 # /invitations, take either; /v1/invitations/<id>, by which the person invited
 # reads and accepts, takes the cookie alone, because only Kratos's session says
-# which addresses they proved.
+# which addresses they proved; and /console, its operators' pages, takes the
+# cookie alone, because a machine has no page to read.
 #
 # ASKED, AND NOT ROUTED TO. Two Middlewares name it, each Traefik's
 # forwardAuth to /decisions and carried by its product's Ingresses, in that

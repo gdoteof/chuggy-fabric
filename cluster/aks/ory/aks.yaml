@@ -26,8 +26,8 @@
 #
 # THE DOOR IS AKS's ALONE (../door/). Hydra publishes its keys, the set
 # `chuggy.door`, beside its own two, and Kratos returns a sign-in to the
-# product a browser enters by it, https://chug.chug.gy. Neither is gtr's, and
-# gtr's files do not change.
+# products a browser enters by it, https://chug.chug.gy and
+# https://identity.chug.gy. Neither is gtr's, and gtr's files do not change.
 #
 # The identity schema's `$id`, https://id.vteng.io/schemas/default, is a
 # name and not a place: Kratos serves the schema at its own URL and stores
@@ -113,9 +113,10 @@ spec:
             - { name: SERVE_PUBLIC_CORS_ENABLED, value: 'true' }
             - { name: SERVE_PUBLIC_CORS_ALLOWED_ORIGINS, value: '["https://app.chug.gy", "https://chug.chug.gy"]' }
             - { name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: 'https://app.chug.gy/' }
-            # And the door's product, which a sign-in the door sends a browser
-            # to returns to (../door/config.yaml).
-            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy", "https://chug.chug.gy"]' }
+            # And the door's products a browser enters, which a sign-in the
+            # door sends it to returns to (../door/config.yaml, and the rule
+            # `identity-console` in ../door/rules.json).
+            - { name: SELFSERVICE_ALLOWED_RETURN_URLS, value: '["https://id.chug.gy", "https://app.chug.gy", "https://chug.chug.gy", "https://identity.chug.gy"]' }
             - { name: SELFSERVICE_FLOWS_ERROR_UI_URL, value: 'https://id.chug.gy/error' }
             - { name: SELFSERVICE_FLOWS_LOGIN_UI_URL, value: 'https://id.chug.gy/login' }
             - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://app.chug.gy/invite' }

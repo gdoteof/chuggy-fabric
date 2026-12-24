@@ -645,9 +645,10 @@
         # And the identity service: migrated as its database's owner, served
         # as its app login with nothing of the owner's and alone with the
         # relay's token, two replicas, the door's pods, Traefik's and the
-        # orchestrator's alone let in, /v1/tenants and /v1/invitations alone
-        # routed, its stream one client's, configured as the door and Hydra
-        # are, and reaching Hydra's two ports and the relay's; and whom each
+        # orchestrator's alone let in, /v1/tenants, /v1/invitations and
+        # /console alone routed, its stream one client's, configured as the
+        # door and Hydra are, and reaching Hydra's two ports, Kratos's admin
+        # port and the relay's; and whom each
         # admin port in `ory` admits from outside it.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
@@ -658,7 +659,8 @@
         # Job's script against a stand-in Hydra, its pods reaching Hydra, Kratos and the identity service
         # alone, those hosts served by no Ingress that does not ask it, and
         # identity.chug.gy's answers, run in Traefik, read by chug.chug.gy's
-        # page and no other origin's.
+        # page and no other origin's, but /console's, which no other origin's
+        # page reads.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
         # And the chug CLI's client at Hydra: every field as declared, put by

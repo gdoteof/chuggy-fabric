@@ -1215,9 +1215,9 @@ for layer, rendered_layer in documents.items():
 
 # Ory on chug.gy: each value gtr's Hydra and Kratos files give that names a host
 # is told again by the variable Ory reads for that path, made chug.gy's. A
-# list may carry, after gtr's, what AKS alone runs: the door's product, which
+# list may carry, after gtr's, what AKS alone runs: the door's products, which
 # a sign-in the door starts returns to (cluster/aks/door/).
-AKS_ONLY = {"SELFSERVICE_ALLOWED_RETURN_URLS": ["https://chug.chug.gy"]}
+AKS_ONLY = {"SELFSERVICE_ALLOWED_RETURN_URLS": ["https://chug.chug.gy", "https://identity.chug.gy"]}
 
 
 def config_urls(value, path=()):
