@@ -33,6 +33,10 @@ locals {
     "chug-job-identity-key",
     "chug-session-key",
     "chug-web-client-secret",
+    # The GitHub App's OAuth client secret, made on the App's settings page.
+    # The server signs a person in at GitHub with it, to learn whether they
+    # administer a repository before it is added as a destination.
+    "chug-github-app-client-secret",
     # The company account's DNS token for chug.gy, which infra/cloudflare is
     # given as TF_VAR_company_dns_token to declare chug.chug.gy's record
     # (infra/cloudflare/chug.tf). Nothing in the cluster reads it.
