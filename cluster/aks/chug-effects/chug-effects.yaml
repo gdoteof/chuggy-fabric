@@ -5,6 +5,11 @@
 # the forge's clones, is on one ReadWriteOnce disk, so Recreate lets the old
 # pod go first. It is given 300 seconds to finish what it is doing.
 #
+# IT READS THE IDENTITY SERVICE'S EVENTS, as Hydra's client `chug-events`, whose
+# key is the Secret `chug-events-key` (../ory/chug-events-client.yaml), mounted
+# here alone at /etc/chug-events. The Secret is optional: while it is gone, as
+# in a rotation, the process still starts and delivers, and reads no events.
+#
 # WHETHER IT RUNS is not said here but in ../flux/chug-effects.yaml.
 ---
 apiVersion: apps/v1
@@ -65,6 +70,7 @@ spec:
               drop: [ALL]
           volumeMounts:
             - { name: config, mountPath: /etc/chug, readOnly: true }
+            - { name: events-key, mountPath: /etc/chug-events, readOnly: true }
             - { name: data, mountPath: /var/lib/chuggy }
             - { name: tmp, mountPath: /tmp }
             - { name: home, mountPath: /home/node }
@@ -75,6 +81,13 @@ spec:
             defaultMode: 0444
             items:
               - { key: effects.json, path: server.json }
+        - name: events-key
+          secret:
+            secretName: chug-events-key
+            optional: true
+            defaultMode: 0444
+            items:
+              - { key: key.json, path: key.json }
         - name: data
           persistentVolumeClaim:
             claimName: chug-data
