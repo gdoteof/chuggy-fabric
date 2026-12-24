@@ -1,0 +1,137 @@
+# Four people who are nobody real, at Kratos, for the orchestrator's smoke test
+# to sign in as at https://id.chug.gy, and their passwords, which no person
+# makes or sees: the Secret `chug-test-people` in `chug`. ./test-people.py says
+# who they are, makes the accounts and the Secret and keeps the two agreeing.
+# It never replaces the Secret: deleting it is how the passwords are rotated
+# (README.md, "chuggy on AKS").
+#
+# A CRONJOB, on ./chug-client.yaml's schedule and for its reason: an account
+# lives in Kratos's database.
+#
+# IN `ory`, because Kratos's admin port admits `ory`'s own pods, and as an
+# account of its own, as ./chug-events-client.yaml's job is. No policy in `ory`
+# isolates its pods for egress. Who may create a pod in `ory` may run one as
+# this account and read the passwords.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kratos-test-people
+  namespace: ory
+automountServiceAccountToken: false
+---
+# IN `chug`, AND NARROWED BY THE POLICY BELOW, as ./chug-events-client.yaml's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kratos-test-people
+  namespace: chug
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [chug-test-people]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kratos-test-people
+  namespace: chug
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kratos-test-people
+subjects:
+  - kind: ServiceAccount
+    name: kratos-test-people
+    namespace: ory
+---
+# `create` alone would reach any Secret in `chug`, an account's token Secret
+# among them. Nothing but this account is held by the policy.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kratos-test-people-creates-its-secret
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  matchConditions:
+    - name: written-by-the-job
+      expression: request.userInfo.username == "system:serviceaccount:ory:kratos-test-people"
+  validations:
+    - expression: >-
+        request.operation == "CREATE" && has(object.metadata.name)
+        && request.namespace + "/" + object.metadata.name == "chug/chug-test-people"
+      message: kratos-test-people creates the Secret chug/chug-test-people and writes no other
+    - expression: object.type == "Opaque"
+      message: the Secret kratos-test-people creates is Opaque
+    - expression: has(object.data) && object.data.size() == 1 && "people.json" in object.data
+      message: the Secret kratos-test-people creates carries `people.json` alone
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kratos-test-people-creates-its-secret
+spec:
+  policyName: kratos-test-people-creates-its-secret
+  validationActions: [Deny]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kratos-test-people
+  namespace: ory
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 1800
+      template:
+        metadata:
+          labels: { app: kratos-test-people }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: kratos-test-people
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: keep
+              image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+              command:
+                - python3
+                - -I
+                - /opt/test-people/test-people.py
+                - http://kratos-admin.ory.svc.cluster.local:4434
+                - https://kubernetes.default.svc
+                - /var/run/secrets/kubernetes.io/serviceaccount
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: script, mountPath: /opt/test-people, readOnly: true }
+          volumes:
+            - name: script
+              configMap: { name: kratos-test-people }

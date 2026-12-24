@@ -672,6 +672,11 @@
         # Hydra.
         aks-hydra-events-client = import ./tests/aks-hydra-events-client.nix { inherit pkgs; };
 
+        # And the four test people its smoke test signs in as: the rights of
+        # the job that keeps them, and its script run against Kratos itself,
+        # stopped after each write, and a stand-in API server.
+        aks-test-people = import ./tests/aks-test-people.nix { inherit pkgs; };
+
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories
         # runners pull, writing nowhere; and its credential helper, run.

@@ -12,9 +12,9 @@
 # space is kept as written and names no scope.
 #
 # IN `ory`, because Hydra's admin port admits `ory`'s own pods, and as an
-# account of its own, the one here that speaks to the API server. No policy in
-# `ory` isolates its pods for egress. Who may create a pod in `ory` may run one
-# as this account and read the key.
+# account of its own: this job and ./test-people.yaml's are the two here that
+# speak to the API server. No policy in `ory` isolates its pods for egress. Who
+# may create a pod in `ory` may run one as this account and read the key.
 ---
 apiVersion: v1
 kind: ServiceAccount

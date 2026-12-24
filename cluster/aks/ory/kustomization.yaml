@@ -2,10 +2,11 @@
 # self-service UI as gtr runs them, from gtr's own files, against the Azure
 # Postgres server, and what gtr does not run: Kratos's courier, which sends the
 # mail Kratos queues, the rate limits on Kratos's sign-in, registration and
-# verification endpoints, the chug CLI's client at Hydra, and the
-# orchestrator's, `chug-events`, with its key. The Job that makes their
-# databases and roles there is the `postgres-setup` layer's, so the server
-# administrator's password is not written beside these internet-facing servers.
+# verification endpoints, the chug CLI's client at Hydra, the orchestrator's,
+# `chug-events`, with its key, and the four test people the orchestrator's smoke
+# test signs in as. The Job that makes their databases and roles there is the
+# `postgres-setup` layer's, so the server administrator's password is not
+# written beside these internet-facing servers.
 #
 # GTR'S FILES, NOT A COPY. Each resource below and each generator's input is a
 # file under cluster/apps/, named by path: kustomize-controller builds with no
@@ -17,7 +18,9 @@
 # courier; ./disruption.yaml, the servers' disruption budgets;
 # ./identity-network-policy.yaml, Hydra's admin port admitting the identity
 # service; ./service-account.yaml, the account the rest run as;
-# ./sign-in-limit.yaml and ./verification-limit.yaml, the rate limits; and
+# ./sign-in-limit.yaml and ./verification-limit.yaml, the rate limits;
+# ./test-people.yaml, the test people, and what writes their passwords into
+# `chug`; and
 # ./traefik.yaml, Traefik's reading of this namespace's Secrets. gtr's `apps`
 # layer applies the same files with the rest of cluster/apps/.
 #
@@ -25,9 +28,9 @@
 # same names from the same files, so a pod here mounts what a pod there mounts,
 # but for ./ui/welcome.hbs, gtr's page with the console's host changed, and
 # ./oidc.google.jsonnet, the mapper of a provider gtr does not offer.
-# tests/aks-entry-point.py holds the two lists to each other. The fifth and
-# sixth are ./chug-client.yaml's and ./chug-events-client.yaml's, and gtr has
-# neither.
+# tests/aks-entry-point.py holds the two lists to each other. The fifth,
+# sixth and seventh are ./chug-client.yaml's, ./chug-events-client.yaml's and
+# ./test-people.yaml's, and gtr has none of them.
 #
 # SIGN-UP IS CLOSED. A person is made an identity here only by an invite link,
 # as on gtr. ./open-sign-up/ is a component holding all of what opens it, and
@@ -52,6 +55,7 @@ resources:
   - identity-network-policy.yaml
   - service-account.yaml
   - sign-in-limit.yaml
+  - test-people.yaml
   - traefik.yaml
   - verification-limit.yaml
 # In this order. `- open-sign-up` after `- over-gtr` opens sign-up at Kratos,
@@ -116,3 +120,7 @@ configMapGenerator:
       - chug-events-client.json
       - chug-events-key.py
       - declare-client.py
+  - name: kratos-test-people
+    namespace: ory
+    files:
+      - test-people.py
