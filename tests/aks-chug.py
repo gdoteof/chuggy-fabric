@@ -25,7 +25,7 @@ container's and init container's, in every layer, is
 ${REGISTRY_LOGIN_SERVER}/chug/server:<40 hex digits>, and all the same.
 
 THEIR CONFIGURATION IS THEIR SECRET'S, READ-ONLY. Each pod's one Secret
-volume is `chug-server`, of which it mounts one key as server.json: `chug-api` the key `api.json`, `chug-effects` and `chug-migrate`
+volume, but for the effects' key below, is `chug-server`, of which it mounts one key as server.json: `chug-api` the key `api.json`, `chug-effects` and `chug-migrate`
 the key `effects.json`. Every container mounts it read-only at /etc/chug, and
 none reads a Secret by env. That Secret is the ClusterExternalSecret
 `chug-server`'s, of the vault's `chug-server-config`, into `chug` alone; its
@@ -33,6 +33,11 @@ template, run in helm, writes `api.json` with `effects` false and `effects.json`
 without `effects`, and both otherwise the vault's. chug.tf declares that vault
 secret and leaves it out of `chug_reads`, so the server's identity does not
 read it.
+
+THE EFFECTS' EVENTS. `chug-effects` alone mounts `chug-events-key`, read-only at
+/etc/chug-events, and optional, so the process starts without it. One
+NetworkPolicy, on its pods alone, reaches the identity service's pods at 8080,
+and no other names a pod outside the resolver's.
 
 THEIR IDENTITY, AND NO API TOKEN. Each pod runs as the ServiceAccount `chug`,
 annotated with CHUG_CLIENT_ID, and is labelled for workload identity, and
@@ -89,6 +94,28 @@ VAULT_SECRET = "chug-server-config"
 CONFIG = "/etc/chug/server.json"
 IMAGE = re.compile(r"^\$\{REGISTRY_LOGIN_SERVER\}/chug/server:[0-9a-f]{40}$")
 CONFIG_MOUNT = {"name": "config", "mountPath": "/etc/chug", "readOnly": True}
+EVENTS_MOUNT = {"name": "events-key", "mountPath": "/etc/chug-events", "readOnly": True}
+EVENTS_KEY = {
+    "secret": {
+        "secretName": "chug-events-key", "optional": True, "defaultMode": 0o444,
+        "items": [{"key": "key.json", "path": "key.json"}],
+    }
+}
+EVENTS_EGRESS = {
+    "podSelector": {"matchLabels": {"app": "chug-effects"}},
+    "policyTypes": ["Egress"],
+    "egress": [{
+        "to": [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "identity"}},
+            "podSelector": {"matchLabels": {"app": "identity"}},
+        }],
+        "ports": [{"protocol": "TCP", "port": 8080}],
+    }],
+}
+RESOLVER = {
+    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+}
 DATA = "/var/lib/chuggy"
 CLAIM = {"persistentVolumeClaim": {"claimName": "chug-data"}}
 SCRATCH = {"emptyDir": {}}
@@ -261,8 +288,9 @@ def check_workloads(view):
         volumes = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in pod.get("volumes", [])}
         config = {"secret": {"secretName": SECRET, "defaultMode": 0o444, "items": [{"key": key, "path": "server.json"}]}}
         secrets = {n: v for n, v in volumes.items() if "secret" in v or "projected" in v}
-        if secrets != {"config": config}:
-            out.append(f"{layer}'s Secret volumes are {secrets}, not {config} alone")
+        wanted = {"config": config, **({"events-key": EVENTS_KEY} if layer == "chug-effects" else {})}
+        if secrets != wanted:
+            out.append(f"{layer}'s Secret volumes are {secrets}, not {wanted} alone")
         if volumes.get("data") != data or [
             n for n, v in volumes.items() if "persistentVolumeClaim" in v
         ] != (["data"] if data == CLAIM else []):
@@ -274,6 +302,8 @@ def check_workloads(view):
                 out.append(f"{where} replaces the image's entrypoint")
             if [m for m in mounts if m["name"] == "config"] != [CONFIG_MOUNT]:
                 out.append(f"{where} does not mount the configuration read-only at /etc/chug alone")
+            if [m for m in mounts if m["name"] == "events-key"] != ([EVENTS_MOUNT] if layer == "chug-effects" else []):
+                out.append(f"{where} does not mount the events' key as the effects alone do, read-only")
             if [m["mountPath"] for m in mounts if m["name"] == "data"] != [DATA]:
                 out.append(f"{where} does not mount its data at {DATA}")
             if any("valueFrom" in e for e in container.get("env", [])) or container.get("envFrom"):
@@ -441,6 +471,13 @@ def check_egress(view):
                         out.append(f"{name(policy)} admits {network} through {block['cidr']}")
     if not any("Egress" in p["spec"].get("policyTypes", []) and p["spec"].get("podSelector") == {} for p in policies):
         out.append("no NetworkPolicy limits every pod's egress in the layers")
+    reaching = [
+        p["spec"] for p in policies
+        if any("ipBlock" not in peer and peer != RESOLVER
+               for rule in p["spec"].get("egress", []) for peer in rule.get("to") or [{}])
+    ]
+    if reaching != [EVENTS_EGRESS]:
+        out.append(f"the NetworkPolicies reach pods by {reaching}, not {EVENTS_EGRESS} alone")
     return out
 
 
@@ -498,6 +535,10 @@ def set_volume(layer, source):
 
 def set_key(layer, key):
     return lambda v: volume(v, layer, "config")["secret"]["items"][0].update(key=key)
+
+
+def policy(view):
+    return next(d for d in view.of("NetworkPolicy") if d["metadata"]["name"] == "chug-effects-reaches-identity")
 
 
 def relabel(layer, to):
@@ -560,6 +601,16 @@ BROKEN = [
     ("the API with the effects' configuration", check_workloads, set_key("chug-api", "effects.json")),
     ("the effects with the API's configuration", check_workloads, set_key("chug-effects", "api.json")),
     ("the effects with the vault's configuration", check_workloads, set_key("chug-effects", "config")),
+    ("the API with the events' key", check_workloads,
+     lambda v: v.pod("chug-api")["volumes"].append({"name": "events-key", **EVENTS_KEY})),
+    ("the effects waiting for the events' key", check_workloads,
+     lambda v: volume(v, "chug-effects", "events-key")["secret"].pop("optional")),
+    ("the events' key not mounted", check_workloads,
+     lambda v: container(v, "chug-effects")["volumeMounts"].remove(EVENTS_MOUNT)),
+    ("every pod reaching the identity service", check_egress, lambda v: policy(v)["spec"].update(podSelector={})),
+    ("no way to the identity service", check_egress, lambda v: v.rendered["chug"].remove(policy(v))),
+    ("the effects reaching every pod of identity", check_egress,
+     lambda v: policy(v)["spec"]["egress"][0]["to"][0].pop("podSelector")),
     ("the API on the claim", check_workloads, set_volume("chug-api", CLAIM)),
     ("the Job on the claim", check_workloads, set_volume("chug-migrate", CLAIM)),
     ("the effects off the claim", check_workloads, set_volume("chug-effects", SCRATCH)),

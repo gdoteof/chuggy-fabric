@@ -3046,7 +3046,9 @@ audience `https://chug.chug.gy`, which the server must accept; a browser
 without a session is sent to sign in at `id.chug.gy` and returned to
 `chug.chug.gy`. The pods' egress is
 DNS, Postgres and the Key Vault at their private addresses, and HTTPS at
-public ones, never the metadata addresses.
+public ones, never the metadata addresses. `chug-effects` alone also reaches the
+identity service's pods, for its stream of events, and mounts the key it asks
+Hydra for a token with, `chug-events-key`, at `/etc/chug-events/key.json`.
 
 Its configuration, the whole `server.json`, is the vault secret
 `chug-server-config`, as text, which External Secrets copies into the
