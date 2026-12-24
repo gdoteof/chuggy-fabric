@@ -644,9 +644,10 @@
 
         # And the identity service: migrated as its database's owner, served
         # as its app login with nothing of the owner's, two replicas, the
-        # door's pods and Traefik's alone let in, /v1/tenants alone routed,
-        # configured as the door and Hydra are, and reaching Hydra's two ports;
-        # and whom each admin port in `ory` admits from outside it.
+        # door's pods, Traefik's and the orchestrator's alone let in,
+        # /v1/tenants alone routed, its stream one client's, configured as the
+        # door and Hydra are, and reaching Hydra's two ports; and whom each
+        # admin port in `ory` admits from outside it.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
         # And the door, Ory Oathkeeper, in front of https://chug.chug.gy and
