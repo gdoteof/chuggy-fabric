@@ -11,6 +11,9 @@
     "adminUrl": "http://hydra-admin.ory.svc.cluster.local:4445",
     "tokenUrl": "https://auth.chug.gy/oauth2/token"
   },
+  "kratos": {
+    "adminUrl": "http://kratos-admin.ory.svc.cluster.local:4434"
+  },
   "events": {
     "issuer": "https://auth.chug.gy",
     "audience": "https://identity.chug.gy/events",

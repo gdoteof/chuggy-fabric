@@ -10,7 +10,9 @@
 # /console, its pages for the deployment's operators. It
 # keeps each machine's OAuth client at Hydra (../ory/), by the admin port,
 # which authenticates nobody, and verifies the door's token by the keys at the
-# public one.
+# public one. The console shows people by the addresses it reads from Kratos
+# (../ory/) at the configuration's `kratos.adminUrl`, an admin port that
+# authenticates nobody either.
 #
 # IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
 # reader: the orchestrator's server in `chug` (../chug/), which asks it inside
@@ -111,7 +113,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:3427a628bb399a6cb777707933ffa2d22529fcda@sha256:5894c5b5e20c00cc280480dbbf12e6b267ee29e8bd68ff427a8aa25bc1c7f152
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:006cc2e1fbe091c368bac09573ab5642cf73fb8d@sha256:798b42cb94d50f569ca2bd064b96e4071b56f61f13de122f370b3f2a4ba66db8
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -128,7 +130,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:3427a628bb399a6cb777707933ffa2d22529fcda@sha256:5894c5b5e20c00cc280480dbbf12e6b267ee29e8bd68ff427a8aa25bc1c7f152
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:006cc2e1fbe091c368bac09573ab5642cf73fb8d@sha256:798b42cb94d50f569ca2bd064b96e4071b56f61f13de122f370b3f2a4ba66db8
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:

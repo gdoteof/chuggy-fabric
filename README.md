@@ -3498,7 +3498,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:3427a628bb399a6cb777707933ffa2d22529fcda` by that tag and
+at `identity/server:006cc2e1fbe091c368bac09573ab5642cf73fb8d` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3524,10 +3524,10 @@ at Hydra.
 
 `/console` and what is under it is for its own console, pages for the
 deployment's operators, by an Ingress of its own, `identity-console`, through
-the door and not through `console-origin`, so no other origin reads them. The
-image named above has no such page, and a person signed in is answered its
-404. An image that has them is given Kratos's admin URL with it, as `kratos` in
-`config.json`, a key this one refuses to start on.
+the door and not through `console-origin`, so no other origin reads them. A
+person signed in who is no operator is answered 403. The pages show people by
+the addresses the service reads from Kratos's admin API, at `kratos.adminUrl` in
+`config.json`, and by their ids where Kratos does not answer.
 
 It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
 `no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
