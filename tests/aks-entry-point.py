@@ -50,8 +50,9 @@ replicas required one per zone, each of Ory's four servers with a disruption
 budget. Grafana, one replica on a disk only one node attaches, is replaced by
 Recreate. Ory's generated configuration is gtr's, byte for byte, but for the
 welcome page, gtr's with the console's host made app.chug.gy, Google's mapper,
-AKS's alone (tests/aks-kratos-providers.py), and the chug CLI's client, AKS's
-alone (tests/aks-hydra-client.py). Every pod in `ory` runs
+AKS's alone (tests/aks-kratos-providers.py), and the chug CLI's client and
+the orchestrator's, AKS's alone (tests/aks-hydra-client.py and
+tests/aks-hydra-events-client.py). Every server in `ory` runs
 as `default`, which mounts no token, and does not ask for one.
 
 THE HOSTING API IS LET NOTHING IN. It alone holds the hosting Cloudflare
@@ -662,7 +663,8 @@ gtr_ory = {
     if d.get("kind") == "ConfigMap" and d["metadata"].get("namespace") == "ory"
 }
 for document in documents.get("ory", []):
-    # The chug CLI's client is AKS's alone, and tests/aks-hydra-client.py's.
+    # The chug CLI's client and the orchestrator's are AKS's alone, and
+    # tests/aks-hydra-client.py's and tests/aks-hydra-events-client.py's.
     if document.get("kind") == "ConfigMap" and not document["metadata"]["name"].startswith("hydra-client-chug-"):
         gtr_data = dict(gtr_ory.get(document["metadata"]["name"]) or {})
         aks_data = dict(document.get("data") or {})

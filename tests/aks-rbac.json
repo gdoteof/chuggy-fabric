@@ -12240,6 +12240,61 @@
         "kind": "ClusterRole",
         "name": "cluster-admin"
       }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "hydra-client-chug-events",
+        "namespace": "chug"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "resourceNames": [
+            "chug-events-key"
+          ],
+          "verbs": [
+            "get"
+          ]
+        },
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "secrets"
+          ],
+          "verbs": [
+            "create"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "hydra-client-chug-events",
+        "namespace": "chug"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "hydra-client-chug-events"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "hydra-client-chug-events",
+          "namespace": "ory"
+        }
+      ]
     }
   ]
 }

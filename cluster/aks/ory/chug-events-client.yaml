@@ -1,0 +1,143 @@
+# The OAuth2 client `chug-events` at Hydra, by whose token the orchestrator's
+# server opens the identity service's stream `/v1/events`, and its key.
+# ./chug-events-key.py makes the key where there is none, keeps it as the
+# Secret `chug-events-key` in `chug`, and makes Hydra hold
+# ./chug-events-client.json with the key's public half. It never replaces a key:
+# deleting the Secret is how one is rotated (README.md, "chuggy on AKS").
+#
+# A CRONJOB, on ./chug-client.yaml's schedule and for its reason.
+#
+# THE DEFINITION'S `scope` IS A SPACE because Hydra gives a client declared
+# with an empty scope, or none, its default `offline_access offline openid`. A
+# space is kept as written and names no scope.
+#
+# IN `ory`, because Hydra's admin port admits `ory`'s own pods, and as an
+# account of its own, the one here that speaks to the API server. No policy in
+# `ory` isolates its pods for egress. Who may create a pod in `ory` may run one
+# as this account and read the key.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hydra-client-chug-events
+  namespace: ory
+automountServiceAccountToken: false
+---
+# IN `chug`, WHICH THE `chug` LAYER MAKES: until it has, this layer does not
+# apply. RBAC cannot narrow `create` by name; the admission policy below does.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hydra-client-chug-events
+  namespace: chug
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [chug-events-key]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hydra-client-chug-events
+  namespace: chug
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hydra-client-chug-events
+subjects:
+  - kind: ServiceAccount
+    name: hydra-client-chug-events
+    namespace: ory
+---
+# WHAT `create` WOULD REACH ALONE: any Secret in `chug`, a service account's
+# token Secret among them, which the cluster fills with that account's token.
+# Nothing but this account is held by the policy.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: hydra-client-chug-events-creates-its-key
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  matchConditions:
+    - name: written-by-the-job
+      expression: request.userInfo.username == "system:serviceaccount:ory:hydra-client-chug-events"
+  validations:
+    - expression: >-
+        request.operation == "CREATE" && has(object.metadata.name)
+        && request.namespace + "/" + object.metadata.name == "chug/chug-events-key"
+      message: hydra-client-chug-events creates the Secret chug/chug-events-key and writes no other
+    - expression: object.type == "Opaque"
+      message: the Secret hydra-client-chug-events creates is Opaque
+    - expression: has(object.data) && object.data.size() == 1 && "key.json" in object.data
+      message: the Secret hydra-client-chug-events creates carries `key.json` alone
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: hydra-client-chug-events-creates-its-key
+spec:
+  policyName: hydra-client-chug-events-creates-its-key
+  validationActions: [Deny]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hydra-client-chug-events
+  namespace: ory
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 1800
+      template:
+        metadata:
+          labels: { app: hydra-client-chug-events }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: hydra-client-chug-events
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: declare
+              image: python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
+              command:
+                - python3
+                - -I
+                - /opt/hydra-client/chug-events-key.py
+                - /opt/hydra-client/chug-events-client.json
+                - http://hydra-admin.ory.svc.cluster.local:4445
+                - https://kubernetes.default.svc
+                - /var/run/secrets/kubernetes.io/serviceaccount
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - { name: client, mountPath: /opt/hydra-client, readOnly: true }
+          volumes:
+            - name: client
+              configMap: { name: hydra-client-chug-events }

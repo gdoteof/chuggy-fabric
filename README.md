@@ -1886,6 +1886,7 @@ the fixture as the live cluster has them.
 | The Prometheus operator | `monitoring` | Prometheus, Alertmanager and their configuration are read in `monitoring` alone. A ServiceMonitor elsewhere naming a Secret, for basic auth, a bearer token or TLS, needs the operator granted that namespace's; none does. |
 | Alloy | nowhere | It reads pods and nothing else. A component reading more, such as `remote.kubernetes.secret`, needs its rule in `monitoring/aks.yaml`. |
 | External Secrets' certificate controller | `external-secrets`, one Secret | Nothing: it reads its webhook's certificate by name. |
+| The job `hydra-client-chug-events`, in `ory` | `chug`, one Secret | Nothing: it reads `chug-events-key`, which it makes, by name. |
 
 Traefik's, the operator's and the certificate controller's charts have no
 setting that narrows their ClusterRoles but for one that breaks them, so each
@@ -2080,7 +2081,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
 - **Secrets.** gtr's come from the host, through `chuggy-secrets-sync`, and
   from an operator's `kubectl create secret`. Here every one comes from the
   Key Vault, as the mapping lists, but the GitHub App tokens, which the
-  minter mints.
+  minter mints, and the orchestrator's key for the identity service's events,
+  which a job in `ory` makes ([chuggy on AKS](#chuggy-on-aks)).
 - **The durable node.** Manifests pin what must not evaporate to
   `chuggy.dev/durable=true`. On AKS every core node is durable, and carries
   that label once the core pool's `node_labels` say so.
@@ -2091,8 +2093,9 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   and the mapper of Google, which gtr does not offer. Its four servers,
   Hydra, Kratos, Keto and the UI, run two replicas one per zone, each with a
   disruption budget keeping one, and read the Azure server, PostgreSQL 16 or
-  later, over TLS; every pod there runs as the service account `default`,
-  which mounts no token. Their databases are made in `postgres-setup`, below.
+  later, over TLS; every pod there but the one that keeps
+  [the orchestrator's key](#chuggy-on-aks) runs as the service account
+  `default`, which mounts no token. Their databases are made in `postgres-setup`, below.
   Kratos's registration hook calls `chuggy-access-plane` in `chuggy`, so a
   registration fails until a release is applied. Its hosts are chug.gy's,
   set by environment over gtr's files.
@@ -2713,6 +2716,28 @@ take any port but matches its path exactly, so the redirect is
 `http://127.0.0.1/`, with its slash. It does not skip consent, because any
 program on the person's computer can use a public client's id.
 `tests/aks-hydra-client.py` holds every field.
+
+`chug-events`, by whose token the orchestrator's server opens the identity
+service's stream `/v1/events`, is declared too, in
+`cluster/aks/ory/chug-events-client.json`, but for its key, which nobody
+carries. The CronJob `hydra-client-chug-events` in `ory` makes a P-256 key
+where there is none, keeps the private half in the Secret `chug-events-key` in
+`chug`, as a JWK under `key.json`, and puts the client with the public half to
+Hydra as `chug` is put, every ten minutes. It never replaces a key: one it
+cannot read as what it writes, or any answer but the Secret or its absence,
+fails the run. The private half is in that Secret and nowhere else, so to
+rotate it, delete the Secret and run the job:
+
+    kubectl -n chug delete secret chug-events-key
+    kubectl -n ory create job --from=cronjob/hydra-client-chug-events chug-events-key-rotated
+
+then restart what mounts the Secret, if it does not read the file again. From
+that run on, Hydra refuses what the old key signs; an access token it had
+already issued lasts out its fifteen minutes. The account the job runs as may
+read that Secret and create Secrets in `chug`, which an admission policy holds
+to that one (`cluster/aks/ory/chug-events-client.yaml`).
+`tests/aks-hydra-events-client.py` holds the client and the rights, and runs
+the script.
 
 A machine's client is made with Hydra's admin API, `POST /admin/clients`, and
 not the command, because `hydra create oauth2-client --file` ignores a
