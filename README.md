@@ -3443,8 +3443,8 @@ Vault](#secrets-from-the-key-vault)).
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
 lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
 a tenant's machines, which it adds, lists, rekeys and ends, and `/v1/tenants`,
-the tenants the caller may enter. It keeps each machine's OAuth client at
-Hydra. The door's pods and Traefik's are
+by GET for the tenants the caller may enter and by POST to create one. It
+keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
 let in, on 8080, and a NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
 `/check`, `/healthz` and `/readyz`, on the same port, are reached by no
 route. Out, it reaches the resolver, Postgres on 5432 outside the cluster's
@@ -3490,9 +3490,20 @@ itself, and nothing serves its proxy port.
 At `identity.chug.gy` two rules let requests through, and every refusal is
 JSON. `identity-machines` takes GET and POST of
 `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra access
-token for the door and never by a cookie. `identity-tenants` takes GET of
-`/v1/tenants` itself, with that token or a Kratos session cookie, and asks the
-identity service of no tenant, as a page of the orchestrator's is asked.
+token for the door and never by a cookie. `identity-tenants` takes GET and
+POST of `/v1/tenants` itself, with that token or a Kratos session cookie, and
+asks the identity service of no tenant, as a page of the orchestrator's is
+asked.
+
+What `identity-tenants` asks names the product `https://chug.chug.gy`, and the
+token it signs is for `https://identity.chug.gy` alone. The two answer
+different questions. The identity service uses the product only to refuse a
+request with a cookie, by a method other than GET, HEAD or OPTIONS, from any
+other origin, so it is the one origin whose page may act with a person's
+session: the console's, and no page is at `identity.chug.gy`. The audience is
+who may take the token, which is the service the request goes to, so the
+orchestrator refuses it.
+
 A path that reaches the door with a percent-encoded character in it, such as
 `%2F`, matches no rule. Traefik resolves doubled slashes and dot segments
 before it routes, and Oathkeeper before it matches, so the rule decides on
@@ -3500,12 +3511,13 @@ the path the service is sent, but for a slash at its end, which Oathkeeper
 drops and the service is sent: `/v1/tenants/` is let through as `/v1/tenants`
 is.
 
-The console, a page of `https://chug.chug.gy`, reads those answers from the
-browser. The Middleware `console-origin`, before the door's in the Ingress's
-list, allows that origin alone, with credentials and by GET, on every answer,
-a 401 among them, and answers a preflight without asking the door. Any other
-origin's answer carries no `Access-Control-Allow-Origin`, so its browser
-keeps it from the page.
+The console, a page of `https://chug.chug.gy`, asks from the browser and reads
+those answers. The Middleware `console-origin`, before the door's in the Ingress's
+list, allows that origin alone, with credentials, by GET and POST and with the
+request header `Content-Type`, on every answer, a 401 and a 403 among them,
+and answers a preflight without asking the door. Any other origin's answer
+carries no `Access-Control-Allow-Origin`, so its browser keeps it from the
+page.
 
 At `chug.chug.gy`, by the rules `chug-*`, every request must carry a Hydra access token or a Kratos
 session cookie, but these, which the door lets through asking no one: GET and

@@ -2,15 +2,17 @@
 # every request but a preflight to the door, Ory Oathkeeper (../door/door.yaml), whose
 # rules let through a tenant's machines, by GET and POST, with a Hydra access
 # token for https://chug.chug.gy/door (`identity-machines`), and /v1/tenants
-# itself, by GET, with that token or Kratos's session cookie
+# itself, by GET and POST, with that token or Kratos's session cookie
 # (`identity-tenants`). The door's refusal is what the client is answered.
 #
-# THE CONSOLE, A PAGE OF https://chug.chug.gy, READS THE ANSWERS from the
-# browser: Kratos's cookie is chug.gy's, so the browser sends it here, and
-# gives the page an answer that names its origin and allows credentials. The
-# Middleware `console-origin` puts that on every answer, the door's refusals
-# among them because it comes before the door, and answers a preflight itself,
-# asking neither the door nor the service.
+# THE CONSOLE, A PAGE OF https://chug.chug.gy, ASKS AND READS THE ANSWERS from
+# the browser, and by POST creates a tenant: Kratos's cookie is chug.gy's, so
+# the browser sends it here, and gives the page an answer that names its
+# origin and allows credentials. The Middleware `console-origin` puts that on
+# every answer, the door's refusals among them because it comes before the
+# door, and answers a preflight itself, asking neither the door nor the
+# service. That another origin's page reads nothing does not stop its POST:
+# the door does, by the `product` the rule names (README.md, "The door").
 #
 # NOTHING OUTSIDE /v1/tenants IS ROUTED. /check, which the door asks,
 # /healthz and /readyz are on the port this Ingress sends to, and Traefik
@@ -19,7 +21,8 @@
 # tests/aks-door.py holds that the door is asked and what another origin is
 # answered, and tests/aks-identity.py what the Ingress serves.
 ---
-# One origin, whole: no wildcard and no pattern. Any other is answered without
+# One origin, whole: no wildcard and no pattern. Content-Type is the header a
+# POST of JSON is preflighted for. Any other origin is answered without
 # an Access-Control-Allow-Origin, and its browser gives its page nothing.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -30,7 +33,8 @@ spec:
   headers:
     accessControlAllowOriginList: ["https://chug.chug.gy"]
     accessControlAllowCredentials: true
-    accessControlAllowMethods: [GET]
+    accessControlAllowMethods: [GET, POST]
+    accessControlAllowHeaders: [Content-Type]
     addVaryHeader: true
 ---
 # The door decides by the X-Forwarded-Method, -Host and -Uri Traefik sets, so
