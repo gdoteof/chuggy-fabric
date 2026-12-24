@@ -52,6 +52,14 @@
   "errors": [{"handler": "json"}]
  },
  {
+  "id": "identity-tenant-end",
+  "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/end", "methods": ["POST"]},
+  "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "json"}]
+ },
+ {
   "id": "identity-machines",
   "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/machines<(/[A-Za-z0-9._~-]+)*>", "methods": ["GET", "POST"]},
   "authenticators": [{"handler": "jwt"}],
