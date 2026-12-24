@@ -3,8 +3,8 @@
 URL from, that a pod but the door's, Traefik's and the orchestrator's could
 reach, that a route serves more of than /v1/tenants, /v1/invitations and /console, whose
 relay's token anything but `serve` could read, that opens its stream of
-events to a token meant for something else, that is configured otherwise than the door and
-Hydra are, or that runs other than as it is meant to; and an admin port in
+events to a token meant for something else, that is configured otherwise than the door,
+Hydra and Kratos are, or that runs other than as it is meant to; and an admin port in
 `ory` that admits a caller not declared here; read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
 mapping among them, and never off the files.
 
@@ -30,13 +30,15 @@ ConfigMap the layer renders, named for its content, so an edit to it rolls
 the pods. It listens on the port the container declares, and its
 `databaseUrlFile` is the path at which each container finds its role's URL.
 
-IT NAMES THE DOOR AND HYDRA AS THEY ARE. It has the keys `serve` takes and no
+IT NAMES THE DOOR, HYDRA AND KRATOS AS THEY ARE. It has the keys `serve` takes and no
 other. `audience` is the whole audience every rule of the door's for
 identity.chug.gy puts in its token, `door.audience` the whole of the door's
 `target_audience`, and `door.issuer` the issuer the door signs as.
 `door.jwksUrl` and `hydra.adminUrl` are the Services `hydra-public` and
 `hydra-admin` in `ory`, at the port each publishes, which lands on 4444 and
 4445 of Hydra's pods; `hydra.tokenUrl` is /oauth2/token at Hydra's own issuer.
+`kratos.adminUrl` is the Service `kratos-admin` there likewise, on 4434 of
+Kratos's pods.
 `invitations` is INVITATIONS whole: the relay, who the mail is from and the page
 its link is to. Run over broken copies too.
 
@@ -443,7 +445,7 @@ if listen.get("port") != PORT:
 if not isinstance(URL_FILE, str) or not URL_FILE.startswith("/"):
     stop(f"the configuration's databaseUrlFile is {URL_FILE!r}, not a path")
 
-# --- the configuration against the door's and Hydra's ------------------------
+# --- the configuration against the door's, Hydra's and Kratos's --------------
 
 CONFIGURED = {
     "listen": {"host", "port"},
@@ -451,6 +453,7 @@ CONFIGURED = {
     "audience": None,
     "door": {"issuer", "jwksUrl", "audience"},
     "hydra": {"adminUrl", "tokenUrl"},
+    "kratos": {"adminUrl"},
     "events": set(EVENTS),
     "invitations": set(INVITATIONS),
 }
@@ -468,15 +471,15 @@ def only(documents, namespace, key):
     return found[0]
 
 
-def hydra_url(documents, url, service, pod_port, path):
-    """What is wrong with an address that is to be `path` at one of Hydra's
-    Services; None where nothing is."""
-    server = ory_admin.one(documents, "Deployment", "hydra", ORY)
-    published, target = ory_admin.resolved_port(ory_admin.one(documents, "Service", service, ORY), server)
+def ory_url(documents, url, server, service, pod_port, path):
+    """What is wrong with an address that is to be `path` at one of the
+    Services of `server` in `ory`; None where nothing is."""
+    deployment = ory_admin.one(documents, "Deployment", server, ORY)
+    published, target = ory_admin.resolved_port(ory_admin.one(documents, "Service", service, ORY), deployment)
     if url != f"http://{service}.{ORY}.svc.cluster.local:{published}{path}":
         return f"{url} is not {path or 'the root'} at the Service {service} in {ORY}, on {published}"
     if target != pod_port:
-        return f"{url} lands on {target} of Hydra's pods, not {pod_port}"
+        return f"{url} lands on {target} of {server}'s pods, not {pod_port}"
     return None
 
 
@@ -543,7 +546,7 @@ def misstreamed(configured, documents, door, rules):
 
 def misconfigured(held):
     """What is wrong with (configuration, documents), where the configuration
-    is to name the door and Hydra as the documents render them."""
+    is to name the door, Hydra and Kratos as the documents render them."""
     configured, documents = held
     out = []
     keys = {k: set(v) if isinstance(v, dict) else None for k, v in configured.items()}
@@ -571,11 +574,12 @@ def misconfigured(held):
     if configured["door"]["issuer"] != signer:
         out.append(f"door.issuer is {configured['door']['issuer']}, and the door signs as {signer}")
     try:
-        for url, service, port, path in (
-            (configured["door"]["jwksUrl"], "hydra-public", PUBLIC_PORT, "/.well-known/jwks.json"),
-            (configured["hydra"]["adminUrl"], "hydra-admin", ADMIN_PORT, ""),
+        for url, server, service, port, path in (
+            (configured["door"]["jwksUrl"], "hydra", "hydra-public", PUBLIC_PORT, "/.well-known/jwks.json"),
+            (configured["hydra"]["adminUrl"], "hydra", "hydra-admin", ADMIN_PORT, ""),
+            (configured["kratos"]["adminUrl"], "kratos", "kratos-admin", KRATOS_ADMIN_PORT, ""),
         ):
-            wrong = hydra_url(documents, url, service, port, path)
+            wrong = ory_url(documents, url, server, service, port, path)
             if wrong:
                 out.append(wrong)
         server = ory_admin.container(ory_admin.one(documents, "Deployment", "hydra", ORY), "hydra")
@@ -656,6 +660,14 @@ if not found:
         ("Kratos's admin port", configure("hydra", "adminUrl", "http://kratos-admin.ory.svc.cluster.local:4434")),
         ("tokens at gtr's Hydra", configure("hydra", "tokenUrl", "https://auth.vteng.io/oauth2/token")),
         ("the admin Service on Hydra's public port", lambda held: ory_admin.one(held[1], "Service", "hydra-admin", ORY)["spec"]["ports"][0].update(targetPort="public")),
+        ("no Kratos", lambda held: held[0].pop("kratos")),
+        ("Kratos without its admin URL", lambda held: held[0]["kratos"].pop("adminUrl")),
+        ("Kratos's public port", configure("kratos", "adminUrl", "http://kratos-public.ory.svc.cluster.local:4433")),
+        ("Kratos's public port at its admin Service", configure("kratos", "adminUrl", "http://kratos-admin.ory.svc.cluster.local:4433")),
+        ("Hydra's admin Service as Kratos's", configure("kratos", "adminUrl", "http://hydra-admin.ory.svc.cluster.local:4445")),
+        ("Kratos in another namespace", configure("kratos", "adminUrl", "http://kratos-admin.identity.svc.cluster.local:4434")),
+        ("a key beside Kratos's admin URL", configure("kratos", "publicUrl", "https://auth.chug.gy")),
+        ("Kratos's admin Service on its public port", lambda held: ory_admin.one(held[1], "Service", "kratos-admin", ORY)["spec"]["ports"][0].update(targetPort="public")),
     ))
 
 # --- each container's database URL ------------------------------------------
@@ -1200,4 +1212,4 @@ if not found:
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app and alone with the relay's token, the door's pods, Traefik's and the orchestrator's alone in, {' and '.join(PATHS)} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, each admin port in `ory` its callers' alone, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app and alone with the relay's token, the door's pods, Traefik's and the orchestrator's alone in, {' and '.join(PATHS)} at {HOST} alone routed, configured as the door, Hydra and Kratos are, its stream one client's, each admin port in `ory` its callers' alone, held")

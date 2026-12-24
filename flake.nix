@@ -647,9 +647,9 @@
         # relay's token, two replicas, the door's pods, Traefik's and the
         # orchestrator's alone let in, /v1/tenants, /v1/invitations and
         # /console alone routed, its stream one client's, configured as the
-        # door and Hydra are, and reaching Hydra's two ports, Kratos's admin
-        # port and the relay's; and whom each
-        # admin port in `ory` admits from outside it.
+        # door, Hydra and Kratos are, and reaching Hydra's two ports, Kratos's
+        # admin port and the relay's; and whom each admin port in `ory` admits
+        # from outside it.
         aks-identity = import ./tests/aks-identity.nix { inherit pkgs; };
 
         # And the door, Ory Oathkeeper, in front of https://chug.chug.gy and
