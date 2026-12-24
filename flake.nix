@@ -649,7 +649,9 @@
         # stand-ins for Hydra's public keys, Kratos and the identity service,
         # its key's public half made by the template and published by the
         # Job's script against a stand-in Hydra, its pods reaching Hydra, Kratos and the identity service
-        # alone, and those hosts served by no Ingress that does not ask it.
+        # alone, those hosts served by no Ingress that does not ask it, and
+        # identity.chug.gy's answers, run in Traefik, read by chug.chug.gy's
+        # page and no other origin's.
         aks-door = import ./tests/aks-door.nix { inherit pkgs; };
 
         # And the chug CLI's client at Hydra: every field as declared, put by

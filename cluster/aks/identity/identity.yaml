@@ -2,9 +2,10 @@
 # tenant a person may enter. The door, Ory Oathkeeper (../door/), asks /check
 # of each request it lets through, and Traefik sends the service those the
 # door lets through at https://identity.chug.gy (./route.yaml): a tenant's
-# machines, which it adds, lists, rekeys and ends. It keeps each machine's
-# OAuth client at Hydra (../ory/), by the admin port, which authenticates
-# nobody, and verifies the door's token by the keys at the public one.
+# machines, which it adds, lists, rekeys and ends, and /v1/tenants, the tenants
+# the caller may enter, which an image without that route answers 404. It keeps
+# each machine's OAuth client at Hydra (../ory/), by the admin port, which
+# authenticates nobody, and verifies the door's token by the keys at the public one.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
