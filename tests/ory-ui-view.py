@@ -93,9 +93,10 @@ OTHER_PRESS = re.compile(
 )
 
 
-def pressing(text):
-    """Refuse a login view whose script presses anything but the GitHub button."""
-    scripts = SCRIPT.findall(text)
+def pressing(text, beside=""):
+    """Refuse a login view whose script presses anything but the GitHub button.
+    `beside` is a script the caller holds whole, which the view may carry too."""
+    scripts = [script for script in SCRIPT.findall(text) if script != beside]
     if len(scripts) != 1:
         refuse(
             f"login.hbs carries {len(scripts)} scripts, and is read as carrying one, which "
@@ -268,7 +269,7 @@ def in_namespace(documents, kind, name):
     )
 
 
-def hold(documents, pod, name, view):
+def hold(documents, pod, name, view, beside=""):
     container, mount = only(
         [
             (container, mount)
@@ -310,17 +311,17 @@ def hold(documents, pod, name, view):
             f"read against {read[0]}. {view.look} Then name the new digest in the view."
         )
     if name == "login.hbs":
-        pressing(text)
+        pressing(text, beside)
 
 
-def unheld(pod):
+def unheld(pod, views):
     """The files mounted from a volume a view is mounted from, which this gate
     holds to nothing."""
     volumes = {
         mount["name"]
         for container in pod["containers"] + pod.get("initContainers", [])
         for mount in container.get("volumeMounts", [])
-        if mount.get("subPath") in VIEWS
+        if mount.get("subPath") in views
     }
     return sorted(
         {
@@ -328,32 +329,37 @@ def unheld(pod):
             for container in pod["containers"] + pod.get("initContainers", [])
             for mount in container.get("volumeMounts", [])
             if mount["name"] in volumes
-            and mount.get("subPath") not in VIEWS
+            and mount.get("subPath") not in views
             and mount.get("subPath") not in UNHELD
         }
     )
 
 
-def main():
-    if len(sys.argv) != 2:
-        refuse("usage: ory-ui-view.py RENDERED_MANIFEST")
-    documents = documents_in(sys.argv[1])
+def held(documents, views, beside=""):
+    """Every view of the pod's, each held to its image and its path."""
     pod = in_namespace(documents, "Deployment", DEPLOYMENT)["spec"]["template"]["spec"]
     refused = [
         f"{name} is mounted beside the views and this gate holds it to no image and no path. "
         "Name it in VIEWS, with the path the image reads it from, and the digest in the file."
-        for name in unheld(pod)
+        for name in unheld(pod, views)
     ]
-    for name, view in VIEWS.items():
+    for name, view in views.items():
         try:
-            hold(documents, pod, name, view)
+            hold(documents, pod, name, view, beside)
         except Refused as refusal:
             refused.append(str(refusal))
     if refused:
         refuse("\nory-ui-view: ".join(refused))
 
 
-try:
-    main()
-except Refused as refusal:
-    raise SystemExit(f"ory-ui-view: {refusal}") from None
+def main():
+    if len(sys.argv) != 2:
+        refuse("usage: ory-ui-view.py RENDERED_MANIFEST")
+    held(documents_in(sys.argv[1]), VIEWS)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refused as refusal:
+        raise SystemExit(f"ory-ui-view: {refusal}") from None

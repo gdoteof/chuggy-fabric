@@ -1,0 +1,59 @@
+# THE SWITCH THAT OPENS SIGN-UP AT id.chug.gy. ../kustomization.yaml naming
+# this directory last under `components:` is the whole of opening it at Kratos,
+# and taking that line out closes it again. While nothing names it, none of
+# this is applied, and a person is made an identity only by an invite link.
+#
+# OPEN, a person signs up with a GitHub or a Google account, or with an e-mail
+# address and a code mailed to it, and no identity is stored before its
+# address is proven:
+#
+#   - by code, Kratos stores the identity once the right code comes back;
+#   - by a provider, where the provider verified the address
+#     (./address.refusal.jsonnet);
+#   - by a password or a passkey, never: those keep gtr's hook, which the
+#     access plane's gate always refuses. A person adds either in settings.
+#
+# IT IS OFF AS A WHOLE BECAUSE A PART OF IT MAILS. Once the code method signs
+# in, Kratos mails a code to whatever address is posted, before any hook runs.
+#
+# BEFORE IT IS NAMED, two things README.md says how to do ("Opening sign-up"):
+# the stored addresses nobody verified are reviewed, since every stored
+# address becomes a way to sign in, verified or not; and the access plane's
+# gate is up, since every refusal above is its answer.
+#
+# gtr'S FILES ARE NOT TOUCHED. Ory reads a variable over its file, so
+# ./server.yaml sets variables, and the files they name join the two generated
+# ConfigMaps. ./identity.code.schema.json is gtr's identity.default.schema.json
+# with the e-mail made an identifier of the code method, its `$id` kept,
+# because Kratos stores that name with each identity.
+#
+# tests/aks-open-sign-up.py renders both states and holds each.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: server.yaml
+  - path: views.yaml
+  # One list, for the server, which queues the mail, and the courier, which
+  # sends it.
+  - path: mail.yaml
+    target: { kind: Deployment, name: kratos|kratos-courier, namespace: ory }
+configMapGenerator:
+  - name: kratos-config
+    namespace: ory
+    behavior: merge
+    files:
+      - identity.code.schema.json
+      - pass.jsonnet
+      - address.refusal.jsonnet
+      - sign-in-code.registration.subject.gotmpl=courier/sign-in-code.registration.subject.gotmpl
+      - sign-in-code.registration.body.gotmpl=courier/sign-in-code.registration.body.gotmpl
+      - sign-in-code.registration.body.plaintext.gotmpl=courier/sign-in-code.registration.body.plaintext.gotmpl
+      - sign-in-code.login.subject.gotmpl=courier/sign-in-code.login.subject.gotmpl
+      - sign-in-code.login.body.gotmpl=courier/sign-in-code.login.body.gotmpl
+      - sign-in-code.login.body.plaintext.gotmpl=courier/sign-in-code.login.body.plaintext.gotmpl
+  - name: ory-ui-views
+    namespace: ory
+    behavior: merge
+    files:
+      - login.hbs=ui/login.hbs
+      - registration.hbs=ui/registration.hbs

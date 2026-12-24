@@ -1,0 +1,20 @@
+# The mail that carries a code to sign up or to sign in, whose files
+# ./kustomization.yaml adds beside the verification mail's.
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_REGISTRATION_CODE_VALID_EMAIL_SUBJECT, value: 'file:///etc/config/sign-in-code.registration.subject.gotmpl' }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_REGISTRATION_CODE_VALID_EMAIL_BODY_HTML, value: 'file:///etc/config/sign-in-code.registration.body.gotmpl' }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_REGISTRATION_CODE_VALID_EMAIL_BODY_PLAINTEXT, value: 'file:///etc/config/sign-in-code.registration.body.plaintext.gotmpl' }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_LOGIN_CODE_VALID_EMAIL_SUBJECT, value: 'file:///etc/config/sign-in-code.login.subject.gotmpl' }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_LOGIN_CODE_VALID_EMAIL_BODY_HTML, value: 'file:///etc/config/sign-in-code.login.body.gotmpl' }
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value: { name: COURIER_TEMPLATES_LOGIN_CODE_VALID_EMAIL_BODY_PLAINTEXT, value: 'file:///etc/config/sign-in-code.login.body.plaintext.gotmpl' }

@@ -1,0 +1,33 @@
+# What Kratos's server is told while sign-up is open.
+#
+# A HOOK IS REACHED BY ITS INDEX. Kratos does not start on a list of hooks
+# given as one JSON variable, and an indexed one sets one key of one hook: the
+# body of the first, the call to the access plane's gate. The bodies of
+# `password` and `passkey` are not set, so they stay the refusal.
+#
+# THE PROFILE METHOD IS OFF, because an address changed on the settings page
+# would be a way to sign in that nobody proved. Recovery stays off, as gtr's
+# file has it: a person who forgot a password signs in by code.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kratos
+  namespace: ory
+spec:
+  template:
+    spec:
+      containers:
+        - name: kratos
+          env:
+            - { name: SELFSERVICE_FLOWS_REGISTRATION_UI_URL, value: 'https://id.chug.gy/registration' }
+            - { name: SELFSERVICE_FLOWS_REGISTRATION_STYLE, value: 'unified' }
+            - { name: IDENTITY_SCHEMAS_0_URL, value: 'file:///etc/config/identity.code.schema.json' }
+            - { name: SELFSERVICE_METHODS_CODE_PASSWORDLESS_ENABLED, value: 'true' }
+            - { name: SELFSERVICE_METHODS_CODE_CONFIG_LIFESPAN, value: '10m' }
+            # An identity stored before sign-up opened holds no code
+            # credential, and signs in by code to its stored address with this.
+            - { name: SELFSERVICE_METHODS_CODE_CONFIG_MISSING_CREDENTIAL_FALLBACK_ENABLED, value: 'true' }
+            - { name: SELFSERVICE_FLOWS_REGISTRATION_AFTER_CODE_HOOKS_0_CONFIG_BODY, value: 'file:///etc/config/pass.jsonnet' }
+            - { name: SELFSERVICE_FLOWS_REGISTRATION_AFTER_OIDC_HOOKS_0_CONFIG_BODY, value: 'file:///etc/config/address.refusal.jsonnet' }
+            - { name: SELFSERVICE_METHODS_PROFILE_ENABLED, value: 'false' }

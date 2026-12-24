@@ -1,0 +1,17 @@
+# The card id.chug.gy/registration draws while sign-up is open. The login
+# card's view is already mounted, and its file is replaced in the ConfigMap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ory-ui
+  namespace: ory
+spec:
+  template:
+    spec:
+      containers:
+        - name: ory-ui
+          volumeMounts:
+            - name: views
+              mountPath: /usr/src/app/views/registration.hbs
+              subPath: registration.hbs
+              readOnly: true

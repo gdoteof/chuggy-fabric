@@ -1,0 +1,10 @@
+# ../aks.yaml, what AKS changes in gtr's Ory, laid over it as a component
+# rather than as a patch of ../kustomization.yaml. Kustomize runs a
+# kustomization's components in the order it lists them and its own patches
+# after them all, so a patch there would write over what ../open-sign-up sets:
+# both name the page a registration is sent to. ../kustomization.yaml lists
+# this first.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: ../aks.yaml

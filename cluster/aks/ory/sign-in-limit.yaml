@@ -1,0 +1,82 @@
+# Kratos's public sign-in and registration endpoints, rate limited, each by a
+# Middleware of its own. A code is guessed five times to a flow and Kratos
+# does not limit flows, so unlimited these are a way to guess codes; and once
+# sign-up is open (./open-sign-up/) a post to either mails one.
+#
+# KEYED ON Cf-Connecting-Ip, for the reason ./verification-limit.yaml gives.
+#
+# WHAT EACH LIMITS: requests from one address, sixty an hour, counted by each
+# Traefik replica apart, so one address gets at most twice that. A page
+# started and a form posted are a request each, and people behind one address
+# share it. WHAT NEITHER LIMITS: mail to one recipient, or guesses at one
+# person's code, from many addresses; and a provider's callback,
+# `/self-service/methods/oidc`, which `ory-id` still serves.
+#
+# EACH LONGER PATH OUTRANKS `ory-id`'s `/self-service`, as the verification
+# path does.
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-login-limit
+  namespace: ory
+spec:
+  rateLimit:
+    average: 60
+    period: 1h
+    burst: 60
+    sourceCriterion:
+      requestHeaderName: Cf-Connecting-Ip
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ory-id-login
+  namespace: ory
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: ory-kratos-login-limit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: id.chug.gy
+      http:
+        paths:
+          - path: /self-service/login
+            pathType: Prefix
+            backend:
+              service:
+                name: kratos-public
+                port: { number: 4433 }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-registration-limit
+  namespace: ory
+spec:
+  rateLimit:
+    average: 60
+    period: 1h
+    burst: 60
+    sourceCriterion:
+      requestHeaderName: Cf-Connecting-Ip
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ory-id-registration
+  namespace: ory
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: ory-kratos-registration-limit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: id.chug.gy
+      http:
+        paths:
+          - path: /self-service/registration
+            pathType: Prefix
+            backend:
+              service:
+                name: kratos-public
+                port: { number: 4433 }
