@@ -665,6 +665,12 @@
         # against a stand-in Hydra.
         aks-hydra-client = import ./tests/aks-hydra-client.nix { inherit pkgs; };
 
+        # And the orchestrator's, `chug-events`, with the key its CronJob makes:
+        # the client as declared, the job's rights and the admission policy
+        # holding them, and its script run against a stand-in API server and
+        # Hydra.
+        aks-hydra-events-client = import ./tests/aks-hydra-events-client.nix { inherit pkgs; };
+
         # And the read-only registry front members' runners pull through:
         # behind the pool plane, routing and reading only the repositories
         # runners pull, writing nowhere; and its credential helper, run.

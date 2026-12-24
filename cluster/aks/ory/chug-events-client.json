@@ -1,0 +1,10 @@
+{
+  "client_id": "chug-events",
+  "token_endpoint_auth_method": "private_key_jwt",
+  "token_endpoint_auth_signing_alg": "ES256",
+  "grant_types": ["client_credentials"],
+  "response_types": [],
+  "redirect_uris": [],
+  "scope": " ",
+  "audience": ["https://identity.chug.gy/events"]
+}
