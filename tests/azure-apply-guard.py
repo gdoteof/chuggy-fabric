@@ -124,6 +124,7 @@ EXPECTED = {
     "incomplete.json": (1, ["`complete` is false"]),
     "module.json": (1, ["a resource in a module"]),
     "missing-output.json": (1, ["output `postgres_fqdn` is missing"]),
+    "action.json": (1, ["`action_invocations` is not empty"]),
 }
 check(sorted(p.name for p in PLANS.glob("*.json")) == sorted(EXPECTED), "the plans are not the cases")
 for name, (status, rules) in EXPECTED.items():
@@ -168,6 +169,17 @@ with tempfile.TemporaryDirectory() as scratch:
         code, lines = run(path)
         refused = [line for line in lines if line.startswith("refused: ")]
         check(code == 1 and refused and refused[0].startswith("refused: plan: "), f"{name}: {code} {lines}")
+
+# What a plan carries out or puts off outside `resource_changes` refuses it
+# whole, whatever its shape; an absent, null or empty list does not.
+for key in ("action_invocations", "deferred_action_invocations", "deferred_changes"):
+    for held in ([{"address": "action.azapi_resource_action.stop"}], {"0": {}}, "x", False):
+        found = guard.refusals(dict(json.loads((PLANS / "update.json").read_text()), **{key: held}),
+                               OUTPUTS, EVERY_PAIR)
+        check(found == [("plan", None, f"`{key}` is not empty")], f"{key} {held!r}: {found}")
+    for held in ([], None):
+        found = guard.refusals(dict(json.loads((PLANS / "update.json").read_text()), **{key: held}), OUTPUTS)
+        check(found == [], f"{key} {held!r}: {found}")
 
 # Every listed entry, under each instance key, refused on create, update,
 # delete, replace and a move in either direction, approved or not; allowed

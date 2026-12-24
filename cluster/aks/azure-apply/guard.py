@@ -13,10 +13,14 @@ A `before` OR `after` VALUE: a plan holds secrets, and the run's log is not
 where they go.
 
 The whole plan is refused when it is not a JSON object, has `errored` true or
-`complete` false, any resource change has a `module_address`, or an output that
-cluster/aks/settings.py reads is missing from `planned_values.outputs`. That
-file is read as data and never run, because it is among what a run applies
-(settings_outputs), and one that cannot be read so refuses the plan.
+`complete` false, holds anything in `action_invocations`,
+`deferred_action_invocations` or `deferred_changes`, any resource change has a
+`module_address`, or an output that cluster/aks/settings.py reads is missing
+from `planned_values.outputs`. An action is a provider's own operation, such as
+stopping a machine, which Terraform runs beside a create or an update and lists
+in no resource change. settings.py is read as data and never run, because it is
+among what a run applies (settings_outputs), and one that cannot be read so
+refuses the plan.
 
 Each managed resource change is then decided by the first rule that fits it:
 
@@ -31,8 +35,9 @@ Each managed resource change is then decided by the first rule that fits it:
   - anything else, `forget` and an action this does not know among them:
     refused.
 
-Data sources are not changes and are ignored. tests/azure-apply-guard.py pins
-both lists and every rule.
+Data sources are not changes and are ignored. An `ephemeral` resource is
+nowhere in a plan's JSON, so plan.sh refuses one before it plans.
+tests/azure-apply-guard.py pins both lists and every rule.
 
 WHAT IS APPROVED is what chuggy answered approvals.py, kept in the answer
 file: for the run's commit, each Delete and Replace subject an Admin approved
@@ -74,6 +79,8 @@ BY_HAND = frozenset({
     "azurerm_role_assignment.spend_check",
     "azurerm_management_lock.delete",
 })
+
+OUTSIDE_CHANGES = ("action_invocations", "deferred_action_invocations", "deferred_changes")
 
 ALLOWED = (["no-op"], ["create"], ["update"])
 
@@ -231,6 +238,9 @@ def refusals(plan, outputs, approved=frozenset()):
         found.append(("plan", None, "`errored` is true"))
     if plan.get("complete", True) is not True:
         found.append(("plan", None, "`complete` is false"))
+    for key in OUTSIDE_CHANGES:
+        if plan.get(key) not in (None, []):
+            found.append(("plan", None, f"`{key}` is not empty"))
     planned = plan.get("planned_values")
     carried = planned.get("outputs") if isinstance(planned, dict) else None
     carried = carried if isinstance(carried, dict) else {}

@@ -7,13 +7,14 @@ plan-azure.py and the catalog's `plan-azure`, `approval-azure` and `azure`.
 No Terraform, no network. Each case is named, and a failure prints its name.
 
 THE TREE (`tree:` cases), over copies of this tree's infra/azure as main and
-the ticket: each refusal, (a) a `terraform`, `provider`, `data`, `module`,
-`import` or `check` block changed, added or removed, three with unquoted
-labels, one nested, one after a /* */ comment and one in a subdirectory; (b)
+the ticket: each refusal, (a) a `terraform`, `provider`, `data`, `ephemeral`,
+`action`, `action_trigger`, `module`, `import` or `check` block changed, added
+or removed, some with unquoted labels, some nested, one after a /* */ comment
+and one in a subdirectory; (b)
 a new call of `file`, a `file*` function, `templatefile` and `nonsensitive`,
 one inside a string's interpolation and one through `core::`; (c) each file kind left out, at the
 top and below it; and a symbolic link. Their neighbours are planned: a changed
-resource, a changed production.tfvars, a comment, a second call written as
+resource, an alert's unlabelled `action` block, a changed production.tfvars, a comment, a second call written as
 main's, and a ticket's own lock and backend file, which the built directory
 replaces with main's while it leaves every left-out kind out.
 
@@ -162,6 +163,17 @@ REFUSED = {
         "extra.tf", '\n/* a comment */ data "http" "x" {\n  url = "https://example.invalid"\n}\n'),
     "tree: (a) a data block in a subdirectory": append(
         "nested/extra.tf", '\ndata "http" "x" {\n  url = "https://example.invalid"\n}\n'),
+    "tree: (a) an ephemeral block added": append(
+        "extra.tf", '\nephemeral "azapi_resource_action" "x" {\n  method = "POST"\n}\n'),
+    "tree: (a) an ephemeral block with unquoted labels": append(
+        "extra.tf", '\nephemeral azapi_resource_action x {\n  method = "POST"\n}\n'),
+    "tree: (a) an action block added": append(
+        "extra.tf", '\naction "azapi_resource_action" "x" {\n  config {\n    method = "POST"\n  }\n}\n'),
+    "tree: (a) an action block with unquoted labels": append(
+        "extra.tf", '\naction azapi_resource_action x {\n  config {\n    method = "POST"\n  }\n}\n'),
+    "tree: (a) an action_trigger block added": append(
+        "extra.tf", '\nresource "terraform_data" "n" {\n  lifecycle {\n    action_trigger {\n'
+        '      events  = [after_create]\n      actions = [action.azapi_resource_action.x]\n    }\n  }\n}\n'),
     # (b)
     "tree: (b) a file call": append("extra.tf", '\nlocals {\n  x = file("/etc/passwd")\n}\n'),
     "tree: (b) a file call of main's file under another name": append(
@@ -193,6 +205,9 @@ PLANNED = {
     "tree: a resource changed": replace("storage.tf", "resource ", "# a comment\nresource "),
     "tree: a resource added": append(
         "extra.tf", '\nresource "azurerm_resource_group" "extra" {\n  name     = "x"\n  location = "y"\n}\n'),
+    "tree: an alert's action block added": append(
+        "extra.tf", '\nresource "azurerm_monitor_metric_alert" "extra" {\n  action {\n'
+        '    action_group_id = "x"\n  }\n}\n'),
     "tree: production.tfvars changed": append("environments/production.tfvars", '\n# a comment\n'),
     "tree: a comment inside a data block": replace(
         "providers.tf", 'data "azurerm_client_config" "current" {}',
@@ -250,7 +265,7 @@ def resource(address, actions, mode="managed", **extra):
 
 FIXTURE = {
     "format_version": "1.2",
-    "terraform_version": "1.9.8",
+    "terraform_version": "1.17.2",
     "variables": {"postgres_password": {"value": SECRET}},
     "resource_changes": [
         resource("azurerm_a.create", ["create"]),
@@ -305,7 +320,7 @@ changes = json.loads((handoff / "changes.json").read_text())
 check(name, changes == {"version": 1, "changes": [{"subject": s, "effect": e} for s, e in EXPECTED]},
       f"changes.json: {changes}")
 document = (handoff / "plan.md").read_text()
-for needle in (MAIN_COMMIT, TICKET_COMMIT, "Terraform 1.9.8"):
+for needle in (MAIN_COMMIT, TICKET_COMMIT, "Terraform 1.17.2"):
     check(name, needle in document, f"plan.md does not name {needle}")
 for address, effect in EXPECTED:
     check(name, any(line.split() == [effect, address] for line in document.splitlines()),
@@ -380,7 +395,7 @@ status = summarize(handoff, READABLE)
 check(name, status == 0 and json.loads((handoff / "changes.json").read_text()) == {"version": 1, "changes": []},
       f"exit {status}")
 check(name, status == 0 and (handoff / "plan.md").read_text()
-      == helper.plan_document([], MAIN_COMMIT, TICKET_COMMIT, "1.9.8", "")
+      == helper.plan_document([], MAIN_COMMIT, TICKET_COMMIT, "1.17.2", "")
       and "sensitive value" not in (handoff / "plan.md").read_text(), "plan.md is not as it was")
 
 D_REFUSED = {
@@ -417,6 +432,16 @@ for name, changes in D_REFUSED.items():
               "plan.md does not say why")
         check(name, "x" * 500 not in refusal and "\x7f" not in refusal, "plan.md names the address")
         check(name, "sensitive value" not in refusal, "a refusal carries Terraform's plan")
+for key in ("action_invocations", "deferred_action_invocations", "deferred_changes"):
+    name = f"summary: (d) {key}"
+    for held in ([{"address": "action.azurerm_a.x", "config_values": {"v": SECRET}}], {"0": SECRET}, SECRET):
+        try:
+            helper.summary(dict(FIXTURE, **{key: held}), guard.effect)
+            check(name, False, f"planned with {type(held).__name__}")
+        except helper.Refused as refused:
+            check(name, SECRET not in str(refused), "the refusal holds a value")
+    for held in ([], None):
+        check(name, helper.summary(dict(FIXTURE, **{key: held}), guard.effect) == EXPECTED, f"refused {held}")
 for name, changes in D_PLANNED.items():
     try:
         helper.summary(dict(FIXTURE, resource_changes=changes), guard.effect)

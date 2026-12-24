@@ -14,6 +14,12 @@
 # printed: both hold in clear what the root's state holds, infra/azure's
 # Postgres administrator's password and infra/cloudflare's token values.
 #
+# AN `ephemeral` BLOCK IS REFUSED BEFORE THE PLAN. Terraform opens an ephemeral
+# resource while it plans and again while it applies, one of azapi's opens by
+# sending Azure a POST, and neither the plan nor its JSON names it, so guard.py
+# could not see it. It is looked for as text, in ROOT and in the modules init
+# installed.
+#
 # A PLAN-MODE PLAN TAKES NO LEASE. An apply that meets a held lease fails after
 # its `-lock-timeout`, and is not retried, so a plan nothing applies must not
 # hold one. It writes no state, so it needs none; but planned while an apply is
@@ -50,6 +56,16 @@ esac
 
 cd "$SOURCE_DIR/$ROOT"
 terraform init -input=false -lockfile=readonly -backend-config=environments/production.backend.hcl
+
+found=0
+grep -rlE --include='*.tf' --include='*.tf.json' \
+  -e '^(.*\*/)?[[:space:]]*ephemeral([[:space:]]*["/]|[[:space:]]+[[:alpha:]_]).*\{' \
+  -e '"ephemeral"[[:space:]]*:[[:space:]]*[[{]' . "$TF_DATA_DIR" >&2 || found=$?
+case $found in
+  0) refuse "the files above hold an ephemeral block, which guard.py cannot see" ;;
+  1) ;;
+  *) refuse "the Terraform could not be searched for ephemeral blocks" ;;
+esac
 
 status=0
 timeout --foreground --signal=INT --kill-after=5m 30m \

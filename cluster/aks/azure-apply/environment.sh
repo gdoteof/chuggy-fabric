@@ -6,12 +6,14 @@
 # PROVIDERS_DIR a disk volume Terraform's plugin cache is in.
 #
 # AKS workload identity gives the pod AZURE_CLIENT_ID, AZURE_TENANT_ID and
-# AZURE_FEDERATED_TOKEN_FILE. The azurerm backend of Terraform 1.9.8 reads none
-# of them, and reads the ARM_ names below, so they are set from the pod's: the
-# token's path and never its value. The provider at 4.81.0 is told it runs
-# under workload identity and not to try the Azure CLI. ARM_SUBSCRIPTION_ID is
-# whatever runs these to supply. Nothing starts where any of those four is
-# unset or empty.
+# AZURE_FEDERATED_TOKEN_FILE. The azurerm backend of Terraform 1.17.2 signs in
+# by the ARM_ names below, so they are set from the pod's: the token's path and
+# never its value. Told by ARM_USE_AKS_WORKLOAD_IDENTITY that it runs under
+# workload identity, it reads the pod's three as well, and fails where one
+# differs from its ARM_ name. ARM_USE_CLI=false keeps it from the Azure CLI,
+# which it would otherwise be allowed. The provider at 4.81.0 takes the same
+# names. ARM_SUBSCRIPTION_ID is whatever runs these to supply. Nothing starts
+# where any of those four is unset or empty.
 #
 # THE TOKEN'S LIFETIME IS NOT HELD HERE. Terraform reads the token file once in
 # each process, and the kubelet replaces a token only once four fifths of its
