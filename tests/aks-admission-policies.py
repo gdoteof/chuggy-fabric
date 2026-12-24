@@ -64,6 +64,13 @@ Each refusal is held to its own rule's message, read off the policy: a
 policy whose param does not resolve refuses everything, and a refusal for
 that reason would otherwise pass for any of these.
 
+THE POLICY ON THE ORCHESTRATOR'S KEY IS RUN TOO (cluster/aks/ory/
+chug-events-client.yaml). The Secret chug-events-key in `chug`, Opaque with
+`key.json` alone, is admitted from the account `hydra-client-chug-events`, and
+refused from it under another name or a generated one, in another namespace, of
+another type, or with another key, one more or none. An administrator's Secret
+of any name is admitted.
+
 A LAYER WITH NO POLICY IS A RUN THAT DID NOT HAPPEN. The layers declare
 policies today; a render that finds none has stopped reading them, and that is
 refused rather than passed.
@@ -592,6 +599,68 @@ def chug_runs(kubectl):
     ])
 
 
+# --- the orchestrator's key --------------------------------------------------
+
+EVENTS_ACCOUNT = "system:serviceaccount:ory:hydra-client-chug-events"
+EVENTS_POLICY = "hydra-client-chug-events-creates-its-key"
+
+
+def events_key(kubectl):
+    """Each claim of the header's on the orchestrator's key, as a list of what
+    did not hold; empty when all of them did."""
+    rules = {
+        "name": message(EVENTS_POLICY, "request.namespace"),
+        "type": message(EVENTS_POLICY, "object.type"),
+        "data": message(EVENTS_POLICY, "object.data"),
+    }
+
+    def secret(type="Opaque", data=("key.json",), namespace="chug", **metadata):
+        return {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "type": type,
+            "metadata": {"namespace": namespace, **(metadata or {"name": "chug-events-key"})},
+            "data": {key: "e30=" for key in data},
+        }
+
+    checks = [
+        ("the job's Secret", secret(), None),
+        ("another name", secret(name="chug-server"), "name"),
+        ("a generated name", secret(generateName="chug-events-key"), "name"),
+        ("another namespace", secret(namespace="elsewhere"), "name"),
+        ("another type", secret(type="example.com/other"), "type"),
+        ("an account's token Secret",
+         secret(type="kubernetes.io/service-account-token", name="chug-events-key",
+                annotations={"kubernetes.io/service-account.name": "default"}), "type"),
+        ("another key", secret(data=("token",)), "data"),
+        ("a key more", secret(data=("key.json", "token")), "data"),
+        ("no key", secret(data=()), "data"),
+        ("an administrator's Secret", secret(name="chug-server", data=("server.json",)), None, "admin"),
+    ]
+
+    def tried(what, document, rule, user=EVENTS_ACCOUNT):
+        result = subprocess.run(
+            kubectl + [f"--as={user}", "create", "--dry-run=server", "-o", "name", "-f", "-"],
+            input=json.dumps(document),
+            capture_output=True,
+            text=True,
+        )
+        error = " ".join(result.stderr.split())
+        if rule is None:
+            return [] if result.returncode == 0 else [f"{what} is refused: {error}"]
+        if result.returncode == 0:
+            return [f"{what} is admitted"]
+        return [] if rules[rule] in error else [f"{what} is refused, but not by the rule `{rules[rule]}`: {error}"]
+
+    subprocess.run(kubectl + ["create", "namespace", "chug"], check=True, capture_output=True)
+    deadline = time.monotonic() + 60
+    while True:
+        wrong = [finding for check in checks for finding in tried(*check)]
+        if not wrong or time.monotonic() > deadline:
+            return wrong
+        time.sleep(2)
+
+
 def install_kinds_and_source(kubectl):
     """Tekton's and Flux's kinds, `Established`; then the namespaces, the
     account a run's pods name, and `fabric-azure` and `chug` holding a commit
@@ -735,6 +804,8 @@ try:
             refuse(f"chuggy-apply: {finding}")
         for finding in chug_runs(kubectl):
             refuse(f"the orchestrator's trigger: {finding}")
+        for finding in events_key(kubectl):
+            refuse(f"the orchestrator's key: {finding}")
 finally:
     # The server first: one whose etcd has gone waits on it and does not exit.
     for process in reversed(processes):

@@ -2,6 +2,8 @@
 
     declare-client.py <client definition> <Hydra admin URL>
 
+chug-events-key.py calls declare() with a definition it completes itself.
+
 The definition is the JSON body Hydra's admin API takes, with its `client_id`.
 It is PUT at <admin>/admin/clients/<client_id>, which replaces the client
 whole: a field the definition does not name goes back to Hydra's default. PUT
@@ -30,9 +32,7 @@ def call(method, url, body=None):
         return error.code, None
 
 
-def main(path, admin):
-    with open(path) as file:
-        declared = json.load(file)
+def declare(declared, admin):
     client = declared["client_id"]
     clients = f"{admin}/admin/clients"
     url = f"{clients}/{urllib.parse.quote(client, safe='')}"
@@ -53,6 +53,11 @@ def main(path, admin):
         return 1
     print(f"{client}: {done}")
     return 0
+
+
+def main(path, admin):
+    with open(path) as file:
+        return declare(json.load(file), admin)
 
 
 if __name__ == "__main__":
