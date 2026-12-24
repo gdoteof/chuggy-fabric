@@ -25,15 +25,19 @@
 # WHEN IT PLANS NOTHING, it hands back the one change `infra/azure`, Replace,
 # and a document saying why, where:
 #
-#   (a) any `terraform`, `provider`, `data`, `module`, `import` or `check`
-#       block, at any depth, differs from main's or is added or removed;
+#   (a) any `terraform`, `provider`, `data`, `ephemeral`, `action`,
+#       `action_trigger`, `module`, `import` or `check` block, at any depth,
+#       differs from main's or is added or removed, an `action` with no label,
+#       such as an alert's, aside;
 #   (b) a call of `file`, any `file*` function, `templatefile` or
 #       `nonsensitive` is written otherwise than one of main's;
 #   (c) the ticket's tree holds a file the directory leaves out, other than the
 #       lock and the backend file, whose copies are main's;
 #   (d) the plan holds an action set guard.py's `effect` cannot map, such as
 #       `forget`, an address longer than 512 code points or holding a control
-#       character, or more than 1,024 changes.
+#       character, more than 1,024 changes, or anything in
+#       `action_invocations`, `deferred_action_invocations` or
+#       `deferred_changes`.
 #
 # The comparison is textual, over tokens with comments dropped, and refuses
 # what it cannot read, a symbolic link among it: a false refusal only plans

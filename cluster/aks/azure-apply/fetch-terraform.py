@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put Terraform 1.9.8 at $TOOLS_DIR/terraform.
+"""Put Terraform 1.17.2 at $TOOLS_DIR/terraform.
 
     TOOLS_DIR=... python3 fetch-terraform.py
 
@@ -16,10 +16,10 @@ THE PINS' EVIDENCE. infra/azure/README.md ("Versions are exact") asks of a new
 Terraform binary a record outside HashiCorp's publishing path, with a time
 GitHub recorded before 2026-12-05. Each of these holds both hashes below:
 
-  - pull request 2867 of upciti/wakemeops, merged 2024-10-16,
+  - pull request 4588 of upciti/wakemeops, merged 2026-11-11,
     blueprints/devops/terraform/ops2deb.lock.yml;
-  - pull request 89 of theohbrothers/docker-terraform, merged 2024-10-17,
-    variants/1.9.8/Dockerfile.
+  - pull request 148 of theohbrothers/docker-terraform, merged 2026-11-12,
+    variants/1.17.2/Dockerfile.
 
 A new version moves under the same rule and stays inside infra/azure/versions.tf's
 `required_version`. tests/azure-apply-steps.py holds it there.
@@ -35,11 +35,11 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
-VERSION = "1.9.8"
+VERSION = "1.17.2"
 ADDRESS = "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_linux_{arch}.zip"
 PINS = {
-    "amd64": "186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8",
-    "arm64": "f85868798834558239f6148834884008f2722548f84034c9b0f62934b2d73ebb",
+    "amd64": "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b",
+    "arm64": "858e08c181a76b6b223e8c767a8e983922eebe2d062db949a2de66ce040c368c",
 }
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 
