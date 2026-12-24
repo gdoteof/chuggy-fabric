@@ -3681,8 +3681,11 @@ page.
 At `chug.chug.gy`, by the rules `chug-*`, every request must carry a Hydra access token or a Kratos
 session cookie, but these, which the door lets through asking no one: GET and
 HEAD of a file under `/files/`, PUT of one at `/files/<token>`, GET and HEAD of a
-tenant's `/v1/tenants/<tenant>/sign-in`, and GET and HEAD of the client,
-`/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`.
+tenant's `/v1/tenants/<tenant>/sign-in`, GET and HEAD of the client,
+`/client/chug.mjs`, `/client/chug.mjs.sha256` and `/client/install.sh`, and GET
+and HEAD of the two documents a cloud reads to trust a tenant's job identity
+tokens, `/job-identity/<tenant>/.well-known/openid-configuration` and
+`/job-identity/<tenant>/jwks`.
 
 The chug CLI signs in at Hydra as the public client `chug`, declared in
 `cluster/aks/ory/chug-client.json`, asking for the audience

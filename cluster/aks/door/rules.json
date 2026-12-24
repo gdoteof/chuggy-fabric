@@ -9,7 +9,7 @@
  },
  {
   "id": "chug-page",
-  "match": {"url": "http<s?>://chug.chug.gy/<((?!v1/tenants/|files/|client/(?:chug\\.mjs|chug\\.mjs\\.sha256|install\\.sh)$).*)>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
+  "match": {"url": "http<s?>://chug.chug.gy/<((?!v1/tenants/|files/|client/(?:chug\\.mjs|chug\\.mjs\\.sha256|install\\.sh)$|job-identity/[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}/(?:\\.well-known/openid-configuration|jwks)$).*)>", "methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
   "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
   "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
   "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://chug.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
@@ -39,6 +39,13 @@
  {
   "id": "chug-client",
   "match": {"url": "http<s?>://chug.chug.gy/client/<(chug\\.mjs|chug\\.mjs\\.sha256|install\\.sh)>", "methods": ["GET", "HEAD"]},
+  "authenticators": [{"handler": "noop"}],
+  "authorizer": {"handler": "allow"},
+  "mutators": [{"handler": "noop"}]
+ },
+ {
+  "id": "chug-job-identity",
+  "match": {"url": "http<s?>://chug.chug.gy/job-identity/<[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}/(?:\\.well-known/openid-configuration|jwks)>", "methods": ["GET", "HEAD"]},
   "authenticators": [{"handler": "noop"}],
   "authorizer": {"handler": "allow"},
   "mutators": [{"handler": "noop"}]
