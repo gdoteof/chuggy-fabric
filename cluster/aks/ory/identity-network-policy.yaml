@@ -1,17 +1,21 @@
-# Hydra's admin port, 4445, admits the identity service's pods
-# (../identity/identity.yaml), which put, create and delete each machine's
-# client there. The port authenticates nobody: what it admits may register any
-# client and accept any login, so exec in one of those pods, or a pod made in
-# `identity` with their label, may too.
+# Hydra's admin port, 4445, and Kratos's, 4434, admit the identity service's
+# pods (../identity/identity.yaml), which put, create and delete each machine's
+# client at the first and ask the second for people's addresses. Neither port
+# authenticates anybody: what they admit may register any client, accept any
+# login, make an identity or a session for anyone and read the GitHub tokens
+# Kratos keeps, so exec in one of those pods, or a pod made in `identity` with
+# their label, may too.
 #
-# A POLICY OF ITS OWN, because cluster/apps/ory-network-policy.yaml is gtr's as
-# well and gtr runs no identity service. The two add up: this one admits
-# nothing else, and that one goes on admitting `ory` and the chuggy API to this
-# port and anyone to 4444, where the service reads the public keys.
+# POLICIES OF THEIR OWN, because cluster/apps/ory-network-policy.yaml is gtr's
+# as well and gtr runs no identity service. They add up with it: these admit
+# nothing else, and that one goes on admitting to Hydra's port `ory` and the
+# chuggy API, to Kratos's `ory` and the access plane, and anyone to 4444, where
+# the service reads the public keys.
 #
-# HYDRA'S PODS ALONE ARE SELECTED: a pod a policy selects is closed to all that
-# no policy admits. tests/aks-identity.py holds this, and whom every admin port
-# in `ory` admits on AKS.
+# TWO, EACH SELECTING ONE SERVER'S PODS: a pod a policy selects is closed to
+# all that no policy admits, and one policy selecting both servers would admit
+# each port on both. tests/aks-identity.py holds this, and whom every admin
+# port in `ory` admits on AKS.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -31,3 +35,22 @@ spec:
             matchLabels: { app: identity }
       ports:
         - { protocol: TCP, port: 4445 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kratos-admin-admits-identity
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels: { app: kratos }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels: { app: identity }
+      ports:
+        - { protocol: TCP, port: 4434 }

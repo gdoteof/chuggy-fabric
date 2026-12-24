@@ -1495,7 +1495,7 @@ makes, runs a Flux of its own, and its entry point is `cluster/aks/`:
                                     that publishes its key; asked of every
                                     request at chug.chug.gy and
                                     identity.chug.gy, but a preflight
-                                    at the latter
+                                    of the latter's /v1
                                     ([The door](#the-door))
     cluster/aks/components/         what a directory gtr applies is rendered
                                     through to run here
@@ -3522,6 +3522,13 @@ email address (POST) and lists the open invitations (GET), and
 POST of its `/accept`, enters the tenant. It keeps each machine's OAuth client
 at Hydra.
 
+`/console` and what is under it is for its own console, pages for the
+deployment's operators, by an Ingress of its own, `identity-console`, through
+the door and not through `console-origin`, so no other origin reads them. The
+image named above has no such page, and a person signed in is answered its
+404. An image that has them is given Kratos's admin URL with it, as `kratos` in
+`config.json`, a key this one refuses to start on.
+
 It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
 `no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
 same send-only token.
@@ -3536,17 +3543,18 @@ stream. A stream ends when its token expires, and when its pod is stopped.
 The door's pods, Traefik's, and those of `chug-api` and `chug-effects` in
 `chug` are let in, on 8080, and a NetworkPolicy admits nothing else. What
 leaves `chug` is that namespace's own policy, in `cluster/aks/chug/chug.yaml`.
-The Ingress serves `/v1/tenants` and `/v1/invitations` alone, so `/v1/events`,
+The Ingresses serve `/v1/tenants`, `/v1/invitations` and `/console` alone, so `/v1/events`,
 `/check`, `/healthz` and `/readyz`, on the same port, are reached by no route.
 A policy admits to a port and not to a path, so the orchestrator's pods reach
 those others too; `/check` says whether a person may enter a tenant, and
 changes nothing.
 
 Out, it reaches the resolver, Postgres on 5432 and the relay on 465, both
-outside the cluster's pod and service ranges, and Hydra's pods, on 4444 for the
+outside the cluster's pod and service ranges, Hydra's pods, on 4444 for the
 keys the door's token is verified by and on 4445, the admin port, for the
-machines' clients, and nothing else. The admin port authenticates nobody, and
-admits these pods by a policy AKS alone has,
+machines' clients, and Kratos's, on 4434, its admin port, for people's
+addresses, and nothing else. Neither admin port authenticates anybody, and each
+admits these pods by a policy AKS alone has, both in
 `cluster/aks/ory/identity-network-policy.yaml`. Each process holds at most
 sixteen database connections, ten to answer by, two to carry out client work,
 two the streams read on, one the mail is sent by and one that listens, so a
@@ -3592,7 +3600,7 @@ Ory Oathkeeper v26.2.0 runs as the layer `door` (`cluster/aks/door/`) in
 front of https://chug.chug.gy and https://identity.chug.gy: two pods over two
 zones, read-only, with no API token, answering Traefik's forward-auth on its
 API port, 4456, alone. Traefik asks it of every request at those hosts, but a
-preflight at `identity.chug.gy`, by a Middleware `door` in each product's
+preflight of `/v1` at `identity.chug.gy`, by a Middleware `door` in each product's
 namespace. What it lets through at
 `chug.chug.gy` (`cluster/aks/chug/chug.yaml`) goes to
 [the orchestrator](#the-orchestrator-at-chugchuggy); what it lets through at
@@ -3600,8 +3608,9 @@ namespace. What it lets through at
 [the identity service](#the-identity-service). Nothing routes to the door
 itself, and nothing serves its proxy port.
 
-At `identity.chug.gy` seven rules let requests through, and every refusal is
-JSON. `identity-machines` takes GET and POST of
+At `identity.chug.gy` eight rules let requests through, and every refusal is
+JSON but one: `identity-console` sends a browser that is not signed in to sign
+in. `identity-machines` takes GET and POST of
 `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra access
 token for the door and never by a cookie. `identity-tenants` takes GET and
 POST of `/v1/tenants` itself, with that token or a Kratos session cookie, and
@@ -3615,22 +3624,27 @@ service's answer puts in the token: the service ends no other.
 `identity-invitation` takes GET of `/v1/invitations/<id>`, and
 `identity-invitation-accept` POST of `/v1/invitations/<id>/accept`, by a session
 cookie alone, and ask of no tenant, because the person invited is of none yet.
-An `<id>` is a UUID, in lower case.
+An `<id>` is a UUID, in lower case. `identity-console` takes GET, HEAD and POST
+of `/console` and what is below it, by a session cookie alone and never a
+machine's token, and asks of no tenant; a browser it sends to sign in is
+returned to https://identity.chug.gy/console, which Kratos allows.
 
-Those last two alone sign `verifiable_addresses`, the session's own
+`identity-invitation` and `identity-invitation-accept` alone sign `verifiable_addresses`, the session's own
 `identity.verifiable_addresses` as Kratos answers it, by which the identity
 service decides whether the person proved the address invited; it is `[]` where
 the session has none, which proves nothing. Hydra's token does not say which
 addresses were proved, so neither rule takes it, and nothing a client sends is
 in the claim.
 
-What every rule here but `identity-machines` asks names the product
+What every rule here but `identity-machines` and `identity-console` asks names the product
 `https://chug.chug.gy`, and the token each signs is for
 `https://identity.chug.gy` alone. The two answer different questions. The
 identity service uses the product only to refuse a request with a cookie, by a
 method other than GET, HEAD or OPTIONS, from any other origin, so it is the
-one origin whose page may act with a person's session: the console's, and no
-page is at `identity.chug.gy`. A POST with a session from any other origin, or
+one origin whose page may act with a person's session: the orchestrator's
+console's. `identity-console` names `https://identity.chug.gy`, its own pages'
+origin, so those pages alone may POST to it, and a page of
+`https://chug.chug.gy` may not. A POST with a session from any other origin, or
 from none, is 403 by each of those rules. The audience is who may take the token,
 which is the service the request goes to, so the orchestrator refuses it.
 
@@ -3641,9 +3655,9 @@ the path the service is sent, but for a slash at its end, which Oathkeeper
 drops and the service is sent: `/v1/tenants/` is let through as `/v1/tenants`
 is.
 
-The console, a page of `https://chug.chug.gy`, asks from the browser and reads
-those answers. The Middleware `console-origin`, before the door's in the Ingress's
-list, allows that origin alone, with credentials, by GET and POST and with the
+The orchestrator's console, a page of `https://chug.chug.gy`, asks from the
+browser and reads those answers, but `/console`'s. The Middleware
+`console-origin`, before the door's in the list of the Ingress of `/v1`, allows that origin alone, with credentials, by GET and POST and with the
 request header `Content-Type`, on every answer, a 401 and a 403 among them,
 and answers a preflight without asking the door. Any other origin's answer
 carries no `Access-Control-Allow-Origin`, so its browser keeps it from the
@@ -5051,7 +5065,7 @@ is the one whose rule fails as an outage rather than as a loop that stalls.
 
 **`chuggy-access-plane` is the one workload outside `ory` admitted to Kratos's
 admin port**, which authenticates nobody and makes an identity or a session for
-anyone. It finds or makes there the account an invitation names, and reads
+anyone, but for [the identity service](#the-identity-service) on AKS. It finds or makes there the account an invitation names, and reads
 there who the people on a list are. `cluster/apps/ory-network-policy.yaml`
 admits its pod to that port and to Keto's write port and not to Hydra's admin
 port, `chuggy-access-plane-egress` in `cluster/chuggy/chuggy-access-plane.yaml`

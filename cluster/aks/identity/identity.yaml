@@ -6,7 +6,8 @@
 # the caller may enter and by POST to create one; a tenant's /end, by which its
 # owner ends it, and its /invitations, by which its owner invites a person by
 # email address, lists the open invitations and cancels one; and
-# /v1/invitations/<id>, by which the person invited reads and accepts it. It
+# /v1/invitations/<id>, by which the person invited reads and accepts it; and
+# /console, its pages for the deployment's operators. It
 # keeps each machine's OAuth client at Hydra (../ory/), by the admin port,
 # which authenticates nobody, and verifies the door's token by the keys at the
 # public one.
@@ -53,9 +54,10 @@
 # operator reaches it through `kubectl exec` or `kubectl port-forward`, which
 # NetworkPolicy does not see. Out, the resolver, 5432 and 465 outside the
 # cluster's pod and service ranges (infra/azure/aks.tf), where the Azure server
-# and the relay are, and Hydra's pods on their public and admin ports, and
-# nothing else. ../ory/identity-network-policy.yaml admits these pods to the
-# admin port. tests/aks-identity.py holds this, and tests/aks-door.py the
+# and the relay are, Hydra's pods on their public and admin ports, and Kratos's
+# on their admin port, where the console asks for people's addresses, and
+# nothing else. ../ory/identity-network-policy.yaml admits these pods to both
+# admin ports. tests/aks-identity.py holds this, and tests/aks-door.py the
 # door's side.
 ---
 apiVersion: v1
@@ -216,8 +218,9 @@ spec:
 # Out: the resolver, and 5432 outside the cluster's pod and service ranges,
 # as ../chuggy-hosting/api.yaml's first two rules are; 465 outside them too,
 # for the relay the invitations are mailed through, which is all it calls on
-# the internet; and Hydra's pods, at their own ports, 4444 for the keys and
-# 4445 for the machines' clients. No 443.
+# the internet; Hydra's pods, at their own ports, 4444 for the keys and
+# 4445 for the machines' clients; and Kratos's, at 4434 alone, for people's
+# addresses. No 443.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -292,3 +295,11 @@ spec:
       ports:
         - { protocol: TCP, port: 4444 }
         - { protocol: TCP, port: 4445 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ory
+          podSelector:
+            matchLabels: { app: kratos }
+      ports:
+        - { protocol: TCP, port: 4434 }

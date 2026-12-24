@@ -16,8 +16,8 @@
 # ./chug-client.yaml, the chug CLI's client; ./chug-events-client.yaml, the
 # orchestrator's, and what writes its key into `chug`; ./courier.yaml, the
 # courier; ./disruption.yaml, the servers' disruption budgets;
-# ./identity-network-policy.yaml, Hydra's admin port admitting the identity
-# service; ./service-account.yaml, the account the rest run as;
+# ./identity-network-policy.yaml, Hydra's and Kratos's admin ports admitting
+# the identity service; ./service-account.yaml, the account the rest run as;
 # ./sign-in-limit.yaml and ./verification-limit.yaml, the rate limits;
 # ./test-people.yaml, the test people, and what writes their passwords into
 # `chug`; and

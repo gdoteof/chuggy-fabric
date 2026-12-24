@@ -1,5 +1,5 @@
 # The identity service at `identity.chug.gy`, through the door: Traefik puts
-# every request but a preflight to the door, Ory Oathkeeper (../door/door.yaml), whose
+# every request but a preflight of /v1 to the door, Ory Oathkeeper (../door/door.yaml), whose
 # rules let through a tenant's machines, by GET and POST, with a Hydra access
 # token for https://chug.chug.gy/door (`identity-machines`); /v1/tenants
 # itself, by GET and POST, with that token or Kratos's session cookie
@@ -8,10 +8,17 @@
 # of one, by POST alone, with either (`identity-invitations` and
 # `identity-invitation-cancel`); and /v1/invitations/<id>, by GET, and its
 # /accept, by POST, with the cookie alone (`identity-invitation` and
-# `identity-invitation-accept`). The door's refusal is what the client is
-# answered.
+# `identity-invitation-accept`); and /console and what is under it, by GET,
+# HEAD and POST, with the cookie alone (`identity-console`). The door's refusal
+# is what the client is answered.
 #
-# THE CONSOLE, A PAGE OF https://chug.chug.gy, ASKS AND READS THE ANSWERS from
+# TWO CONSOLES. The orchestrator's is a page of https://chug.chug.gy and calls
+# /v1 from there. This service's own, for the deployment's operators, is
+# /console here, and has an Ingress of its own, `identity-console`, through the
+# door and not through `console-origin`: no other origin reads its pages, and
+# the door refuses a POST to it from any origin but https://identity.chug.gy.
+#
+# THE ORCHESTRATOR'S CONSOLE, A PAGE OF https://chug.chug.gy, ASKS AND READS THE ANSWERS from
 # the browser, and by POST creates a tenant or ends one, and makes, cancels or
 # accepts an invitation: Kratos's cookie is chug.gy's, so the browser sends it
 # here, and gives the page an answer that names its origin and allows
@@ -22,13 +29,13 @@
 # a session, by the `product` each rule that takes a session names (README.md,
 # "The door").
 #
-# NOTHING OUTSIDE /v1/tenants AND /v1/invitations IS ROUTED. /check, which the
+# NOTHING OUTSIDE /v1/tenants, /v1/invitations AND /console IS ROUTED. /check, which the
 # door asks, /v1/events, which the orchestrator reads inside the cluster,
-# /healthz and /readyz are on the port this Ingress sends to, and Traefik
+# /healthz and /readyz are on the port these Ingresses send to, and Traefik
 # answers them 404.
 #
 # tests/aks-door.py holds that the door is asked and what another origin is
-# answered, and tests/aks-identity.py what the Ingress serves.
+# answered, and tests/aks-identity.py what the Ingresses serve.
 ---
 # One origin, whole: no wildcard and no pattern. Content-Type is the header a
 # POST of JSON is preflighted for. Any other origin is answered without
@@ -83,6 +90,28 @@ spec:
                 name: identity
                 port: { name: http }
           - path: /v1/invitations
+            pathType: Prefix
+            backend:
+              service:
+                name: identity
+                port: { name: http }
+---
+# The door alone, and not `console-origin`, which would let a script of
+# https://chug.chug.gy read these pages as the operator signed in.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: identity-console
+  namespace: identity
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: identity-door@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: identity.chug.gy
+      http:
+        paths:
+          - path: /console
             pathType: Prefix
             backend:
               service:

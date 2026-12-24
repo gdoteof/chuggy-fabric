@@ -35,7 +35,8 @@ and passes on the Authorization and Cookie the door answers with, and nothing
 more or less. An Ingress serves each host, and every one in any layer that
 does, by name, by wildcard or by naming no host, serves it alone and names
 that host's Middlewares alone: chug.chug.gy's `door`, and identity.chug.gy's
-`console-origin` and then its `door`; no other names either `door`, and no other kind of route, nor a chart's values, names the hosts. What
+`console-origin` and then its `door`, but at /console, which is served too,
+its `door` alone; no other names either `door`, and no other kind of route, nor a chart's values, names the hosts. What
 the Ingresses reach is tests/aks-chug.py's and tests/aks-identity.py's.
 
 THE CONSOLE'S ORIGIN. The Middleware `console-origin` in `identity` is
@@ -54,6 +55,10 @@ cookie nor origin does, but at an invitation; and of every spelling of a path
 with a session alone, the service is sent /v1/tenants, a tenant's
 /invitations and an invitation, by POST a tenant's /end, an invitation's
 /cancel and its /accept, or one of them with a slash at its end, and no other.
+At /console no answer names any origin, https://chug.chug.gy among them, and
+no preflight is allowed; a GET with a session, and a POST with one from
+https://identity.chug.gy alone, reach the service with the door's token and no
+cookie, and a browser that is not signed in is sent to sign in.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
 resolve `--config`, and its rules the same ConfigMap's file its
@@ -66,7 +71,8 @@ that resolves to Kratos's public Service in `ory`; `remote_json` asks one
 that resolves to the identity Service; each to the port its pods serve. The
 token's issuer is https://auth.chug.gy and it lives five minutes, signed
 with a key file that resolves to the Secret `door-keys`'s `jwks`. A sign-in
-the door starts returns to https://chug.chug.gy, and Kratos allows it.
+the door starts returns to https://chug.chug.gy, unless the rule says
+otherwise, and Kratos allows that and https://identity.chug.gy.
 
 THE RULES. For the orchestrator, `chug-tenant` and `chug-page` authenticate by
 `jwt` and then `cookie_session`, ask `remote_json` of the product
@@ -87,7 +93,11 @@ and POST, and `identity-invitation-cancel`, /<id>/cancel below it by POST.
 `remote_json`, the first of the product https://identity.chug.gy and the
 others of https://chug.chug.gy, the origin whose page may act with a session
 there; each signs with `id_token` for the audience https://identity.chug.gy
-alone and refuses in JSON alone. Those last two alone, of every rule, sign
+alone and refuses in JSON alone. `identity-console`, /console and what is
+below it by GET, HEAD and POST, authenticates by `cookie_session` alone, asks
+of the tenant "" and the product https://identity.chug.gy, signs for that
+audience alone, and sends a browser to sign in returning to
+https://identity.chug.gy/console. The invitation's two alone, of every rule, sign
 `verifiable_addresses`, the list Kratos holds of the session's person. RUN in
 Oathkeeper with stand-ins for Hydra's public keys, Kratos and the identity
 service at the configured addresses, through a proxy, with the configuration
@@ -125,7 +135,13 @@ and a template's; and [] where the list is empty, null or missing. No other
 token has that claim, and headers named like it or like X-Chuggy-Claims, and
 Hydra's token claiming it, alone or beside the session, put nothing into any.
 A query string changes nothing either asks or signs. A machine's /end is its
-tenant's machines' and takes no session. Any other path or method is 404
+tenant's machines' and takes no session. GET, HEAD and POST of /console and
+below it take a session, one beside Hydra's token too, ask of the tenant "" and
+the product https://identity.chug.gy and are given that audience's token; a
+POST from any other origin, https://chug.chug.gy among them, or from none, is
+403; and without a live session, Hydra's token alone among them, a browser is
+sent to sign in and back to https://identity.chug.gy/console, and anything else
+is 401 in JSON, neither asking the identity service. Any other path or method is 404
 asking no one, /check, /healthz, /readyz, a path with an encoded character and
 one a dot segment takes out of /machines among them. Oathkeeper resolves
 doubled slashes and dot segments, and drops a slash at the end, before it
@@ -224,6 +240,8 @@ NO_TENANT = '"tenant":"",'
 ANSWERED = '{{ .Header.Get "X-Chuggy-Claims" | trimPrefix "{" }}'
 ADDRESSES = '"verifiable_addresses":{{ .Extra.identity.verifiable_addresses | default list | toJson }},'
 INVITED = {INVITATION_RULE, ACCEPT_RULE}
+CONSOLE_RULE, CONSOLE = "identity-console", "/console"
+BELOW = "<(/[A-Za-z0-9._~-]+)*>"
 
 
 def exactly(path):
@@ -241,10 +259,18 @@ IDENTITY_RULES = {
     CANCEL_RULE: (exactly(f"{TENANTS}/{SLUG}/invitations/{UUID}/cancel"), ["POST"], ["jwt", "cookie_session"], PRODUCT, PATH_TENANT),
     INVITATION_RULE: (exactly(f"/v1/invitations/{UUID}"), ["GET"], ["cookie_session"], PRODUCT, NO_TENANT),
     ACCEPT_RULE: (exactly(f"/v1/invitations/{UUID}/accept"), ["POST"], ["cookie_session"], PRODUCT, NO_TENANT),
+    CONSOLE_RULE: (exactly(f"{CONSOLE}{BELOW}"), ["GET", "HEAD", "POST"], ["cookie_session"], IDENTITY_PRODUCT, NO_TENANT),
 }
 RULES = SIGNED | set(OPEN) | set(IDENTITY_RULES)
 SIGN_IN = "https://id.chug.gy/self-service/login/browser"
 RETURN_ELSEWHERE = f"{SIGN_IN}?return_to={urllib.parse.quote(OTHER_PRODUCT + '/', safe='')}"
+CONSOLE_SIGN_IN = f"{SIGN_IN}?return_to={urllib.parse.quote(IDENTITY_PRODUCT + CONSOLE, safe='')}"
+# How each of identity.chug.gy's rules refuses: in JSON, but the console's,
+# which sends a browser that is not signed in to sign in.
+IN_JSON = [{"handler": "json"}]
+TO_SIGN_IN = [{"handler": "redirect", "config": {
+    "to": CONSOLE_SIGN_IN, "when": [{"error": ["unauthorized"], "request": {"header": {"accept": ["text/html"]}}}],
+}}]
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
 PUBLIC_MEMBERS = {"kty", "kid", "use", "alg", "n", "e"}
 PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
@@ -289,10 +315,11 @@ ORIGIN_HEADERS = {
     "addVaryHeader": True,
 }
 # Each host behind the door: its Middleware, how an Ingress names that, and
-# all its own Ingress names, in order.
+# all an Ingress of its own names, in order, by the paths it serves: the
+# longest here that is the path or above it.
 BEHIND = {
-    HOST: (MIDDLEWARE, REFERENCE, REFERENCE),
-    IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE, f"{ORIGIN_REFERENCE},{IDENTITY_REFERENCE}"),
+    HOST: (MIDDLEWARE, REFERENCE, {"/": REFERENCE}),
+    IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE, {"/": f"{ORIGIN_REFERENCE},{IDENTITY_REFERENCE}", CONSOLE: IDENTITY_REFERENCE}),
 }
 ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
 
@@ -685,6 +712,11 @@ def check_route(view):
     return [f for host, behind in BEHIND.items() for f in route_of(view, host, *behind)]
 
 
+def group(path, named):
+    """The longest of `named`'s paths that is `path` or above it."""
+    return max((p for p in named if p == "/" or path == p or path.startswith(p + "/")), key=len)
+
+
 def route_of(view, wanted, middleware, reference, named):
     out = []
     middleware = view.one(*middleware)
@@ -694,21 +726,23 @@ def route_of(view, wanted, middleware, reference, named):
     api = dig(configuration(view)[0], "serve", "api", "port")
     if (service["metadata"]["namespace"], port) != (NAMESPACE, api):
         out.append(f"{name(middleware)} asks {name(service)} on {port}, not the door's API port {api}")
-    serving = 0
+    serving = set()
     for ingress in view.of("Ingress"):
         spec = ingress.get("spec") or {}
         hosts = [r.get("host") for r in spec.get("rules") or []] + ([None] if "defaultBackend" in spec else [])
         asked = dig(ingress, "metadata", "annotations", MIDDLEWARES)
         if any(covers(h, wanted) for h in hosts):
-            serving += 1
             if hosts != [wanted]:
                 out.append(f"{name(ingress)} serves {hosts}, and {wanted} is served alone")
-            if asked != named:
-                out.append(f"{name(ingress)} serves {wanted} through {asked}, not {named} alone")
+            for path in [p.get("path") or "/" for r in spec.get("rules") or [] for p in dig(r, "http", "paths") or [{}]] or ["/"]:
+                under = group(path, named)
+                serving.add(under)
+                if asked != named[under]:
+                    out.append(f"{name(ingress)} serves {wanted}{path} through {asked}, not {named[under]} alone")
         elif reference in str(asked) and not set(hosts) <= {h for h, (_, r, _) in BEHIND.items() if r == reference}:
             out.append(f"{name(ingress)} puts {hosts} to the door by {reference}, which is {wanted}'s alone")
-    if not serving:
-        out.append(f"no Ingress serves {wanted}")
+    for under in sorted(set(named) - serving):
+        out.append(f"no Ingress serves what is under {wanted}{under}")
     for document in view.everything:
         if (document.get("kind"), (document.get("metadata") or {}).get("namespace"), (document.get("metadata") or {}).get("name")) == ORIGIN_MIDDLEWARE:
             continue
@@ -789,8 +823,9 @@ def check_configuration(view):
     allowed = json.loads(kratos.get("SELFSERVICE_ALLOWED_RETURN_URLS") or "[]")
     if (to.scheme, to.netloc, to.path) != ("https", "id.chug.gy", "/self-service/login/browser") or back != PRODUCT + "/":
         out.append(f"a sign-in the door starts is {to.geturl()}, not id.chug.gy's back to {PRODUCT}/")
-    if PRODUCT not in allowed:
-        out.append(f"Kratos allows the return addresses {allowed}, not {PRODUCT}")
+    for product in (PRODUCT, IDENTITY_PRODUCT):
+        if product not in allowed:
+            out.append(f"Kratos allows the return addresses {allowed}, not {product}")
     return out
 
 
@@ -863,8 +898,9 @@ def identity_rule(rule, url):
     signs = f'{{"aud":["{IDENTITY_PRODUCT}"],{ADDRESSES if what in INVITED else ""}{ANSWERED}'
     if [m.get("handler") for m in mutators] != ["id_token"] or claims != signs:
         out.append(f"{what} signs by {mutators}, not a token for {IDENTITY_PRODUCT} alone of {signs}")
-    if rule.get("errors") != [{"handler": "json"}]:
-        out.append(f"{what} refuses by {rule.get('errors')}, not in JSON alone")
+    refuses = TO_SIGN_IN if what == CONSOLE_RULE else IN_JSON
+    if rule.get("errors") != refuses:
+        out.append(f"{what} refuses by {rule.get('errors')}, not by {refuses}")
     return out
 
 
@@ -1105,6 +1141,14 @@ def on_end(change):
     return on_rule(END_RULE, change)
 
 
+def on_console(change):
+    return on_rule(CONSOLE_RULE, change)
+
+
+def console_annotations(view):
+    return view.one("Ingress", "identity", "identity-console")["metadata"]["annotations"]
+
+
 def without(wanted):
     return lambda rules: rules.pop([r["id"] for r in rules].index(wanted))
 
@@ -1203,6 +1247,15 @@ CHECKS = [
      add_ingress("identity", IDENTITY_HOST, "identity")),
     ("the route", check_route, "identity.chug.gy served by no Ingress",
      lambda v: v.rendered["identity"].remove(v.one("Ingress", "identity", "identity"))),
+    ("the route", check_route, "/console served by no Ingress",
+     lambda v: v.rendered["identity"].remove(v.one("Ingress", "identity", "identity-console"))),
+    ("the route", check_route, "/console given the orchestrator's origin",
+     lambda v: console_annotations(v).update({MIDDLEWARES: f"{ORIGIN_REFERENCE},{IDENTITY_REFERENCE}"})),
+    ("the route", check_route, "/console not put to the door",
+     lambda v: console_annotations(v).pop(MIDDLEWARES)),
+    ("the route", check_route, "/console served beside /v1/tenants, through the orchestrator's origin",
+     lambda v: identity_ingress(v)["spec"]["rules"][0]["http"]["paths"].append(
+         v.one("Ingress", "identity", "identity-console")["spec"]["rules"][0]["http"]["paths"][0])),
     ("the route", check_route, "chug.chug.gy put to the door by identity's Middleware",
      lambda v: v.one("Ingress", "chug", "chug")["metadata"].update(annotations={MIDDLEWARES: IDENTITY_REFERENCE})),
     ("the route", check_route, "an IngressRoute for identity.chug.gy",
@@ -1246,7 +1299,9 @@ CHECKS = [
     ("the configuration", check_configuration, "a sign-in returning to next.chug.gy",
      edit_config(lambda c: c["errors"]["handlers"]["redirect"]["config"].update(to=RETURN_ELSEWHERE))),
     ("the configuration", check_configuration, "Kratos not allowing chug.chug.gy",
-     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", '["https://id.chug.gy", "https://app.chug.gy"]')),
+     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", json.dumps(["https://id.chug.gy", IDENTITY_PRODUCT]))),
+    ("the configuration", check_configuration, "Kratos not allowing identity.chug.gy",
+     lambda v: set_env(v.one("Deployment", "ory", "kratos"), "SELFSERVICE_ALLOWED_RETURN_URLS", json.dumps(["https://id.chug.gy", PRODUCT]))),
     ("the rules", check_rules, "chug-page let through by `allow`",
      edit_rules(lambda r: [x.update(authorizer={"handler": "allow"}) for x in r if x["id"] == "chug-page"])),
     ("the rules", check_rules, "another rule for chug.chug.gy",
@@ -1380,6 +1435,25 @@ CHECKS = [
       )),
     *(("the rules", check_rules, f"{rule} taking what is no UUID", edit_rules(on_rule(rule, retext("match", UUID, "<[^/]+>"))))
       for rule in (CANCEL_RULE, INVITATION_RULE, ACCEPT_RULE)),
+    ("the rules", check_rules, "no identity-console", edit_rules(without(CONSOLE_RULE))),
+    *(("the rules", check_rules, f"identity-console {how}", edit_rules(on_console(change))) for how, change in (
+        ("on any host", retext("match", IDENTITY_HOST, "<[^/]+>")),
+        ("on chug.chug.gy", retext("match", IDENTITY_HOST, HOST)),
+        ("matching what is beside it", retext("match", BELOW, "<.*>")),
+        ("not matching what is below it", retext("match", BELOW, "")),
+        ("answering PUT", added("match", "methods", "PUT")),
+        ("not answering POST", lambda x: x["match"]["methods"].remove("POST")),
+        ("by Hydra's token too", lambda x: x["authenticators"].insert(0, {"handler": "jwt"})),
+        ("by `noop`", lambda x: x["authenticators"].append({"handler": "noop"})),
+        ("let through by `allow`", lambda x: x.update(authorizer={"handler": "allow"})),
+        ("asking of chug.chug.gy", retext("authorizer", IDENTITY_PRODUCT, PRODUCT)),
+        ("asking of a tenant", retext("authorizer", NO_TENANT, '"tenant":"tenant-in",')),
+        ("signing for chug.chug.gy too", retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')),
+        ("sending a browser back to chug.chug.gy", lambda x: x["errors"][0]["config"].update(to=f"{SIGN_IN}?return_to={urllib.parse.quote(PRODUCT + '/', safe='')}")),
+        ("sending a browser wherever the configuration does", lambda x: x.update(errors=[{"handler": "redirect"}])),
+        ("sending what is no browser to sign in", lambda x: x["errors"][0]["config"]["when"][0].pop("request")),
+        ("refusing a browser in JSON", lambda x: x.update(errors=IN_JSON)),
+    )),
     ("the rules", check_rules, "identity-invitation-cancel answering GET", edit_rules(on_rule(CANCEL_RULE, added("match", "methods", "GET")))),
     ("the rules", check_rules, "identity-invitation answering POST", edit_rules(on_rule(INVITATION_RULE, added("match", "methods", "POST")))),
     ("the rules", check_rules, "identity-invitation-accept answering GET", edit_rules(on_rule(ACCEPT_RULE, added("match", "methods", "GET")))),
@@ -1943,6 +2017,9 @@ INVITATIONS, REFUSED_INVITATIONS = (f"/v1/tenants/{t}/invitations" for t in (ALL
 CANCEL, REFUSED_CANCEL = (f"{of}/{ID}/cancel" for of in (INVITATIONS, REFUSED_INVITATIONS))
 INVITATION = f"/v1/invitations/{ID}"
 ACCEPT = f"{INVITATION}/accept"
+# /console with a letter of its own encoded: no rule's, and Traefik decodes it
+# before the door.
+CONSOLE_ENCODED = "/c%6Fnsole"
 # What no rule at identity.chug.gy matches, by GET with a token it would take.
 UNMATCHED = [
     "/", "/check", "/healthz", "/readyz", "/v1/tenants/x", "/v1/tenantsx", "/v1/tenants;x", "/v1/tenants/x/people", "/v1/tenants/x/machinesx",
@@ -1963,6 +2040,9 @@ UNMATCHED = [
     "/v1/tenants/x/y/invitations", "/v1/tenants/a%2Fb/invitations", f"{INVITATIONS}%2F", f"{INVITATIONS}%2F{ID}/cancel", f"{INVITATIONS}/{ID}%2Fcancel",
     "/v1/invitations", "/v1/invitations/", "/v1/invitationsx", f"/v1/invitationsx/{ID}", "/v1/invitations/x", "/v1/invitations/x/accept", f"/v1/invitations//accept",
     f"{INVITATION}0", f"/v1/invitations/{ID.upper()}", f"/v1/invitations/{ID.replace('-', '')}", f"{INVITATION}/cancel", f"{INVITATION};x", f"{ACCEPT}/now", f"{ACCEPT}ed",
+    # Beside and about the console.
+    "/consolex", "/console;x", "/Console", "/x/console", "/console/../check", "/console/x/../../check", "/console/%2e%2e/check", "/console/..%2fcheck",
+    "/console%2Fx", "/console%2F", "/console/x%2Fy", "/console/%0a", CONSOLE_ENCODED, "/v1/console",
     f"{ACCEPT}/../decline", f"/x{INVITATION}", f"/v1/invitations%2F{ID}", f"{INVITATION}%2Faccept", f"{INVITATION}%0a", f"{INVITATION}%2F", f"/v1/invitations/{ID}%20",
 ]
 # Those that come to a tenant's machines are that path once resolved.
@@ -1995,6 +2075,41 @@ BY_SESSION = {
 # Those of them that take Hydra's token too, and those that do not.
 OWNERS = [("GET", INVITATIONS), ("POST", INVITATIONS), ("POST", CANCEL)]
 INVITEDS = [("GET", INVITATION), ("POST", ACCEPT)]
+
+# What the console's rule takes: /console, what is below it, and the spellings
+# that come to it.
+CONSOLE_PATHS = [*spelt(CONSOLE), f"{CONSOLE}/app.js", f"{CONSOLE}/tenants/{ID}/end", f"/v1/..{CONSOLE}/people"]
+
+
+def check_console(decide, bearer):
+    """/console's rule, run."""
+    out = []
+    own = {"Cookie": f"{SESSION}; other=1", "Origin": IDENTITY_PRODUCT}
+    beside_token = dict(own, **bearer)
+    for method, path, sent in [(m, p, s) for m in ("GET", "HEAD", "POST") for p in CONSOLE_PATHS for s in (own, beside_token)] + [
+        ("GET", p, {"Cookie": SESSION}) for p in CONSOLE_PATHS
+    ]:
+        for proto in ("http", "https"):
+            (status, headers), calls = decide(method, path, dict(sent, **FORGED), proto=proto)
+            expected = {"person": PERSON, "tenant": "", "product": IDENTITY_PRODUCT, "method": method, "origin": sent.get("Origin", ""), "cookie": True}
+            token, _, claims = claims_of(headers)
+            if status != 200 or asked_identity(calls) != [expected]:
+                out.append(f"{method} {path} with a session is {status} having asked {calls}, not 200 having asked the identity service {expected}")
+            elif not token or (claims.get("aud"), claims.get("sub"), claims.get("tenant")) != ([IDENTITY_PRODUCT], PERSON, "") or set(claims) != CLAIMED or not verifies(token, LAST):
+                out.append(f"{method} {path} with a session becomes {claims}, not the door's token for {IDENTITY_PRODUCT} alone, of {PERSON} in no tenant")
+    for origin in CONSOLE_OTHER_ORIGINS:
+        (status, headers), _ = decide("POST", CONSOLE, dict({} if origin is None else {"Origin": origin}, Cookie=SESSION, Accept="text/html"))
+        if status != 403 or "location" in headers or not headers.get("content-type", "").startswith("application/json"):
+            out.append(f"POST {CONSOLE} with a session from the origin {origin} is {status} {headers}, not 403 in JSON")
+    for what, sent in (("nothing", {}), ("Hydra's token", bearer), ("a session that has ended", {"Cookie": f"{SESSION_COOKIE}=dead"})):
+        for method, path in [(m, p) for m in ("GET", "HEAD", "POST") for p in (CONSOLE, f"{CONSOLE}/tenants")]:
+            for accept, wanted in (("text/html", 302), ("application/json", 401), (None, 401)):
+                (status, headers), calls = decide(method, path, dict(sent, **({"Accept": accept} if accept else {})))
+                answered = headers.get("location") == CONSOLE_SIGN_IN if wanted == 302 else (
+                    "location" not in headers and headers.get("content-type", "").startswith("application/json"))
+                if status != wanted or not answered or asked_identity(calls) or "authorization" in headers:
+                    out.append(f"{method} {path} carrying {what}, accepting {accept}, is {status} {headers}, not {wanted}, to {CONSOLE_SIGN_IN} or in JSON, not asking the identity service")
+    return out
 
 
 def check_identity(config, rules, label):
@@ -2079,6 +2194,8 @@ def check_identity(config, rules, label):
             if status != 403 or asked != [(origin or "", True)] or "location" in headers or "authorization" in headers:
                 out.append(f"POST {path} with a session from the origin {origin} is {status} {headers}, having asked the identity service {asked}, not 403")
 
+        out += check_console(decide, bearer)
+
         # The same person's token at chug.chug.gy, in the same process, is
         # that product's and not this one's.
         (_, headers), _ = decide("GET", MACHINES, bearer, host=HOST)
@@ -2140,8 +2257,9 @@ def check_identity(config, rules, label):
         unmatched += [(m, END, IDENTITY_HOST) for m in ("GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
         unmatched += [(m, INVITATIONS, IDENTITY_HOST) for m in ("PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
         unmatched += [(m, p, IDENTITY_HOST) for m in ("GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") for p in (CANCEL, ACCEPT)]
+        unmatched += [(m, p, IDENTITY_HOST) for m in ("PUT", "PATCH", "DELETE", "OPTIONS") for p in (CONSOLE, f"{CONSOLE}/x")]
         unmatched += [(m, INVITATION, IDENTITY_HOST) for m in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
-        unmatched += [(m, p, h) for m, p in (("GET", MACHINES), ("GET", TENANTS), ("POST", END), *OWNERS, *INVITEDS) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "app.chug.gy")]
+        unmatched += [(m, p, h) for m, p in (("GET", MACHINES), ("GET", TENANTS), ("GET", CONSOLE), ("POST", END), *OWNERS, *INVITEDS) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "app.chug.gy")]
         for method, path, host in unmatched:
             for sent in (bearer, {"Cookie": SESSION, "Origin": PRODUCT}):
                 (status, _), calls = decide(method, path, sent, host=host)
@@ -2173,33 +2291,33 @@ class Service(BaseHTTPRequestHandler):
 
 
 class Front:
-    """Traefik run on identity.chug.gy's Ingress as a view renders it: its
-    host and paths, and the Middlewares it names in the order it names them,
+    """Traefik run on identity.chug.gy's Ingresses as a view renders them: the
+    host and paths, and the Middlewares each names in the order it names them,
     the door's asked at `door_port` and the service's at `service_port`."""
 
     def __init__(self, view, door_port, service_port, label):
         directory = WORK / label
         directory.mkdir(parents=True, exist_ok=True)
-        ingress = view.one("Ingress", "identity", "identity")
-        (rule,) = ingress["spec"]["rules"]
         named = {f"{d['metadata']['namespace']}-{d['metadata']['name']}@kubernetescrd": d for d in view.of("Middleware")}
-        chain, middlewares = [], {}
-        for reference in dig(ingress, "metadata", "annotations", MIDDLEWARES).split(","):
-            spec = copy.deepcopy(named[reference]["spec"])
-            if "forwardAuth" in spec:
-                asked = urllib.parse.urlsplit(spec["forwardAuth"]["address"])
-                spec["forwardAuth"]["address"] = f"http://127.0.0.1:{door_port}{asked.path}"
-            chain.append(reference.split("@")[0])
-            middlewares[chain[-1]] = spec
+        routers, middlewares = {}, {}
+        for ingress in view.of("Ingress", "identity"):
+            (rule,) = ingress["spec"]["rules"]
+            chain = []
+            for reference in dig(ingress, "metadata", "annotations", MIDDLEWARES).split(","):
+                spec = copy.deepcopy(named[reference]["spec"])
+                if "forwardAuth" in spec:
+                    asked = urllib.parse.urlsplit(spec["forwardAuth"]["address"])
+                    spec["forwardAuth"]["address"] = f"http://127.0.0.1:{door_port}{asked.path}"
+                chain.append(reference.split("@")[0])
+                middlewares[chain[-1]] = spec
+            for path in rule["http"]["paths"]:
+                routers[f"identity{path['path'].replace('/', '-')}"] = {
+                    "rule": f"Host(`{rule['host']}`) && PathPrefix(`{path['path']}`)", "service": "identity", "middlewares": chain,
+                }
         self.port = free_port()
         (directory / "routes.yaml").write_text(yaml.safe_dump({"http": {
             "routers": {
-                **{
-                    f"identity{path['path'].replace('/', '-')}": {
-                        "rule": f"Host(`{rule['host']}`) && PathPrefix(`{path['path']}`)", "service": "identity", "middlewares": chain,
-                    }
-                    for path in rule["http"]["paths"]
-                },
+                **routers,
                 "ready": {"rule": "Host(`ready.invalid`)", "service": "ping@internal"},
             },
             "middlewares": middlewares,
@@ -2249,6 +2367,8 @@ OTHER_ORIGINS = (
     "https://evil.example", OTHER_PRODUCT, "https://app.chug.gy", IDENTITY_PRODUCT, "http://chug.chug.gy", f"{PRODUCT}:8443", f"{PRODUCT}.example.com",
     "https://xchug.chug.gy", "https://chugxchug.gy", "null", None,
 )
+# And at /console, whose own pages' origin is identity.chug.gy.
+CONSOLE_OTHER_ORIGINS = (PRODUCT, *(o for o in OTHER_ORIGINS if o != IDENTITY_PRODUCT))
 JSON_BODY = {"Content-Type": "application/json"}
 
 
@@ -2359,13 +2479,33 @@ def check_front(view, door_port, service_port, label):
         # an escape that needs none, and resolves an encoded dot segment,
         # before the door.
         spellings = dict.fromkeys(s for ps in BY_SESSION.values() for spelt_so in ps.values() for s in spelt_so)
-        for path in [*spellings, *UNMATCHED, MACHINES, f"{MACHINES}/a-1", *RESOLVED]:
+        for path in [*spellings, *(p for p in UNMATCHED if p != CONSOLE_ENCODED), MACHINES, f"{MACHINES}/a-1", *RESOLVED]:
             for method, taken in BY_SESSION.items():
                 status, _, _, received = ask(method, path, {"Cookie": SESSION, "Origin": PRODUCT})
                 sent = [p.split("?")[0] for _, p, _ in received]
                 due = any(path in spelt_so for spelt_so in taken.values())
                 if sent not in ([], *([p + slash] for p in taken for slash in ("", "/"))) or (due and not sent):
                     out.append(f"{method} {path} with a session is {status}, and the service is sent {received}")
+
+        # /console: its own pages' and no other origin's.
+        for method, path, origin in [(m, p, o) for m in ("GET", "HEAD", "POST") for p in (*CONSOLE_PATHS, CONSOLE_ENCODED) for o in (IDENTITY_PRODUCT, *CONSOLE_OTHER_ORIGINS)]:
+            sent = dict({} if origin is None else {"Origin": origin}, Cookie=SESSION)
+            status, answered, _, received = ask(method, path, sent)
+            let = method != "POST" or origin == IDENTITY_PRODUCT
+            reached = [(m, p == CONSOLE or p.startswith((f"{CONSOLE}/", f"{CONSOLE}?")), c, a) for m, p, c, a in signed(received)]
+            if status != (200 if let else 403) or reached != ([(method, True, False, [IDENTITY_PRODUCT])] if let else []):
+                out.append(f"{method} {path} with a session from the origin {origin} is {status} and reaches the service as {received}")
+            if ALLOW_ORIGIN in answered or ALLOW_CREDENTIALS in answered:
+                out.append(f"{method} {path} from the origin {origin} is {status} {answered}, which allows an origin")
+        for method in ("GET", "POST"):
+            status, answered, _, received = ask("OPTIONS", CONSOLE, dict(preflight(method), Origin=PRODUCT))
+            if status != 404 or ALLOW_ORIGIN in answered or received:
+                out.append(f"a preflight for {method} of {CONSOLE} from {PRODUCT} is {status} {answered}, not 404")
+        for what, sent in (("nothing", {}), ("Hydra's token", bearer)):
+            for accept, wanted in (("text/html", (302, CONSOLE_SIGN_IN)), ("application/json", (401, None))):
+                status, answered, _, received = ask("GET", CONSOLE, dict(sent, Accept=accept))
+                if (status, answered.get("location")) != wanted or received:
+                    out.append(f"GET {CONSOLE} carrying {what}, accepting {accept}, is {status} {answered}, not {wanted}")
     finally:
         running.close()
     return out
@@ -2537,6 +2677,27 @@ IDENTITY_RUN_BREAKAGES = [
     ("an invitation signed an address as it is written", f"GET {INVITATION} with a session whose addresses are quoted is 500", CONFIG,
      with_rules(on_rule(INVITATION_RULE, retext("mutators", "{{ .Extra.identity.verifiable_addresses | default list | toJson }}",
                                                  '[{{ range .Extra.identity.verifiable_addresses }}{"value":"{{ .value }}"}{{ end }}]')))),
+    ("no rule for the console", f"GET {CONSOLE} with a session is 404", CONFIG, with_rules(without(CONSOLE_RULE))),
+    ("the console by Hydra's token too", f"GET {CONSOLE} carrying Hydra's token, accepting application/json, is 200", CONFIG,
+     with_rules(on_console(lambda x: x["authenticators"].insert(0, {"handler": "jwt"})))),
+    ("the console asked of the product chug.chug.gy", (f"POST {CONSOLE} with a session is 403", f"POST {CONSOLE} with a session from the origin {PRODUCT} is 200"), CONFIG,
+     with_rules(on_console(retext("authorizer", IDENTITY_PRODUCT, PRODUCT)))),
+    ("the console not telling of a cookie", [f"POST {CONSOLE} with a session from the origin {o} is 200" for o in CONSOLE_OTHER_ORIGINS], CONFIG,
+     with_rules(on_console(retext("authorizer", '{{ ne (.MatchContext.Header.Get "Cookie") "" }}', "false")))),
+    ("the console signed for chug.chug.gy too", f"GET {CONSOLE} with a session becomes", CONFIG,
+     with_rules(on_console(retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')))),
+    ("the console's sign-in returning to chug.chug.gy", f"GET {CONSOLE} carrying nothing, accepting text/html, is 302", CONFIG,
+     with_rules(on_console(lambda x: x.update(errors=[{"handler": "redirect"}])))),
+    ("the console refusing a browser in JSON", f"GET {CONSOLE} carrying nothing, accepting text/html, is 401", CONFIG,
+     with_rules(on_console(lambda x: x.update(errors=IN_JSON)))),
+    ("the console sending what is no browser to sign in", f"GET {CONSOLE} carrying nothing, accepting application/json, is 302", CONFIG,
+     with_rules(on_console(lambda x: x["errors"][0]["config"]["when"][0].pop("request")))),
+    ("PUT of the console answered", f"PUT {IDENTITY_HOST}{CONSOLE} is", CONFIG,
+     with_rules(on_console(added("match", "methods", "PUT")))),
+    ("what is below the console not matched", f"GET {CONSOLE}/app.js with a session is 404", CONFIG,
+     with_rules(on_console(retext("match", BELOW, "")))),
+    ("any path beginning /console, an encoded character among them", (f"GET {IDENTITY_HOST}/consolex is 200", f"GET {IDENTITY_HOST}/console/..%2fcheck is 200"), CONFIG,
+     with_rules(on_console(retext("match", BELOW, "<.*>")))),
     ("/v1/tenants signed the addresses too", f"GET {TENANTS} with a session claims", CONFIG,
      with_rules(on_tenants(retext("mutators", ANSWERED, ADDRESSES + ANSWERED)))),
 ]
@@ -2581,6 +2742,12 @@ FRONT_BREAKAGES = [
      lambda v: origin_headers(v).pop("addVaryHeader")),
     ("no path for an invitation", (f"the console's GET of {INVITATION} with a session is 404", f"the console's POST of {ACCEPT} with a session is 404"),
      lambda v: identity_ingress(v)["spec"]["rules"][0]["http"]["paths"].pop()),
+    ("/console given the orchestrator's origin", (f"GET {CONSOLE} from the origin {PRODUCT} is 200", f"a preflight for GET of {CONSOLE} from {PRODUCT} is 200"),
+     lambda v: console_annotations(v).update({MIDDLEWARES: f"{ORIGIN_REFERENCE},{IDENTITY_REFERENCE}"})),
+    ("/console not put to the door", f"GET {CONSOLE} carrying nothing, accepting text/html, is 200",
+     lambda v: console_annotations(v).update({MIDDLEWARES: ORIGIN_REFERENCE})),
+    ("no path for /console", f"GET {CONSOLE} with a session from the origin {IDENTITY_PRODUCT} is 404",
+     lambda v: v.rendered["identity"].remove(v.one("Ingress", "identity", "identity-console"))),
 ]
 # The rules broken behind Middlewares as rendered.
 FRONT_RULE_BREAKAGES = [

@@ -98,5 +98,13 @@
   "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://identity.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
   "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
   "errors": [{"handler": "json"}]
+ },
+ {
+  "id": "identity-console",
+  "match": {"url": "http<s?>://identity.chug.gy/console<(/[A-Za-z0-9._~-]+)*>", "methods": ["GET", "HEAD", "POST"]},
+  "authenticators": [{"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://identity.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "redirect", "config": {"to": "https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fidentity.chug.gy%2Fconsole", "when": [{"error": ["unauthorized"], "request": {"header": {"accept": ["text/html"]}}}]}}]
  }
 ]

@@ -22,7 +22,9 @@
 # account or linked one, which `ory/kratos.yaml` describes. What holds it to
 # callers inside `ory` and to the access plane is the policy in
 # ory-network-policy.yaml, which also states the three ways past it and the one
-# road to these same tables it does not touch at all.
+# road to these same tables it does not touch at all. On AKS,
+# cluster/aks/ory/identity-network-policy.yaml admits the identity service's
+# pods as well.
 #
 # The migration initContainer and the DDL/DML role split are as ory-hydra.yaml
 # describes, and so is the config file: `ory/kratos.yaml`,
