@@ -89,7 +89,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f5fced41ec8bbd0e8dc9ffa174ce003f2db97e61@sha256:3bde0d4ad068016c5f03c61a78e55e71b7fd5c8a39b2f870a44b7e5810b9ecc8
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:66c3a2e3b88642909b48b9bc0205fc246dcbbeef@sha256:f7c54d8a309acd497ff71bebc86eede4df008a3921c3dbc4ded219d42d8b466a
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -106,7 +106,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f5fced41ec8bbd0e8dc9ffa174ce003f2db97e61@sha256:3bde0d4ad068016c5f03c61a78e55e71b7fd5c8a39b2f870a44b7e5810b9ecc8
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:66c3a2e3b88642909b48b9bc0205fc246dcbbeef@sha256:f7c54d8a309acd497ff71bebc86eede4df008a3921c3dbc4ded219d42d8b466a
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
