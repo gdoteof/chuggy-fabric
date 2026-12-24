@@ -3498,7 +3498,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:b7d59aef214268de471904e4d5f9daaa7aca03c8` by that tag and
+at `identity/server:3427a628bb399a6cb777707933ffa2d22529fcda` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
