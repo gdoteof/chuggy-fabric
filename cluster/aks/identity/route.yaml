@@ -3,22 +3,29 @@
 # rules let through a tenant's machines, by GET and POST, with a Hydra access
 # token for https://chug.chug.gy/door (`identity-machines`); /v1/tenants
 # itself, by GET and POST, with that token or Kratos's session cookie
-# (`identity-tenants`); and a tenant's /end, by POST alone, with either
-# (`identity-tenant-end`). The door's refusal is what the client is answered.
+# (`identity-tenants`); a tenant's /end, by POST alone, with either
+# (`identity-tenant-end`); its /invitations, by GET and POST, and the /cancel
+# of one, by POST alone, with either (`identity-invitations` and
+# `identity-invitation-cancel`); and /v1/invitations/<id>, by GET, and its
+# /accept, by POST, with the cookie alone (`identity-invitation` and
+# `identity-invitation-accept`). The door's refusal is what the client is
+# answered.
 #
 # THE CONSOLE, A PAGE OF https://chug.chug.gy, ASKS AND READS THE ANSWERS from
-# the browser, and by POST creates a tenant or ends one: Kratos's cookie is
-# chug.gy's, so the browser sends it here, and gives the page an answer that
-# names its origin and allows credentials. The Middleware `console-origin` puts that on
-# every answer, the door's refusals among them because it comes before the
-# door, and answers a preflight itself, asking neither the door nor the
-# service. That another origin's page reads nothing does not stop its POST:
-# the door refuses one with a session, by the `product` each rule that takes a
-# session names (README.md, "The door").
+# the browser, and by POST creates a tenant or ends one, and makes, cancels or
+# accepts an invitation: Kratos's cookie is chug.gy's, so the browser sends it
+# here, and gives the page an answer that names its origin and allows
+# credentials. The Middleware `console-origin` puts that on every answer, the
+# door's refusals among them because it comes before the door, and answers a
+# preflight itself, asking neither the door nor the service. That another
+# origin's page reads nothing does not stop its POST: the door refuses one with
+# a session, by the `product` each rule that takes a session names (README.md,
+# "The door").
 #
-# NOTHING OUTSIDE /v1/tenants IS ROUTED. /check, which the door asks,
-# /v1/events, which the orchestrator reads inside the cluster, /healthz and
-# /readyz are on the port this Ingress sends to, and Traefik answers them 404.
+# NOTHING OUTSIDE /v1/tenants AND /v1/invitations IS ROUTED. /check, which the
+# door asks, /v1/events, which the orchestrator reads inside the cluster,
+# /healthz and /readyz are on the port this Ingress sends to, and Traefik
+# answers them 404.
 #
 # tests/aks-door.py holds that the door is asked and what another origin is
 # answered, and tests/aks-identity.py what the Ingress serves.
@@ -70,6 +77,12 @@ spec:
       http:
         paths:
           - path: /v1/tenants
+            pathType: Prefix
+            backend:
+              service:
+                name: identity
+                port: { name: http }
+          - path: /v1/invitations
             pathType: Prefix
             backend:
               service:

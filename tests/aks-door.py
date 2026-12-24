@@ -50,9 +50,10 @@ and allow credentials; its preflight is answered by Traefik, for GET and POST
 and Content-Type alone, asking no one; any other origin, `null` and none are
 named by no Access-Control-Allow-Origin, and their POST with a session is 403
 and never reaches the service; a POST with Hydra's access token and neither
-cookie nor origin does; and of every spelling of a path with a session
-alone, the service is sent /v1/tenants, or by POST a tenant's /end, or either
-with a slash at its end, and no other.
+cookie nor origin does, but at an invitation; and of every spelling of a path
+with a session alone, the service is sent /v1/tenants, a tenant's
+/invitations and an invitation, by POST a tenant's /end, an invitation's
+/cancel and its /accept, or one of them with a slash at its end, and no other.
 
 THE CONFIGURATION is a generated ConfigMap's file, as the container's mounts
 resolve `--config`, and its rules the same ConfigMap's file its
@@ -67,59 +68,71 @@ token's issuer is https://auth.chug.gy and it lives five minutes, signed
 with a key file that resolves to the Secret `door-keys`'s `jwks`. A sign-in
 the door starts returns to https://chug.chug.gy, and Kratos allows it.
 
-THE RULES. For the orchestrator, `chug-tenant` and `chug-page`
-authenticate by `jwt` and then `cookie_session`, ask `remote_json` of the
-product https://chug.chug.gy, sign with `id_token` for that audience alone and
-send a browser to sign in returning to it; `chug-files`, `chug-file-upload`,
+THE RULES. For the orchestrator, `chug-tenant` and `chug-page` authenticate by
+`jwt` and then `cookie_session`, ask `remote_json` of the product
+https://chug.chug.gy, sign with `id_token` for that audience alone and send a
+browser to sign in returning to it; `chug-files`, `chug-file-upload`,
 `chug-sign-in` and `chug-client` are open: `noop`, `allow` and `noop`, by GET
 and HEAD alone but `chug-file-upload`, by PUT alone. Each is on chug.chug.gy
 alone and either scheme. On identity.chug.gy alone, `identity-machines`, by
 GET and POST alone, authenticates by `jwt` alone, and `identity-tenants`,
 /v1/tenants exactly and by GET and POST alone, and `identity-tenant-end`,
 /v1/tenants/<tenant>/end exactly and by POST alone, by `jwt` and then
-`cookie_session`, asking of the tenant "" and of the path's. Each asks
+`cookie_session`, asking of the tenant "" and of the path's. So, of the path's
+tenant, are `identity-invitations`, /v1/tenants/<tenant>/invitations by GET
+and POST, and `identity-invitation-cancel`, /<id>/cancel below it by POST.
+`identity-invitation`, /v1/invitations/<id> by GET, and
+`identity-invitation-accept`, /accept below it by POST, authenticate by
+`cookie_session` alone and ask of the tenant "". An id is a UUID. Each asks
 `remote_json`, the first of the product https://identity.chug.gy and the
 others of https://chug.chug.gy, the origin whose page may act with a session
-there; each signs with
-`id_token` for the audience https://identity.chug.gy alone and refuses in
-JSON alone. RUN in Oathkeeper with stand-ins for
-Hydra's public keys, Kratos and the identity service at the configured
-addresses, through a proxy, with the configuration as rendered but for the
-two files' paths and the two ports. At chug.chug.gy, every request but an
-open one asks Kratos by GET with the session cookie, or takes Hydra's access
-token for the door, and then asks the identity service, with the person,
-the tenant the URL names, the product, the method, the origin and whether a
-cookie came; a refusal there is 403; a browser without either is sent to
-sign in and anything else is 401; an ID token, an expired token, another
-audience's, another issuer's, another key's and the door's own token sent
-back are 401 asking no one but Hydra for its keys; an open one is let through asking no one;
-every other host is 404; a client's own X-Chuggy-Claims and a path climbing
-out of /files/ change nothing; and the token is RS256, signed by the set's
-last key, which the published set carries, for https://chug.chug.gy, from
-https://auth.chug.gy, for five minutes. At identity.chug.gy, a tenant's
-/machines and below it take Hydra's access token for the door, ask the
-identity service of the tenant the path names and are given a token for
-https://identity.chug.gy alone, another than chug.chug.gy's to the same
-person; a refusal there is 403; no token, a cookie alone, an ID token,
-another audience's and the door's own sent back are 401 in JSON, a browser's
-too, asking neither Kratos nor the identity service. GET and POST of /v1/tenants
-take that token or a session, ask the identity service of the tenant "" and
-are given a token for https://identity.chug.gy alone whose tenant is ""; a POST
-with a session from any origin but https://chug.chug.gy, or from none, is 403,
-by the service's own rule of origins, which its stand-in keeps; without
-either, with a session that has ended or with any of those other tokens it is
-401 in JSON, a browser's too, not asking the identity service. POST of a
-tenant's /end is the same, but asked of the tenant the path names, whose token
-it is given, and 403 where the service refuses it. A query string changes
-nothing either asks or signs. A machine's /end is its tenant's machines' and
-takes no session. Any other path or method is 404 asking no
-one, /check, /healthz, /readyz, a path with an
-encoded character and one a dot segment takes out of /machines among them.
-Oathkeeper resolves doubled slashes and dot segments, and drops a slash at
-the end, before it matches, so one that comes to a tenant's machines is that
-path, asked of that tenant, and one that comes to /v1/tenants or to a tenant's
-/end is that. Oathkeeper answers a request two rules match 500, so none let
-through here matches two.
+there; each signs with `id_token` for the audience https://identity.chug.gy
+alone and refuses in JSON alone. Those last two alone, of every rule, sign
+`verifiable_addresses`, the list Kratos holds of the session's person. RUN in
+Oathkeeper with stand-ins for Hydra's public keys, Kratos and the identity
+service at the configured addresses, through a proxy, with the configuration
+as rendered but for the two files' paths and the two ports. At chug.chug.gy,
+every request but an open one asks Kratos by GET with the session cookie, or
+takes Hydra's access token for the door, and then asks the identity service,
+with the person, the tenant the URL names, the product, the method, the origin
+and whether a cookie came; a refusal there is 403; a browser without either is
+sent to sign in and anything else is 401; an ID token, an expired token,
+another audience's, another issuer's, another key's and the door's own token
+sent back are 401 asking no one but Hydra for its keys; an open one is let
+through asking no one; every other host is 404; a client's own X-Chuggy-Claims
+and a path climbing out of /files/ change nothing; and the token is RS256,
+signed by the set's last key, which the published set carries, for
+https://chug.chug.gy, from https://auth.chug.gy, for five minutes. At
+identity.chug.gy, a tenant's /machines and below it take Hydra's access token
+for the door, ask the identity service of the tenant the path names and are
+given a token for https://identity.chug.gy alone, another than chug.chug.gy's
+to the same person; a refusal there is 403; no token, a cookie alone, an ID
+token, another audience's and the door's own sent back are 401 in JSON, a
+browser's too, asking neither Kratos nor the identity service. GET and POST of
+/v1/tenants take that token or a session, ask the identity service of the
+tenant "" and are given a token for https://identity.chug.gy alone whose
+tenant is ""; a POST with a session from any origin but https://chug.chug.gy,
+or from none, is 403, by the service's own rule of origins, which its stand-in
+keeps; without either, with a session that has ended or with any of those
+other tokens it is 401 in JSON, a browser's too, not asking the identity
+service. POST of a tenant's /end is the same, but asked of the tenant the path
+names, whose token it is given, and 403 where the service refuses it; so are
+GET and POST of its /invitations and POST of an invitation's /cancel. GET of
+an invitation and POST of its /accept are as /v1/tenants is, but Hydra's token
+is 401 there, and their token's `verifiable_addresses` is the session's list
+whole: with an address verified, one not, both, and one holding quotes, braces
+and a template's; and [] where the list is empty, null or missing. No other
+token has that claim, and headers named like it or like X-Chuggy-Claims, and
+Hydra's token claiming it, alone or beside the session, put nothing into any.
+A query string changes nothing either asks or signs. A machine's /end is its
+tenant's machines' and takes no session. Any other path or method is 404
+asking no one, /check, /healthz, /readyz, a path with an encoded character and
+one a dot segment takes out of /machines among them. Oathkeeper resolves
+doubled slashes and dot segments, and drops a slash at the end, before it
+matches, so one that comes to a tenant's machines is that path, asked of that
+tenant, and one that comes to /v1/tenants, to a tenant's /end or to an
+invitation is that. Oathkeeper answers a request two rules match 500, so none
+let through here matches two.
 
 THE KEY. The vault's `door-keys-jwks` is mapped whole into `door` alone, as
 `door-keys`, and into `ory` only as the input of `door-public-keys`'s
@@ -199,15 +212,35 @@ OPEN = {"chug-files": ["GET", "HEAD"], "chug-file-upload": ["PUT"], "chug-sign-i
 IDENTITY_PRODUCT, IDENTITY_HOST = "https://identity.chug.gy", "identity.chug.gy"
 IDENTITY_RULE, TENANTS_RULE, TENANTS = "identity-machines", "identity-tenants", "/v1/tenants"
 END_RULE = "identity-tenant-end"
+INVITATIONS_RULE, CANCEL_RULE = "identity-invitations", "identity-invitation-cancel"
+INVITATION_RULE, ACCEPT_RULE = "identity-invitation", "identity-invitation-accept"
+SLUG, UUID = "<[a-z0-9-]+>", "<[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}>"
 # What a rule asks of as the tenant when that is the one its path names.
 PATH_TENANT = '"tenant":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},'
+NO_TENANT = '"tenant":"",'
+# What a rule puts in its token beside the audience: what the identity service
+# answered, and before it, by the invited person's rules alone, the addresses
+# Kratos holds of the session's person.
+ANSWERED = '{{ .Header.Get "X-Chuggy-Claims" | trimPrefix "{" }}'
+ADDRESSES = '"verifiable_addresses":{{ .Extra.identity.verifiable_addresses | default list | toJson }},'
+INVITED = {INVITATION_RULE, ACCEPT_RULE}
+
+
+def exactly(path):
+    return re.compile(re.escape(f"http<s?>://{IDENTITY_HOST}{path}"))
+
+
 # identity.chug.gy's rules: the URLs each matches, its methods, its
 # authenticators, the product it asks of and, where it is held here and not
 # by the run alone, the tenant.
 IDENTITY_RULES = {
     IDENTITY_RULE: (re.compile(re.escape(f"http<s?>://{IDENTITY_HOST}{TENANTS}/") + ".+"), ["GET", "POST"], ["jwt"], IDENTITY_PRODUCT, None),
-    TENANTS_RULE: (re.compile(re.escape(f"http<s?>://{IDENTITY_HOST}{TENANTS}")), ["GET", "POST"], ["jwt", "cookie_session"], PRODUCT, '"tenant":"",'),
-    END_RULE: (re.compile(re.escape(f"http<s?>://{IDENTITY_HOST}{TENANTS}/<[a-z0-9-]+>/end")), ["POST"], ["jwt", "cookie_session"], PRODUCT, PATH_TENANT),
+    TENANTS_RULE: (exactly(TENANTS), ["GET", "POST"], ["jwt", "cookie_session"], PRODUCT, NO_TENANT),
+    END_RULE: (exactly(f"{TENANTS}/{SLUG}/end"), ["POST"], ["jwt", "cookie_session"], PRODUCT, PATH_TENANT),
+    INVITATIONS_RULE: (exactly(f"{TENANTS}/{SLUG}/invitations"), ["GET", "POST"], ["jwt", "cookie_session"], PRODUCT, PATH_TENANT),
+    CANCEL_RULE: (exactly(f"{TENANTS}/{SLUG}/invitations/{UUID}/cancel"), ["POST"], ["jwt", "cookie_session"], PRODUCT, PATH_TENANT),
+    INVITATION_RULE: (exactly(f"/v1/invitations/{UUID}"), ["GET"], ["cookie_session"], PRODUCT, NO_TENANT),
+    ACCEPT_RULE: (exactly(f"/v1/invitations/{UUID}/accept"), ["POST"], ["cookie_session"], PRODUCT, NO_TENANT),
 }
 RULES = SIGNED | set(OPEN) | set(IDENTITY_RULES)
 SIGN_IN = "https://id.chug.gy/self-service/login/browser"
@@ -769,6 +802,8 @@ def check_rules(view):
         out.append(f"the rules are {ids}, not {sorted(RULES)}")
     for rule in rules:
         url = dig(rule, "match", "url") or ""
+        if "verifiable_addresses" in json.dumps(rule.get("mutators")) and rule.get("id") not in INVITED:
+            out.append(f"rule {rule.get('id')} signs which addresses a person proved, which {sorted(INVITED)} do alone")
         if rule.get("id") in IDENTITY_RULES:
             out += identity_rule(rule, url)
             continue
@@ -825,8 +860,9 @@ def identity_rule(rule, url):
         out.append(f"{what} asks the identity service of {payload}, not of {asked_of}")
     mutators = rule.get("mutators") or []
     claims = str(dig(mutators[0], "config", "claims")) if mutators else ""
-    if [m.get("handler") for m in mutators] != ["id_token"] or not claims.startswith(f'{{"aud":["{IDENTITY_PRODUCT}"],'):
-        out.append(f"{what} signs by {mutators}, not a token for {IDENTITY_PRODUCT} alone")
+    signs = f'{{"aud":["{IDENTITY_PRODUCT}"],{ADDRESSES if what in INVITED else ""}{ANSWERED}'
+    if [m.get("handler") for m in mutators] != ["id_token"] or claims != signs:
+        out.append(f"{what} signs by {mutators}, not a token for {IDENTITY_PRODUCT} alone of {signs}")
     if rule.get("errors") != [{"handler": "json"}]:
         out.append(f"{what} refuses by {rule.get('errors')}, not in JSON alone")
     return out
@@ -1044,8 +1080,12 @@ def chug_annotations(view):
     return view.one("Ingress", "chug", "chug")["metadata"]["annotations"]
 
 
+def identity_ingress(view):
+    return view.one("Ingress", "identity", "identity")
+
+
 def identity_annotations(view):
-    return view.one("Ingress", "identity", "identity")["metadata"]["annotations"]
+    return identity_ingress(view)["metadata"]["annotations"]
 
 
 def on_rule(wanted, change):
@@ -1063,6 +1103,14 @@ def on_tenants(change):
 
 def on_end(change):
     return on_rule(END_RULE, change)
+
+
+def without(wanted):
+    return lambda rules: rules.pop([r["id"] for r in rules].index(wanted))
+
+
+def added(part, key, value):
+    return lambda rule: (rule[part][key] if key else rule[part]).append(value)
 
 
 def origin_headers(view):
@@ -1299,6 +1347,44 @@ CHECKS = [
      edit_rules(on_end(retext("mutators", IDENTITY_PRODUCT, PRODUCT)))),
     ("the rules", check_rules, "identity-tenant-end sending a browser to sign in",
      edit_rules(on_end(lambda x: x.update(errors=[{"handler": "redirect"}])))),
+    *(("the rules", check_rules, f"{rule} {how}", edit_rules(on_rule(rule, change)))
+      for rule in (INVITATIONS_RULE, CANCEL_RULE, INVITATION_RULE, ACCEPT_RULE)
+      for how, change in (
+          ("on any host", retext("match", IDENTITY_HOST, "<[^/]+>")),
+          ("on chug.chug.gy", retext("match", IDENTITY_HOST, HOST)),
+          ("matching what is below it", lambda x: x["match"].update(url=x["match"]["url"] + "<(/.*)?>")),
+          ("answering DELETE", added("match", "methods", "DELETE")),
+          ("by `noop`", added("authenticators", None, {"handler": "noop"})),
+          ("let through by `allow`", lambda x: x.update(authorizer={"handler": "allow"})),
+          ("asking of identity.chug.gy", retext("authorizer", PRODUCT, IDENTITY_PRODUCT)),
+          ("signing for chug.chug.gy too", retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')),
+          ("signing what a client's header says", retext("mutators", '.Header.Get "X-Chuggy-Claims"', '.MatchContext.Header.Get "X-Chuggy-Claims"')),
+          ("sending a browser to sign in", lambda x: x.update(errors=[{"handler": "redirect"}])),
+      )),
+    *(("the rules", check_rules, f"no {rule}", edit_rules(without(rule))) for rule in (INVITATIONS_RULE, CANCEL_RULE, INVITATION_RULE, ACCEPT_RULE)),
+    *(("the rules", check_rules, f"{rule} {how}", edit_rules(on_rule(rule, change)))
+      for rule in (INVITATIONS_RULE, CANCEL_RULE)
+      for how, change in (
+          ("by Hydra's token alone", lambda x: x["authenticators"].pop()),
+          ("by a session alone", lambda x: x["authenticators"].pop(0)),
+          ("asking of no tenant", retext("authorizer", PATH_TENANT, NO_TENANT)),
+          ("taking what is no slug", retext("match", SLUG, "<[^/]+>")),
+      )),
+    *(("the rules", check_rules, f"{rule} {how}", edit_rules(on_rule(rule, change)))
+      for rule in (INVITATION_RULE, ACCEPT_RULE)
+      for how, change in (
+          ("by Hydra's token too", lambda x: x["authenticators"].insert(0, {"handler": "jwt"})),
+          ("asking of a tenant", retext("authorizer", NO_TENANT, '"tenant":"tenant-in",')),
+          ("signing no addresses", retext("mutators", ADDRESSES, "")),
+          ("signing nothing where the session has none", retext("mutators", " | default list", "")),
+      )),
+    *(("the rules", check_rules, f"{rule} taking what is no UUID", edit_rules(on_rule(rule, retext("match", UUID, "<[^/]+>"))))
+      for rule in (CANCEL_RULE, INVITATION_RULE, ACCEPT_RULE)),
+    ("the rules", check_rules, "identity-invitation-cancel answering GET", edit_rules(on_rule(CANCEL_RULE, added("match", "methods", "GET")))),
+    ("the rules", check_rules, "identity-invitation answering POST", edit_rules(on_rule(INVITATION_RULE, added("match", "methods", "POST")))),
+    ("the rules", check_rules, "identity-invitation-accept answering GET", edit_rules(on_rule(ACCEPT_RULE, added("match", "methods", "GET")))),
+    *(("the rules", check_rules, f"{rule} signing the addresses", edit_rules(on_rule(rule, retext("mutators", ANSWERED, ADDRESSES + ANSWERED))))
+      for rule in sorted(SIGNED | set(IDENTITY_RULES) - INVITED)),
     ("the key", check_keys, "the template picking `d`",
      lambda v: public_template_text(v).update({PUBLIC_KEY: public_template_text(v)[PUBLIC_KEY].replace('"e")', '"e" "d")')})),
     ("the key", check_keys, "the private set mapped into ory",
@@ -1532,6 +1618,39 @@ hydra_server.shutdown()
 PERSON = "person-0000"
 ALLOWED_TENANT, REFUSED_TENANT = "tenant-in", "tenant-out"
 SESSION = f"{SESSION_COOKIE}=alive"
+
+
+def address(value, verified):
+    """One of an identity's `verifiable_addresses`, as Kratos v26.2.0 answers it."""
+    at = {"verified_at": "2026-01-02T03:04:05.678901Z"} if verified else {}
+    return {
+        "id": "5f0c1b7e-8a52-4a0e-9d0b-3c1d2e4f5a6b", "value": value, "verified": verified, "via": "email",
+        "status": "completed" if verified else "sent", **at, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T03:04:05Z",
+    }
+
+
+PROVEN = address("invited@example.com", True)
+# Every live session, by its cookie's value, and the list its identity has;
+# "missing" has none.
+SESSIONS = {
+    "alive": [PROVEN],
+    "unverified": [address("invited@example.com", False)],
+    "both": [address("other@example.com", False), PROVEN],
+    "empty": [],
+    "null": None,
+    "missing": ...,
+    "quoted": [address('"}],"tenant":"forged","x":[{"{{ .Subject }}\\<&é\n@example.com', True)],
+}
+# What a client sends in the hope of an address it has not proven, by headers
+# and in Hydra's token.
+FORGED_ADDRESSES = [address("forged@example.com", True)]
+FORGED = {
+    "X-Chuggy-Claims": json.dumps({"tenant": "forged", "verifiable_addresses": FORGED_ADDRESSES}),
+    **{h: json.dumps(FORGED_ADDRESSES) for h in ("verifiable_addresses", "Verifiable-Addresses", "X-Verifiable-Addresses")},
+}
+FORGED_CLAIMS = {"verifiable_addresses": FORGED_ADDRESSES, "identity": {"verifiable_addresses": FORGED_ADDRESSES}}
+# The claims of the door's tokens at identity.chug.gy, `verifiable_addresses` aside.
+CLAIMED = {"aud", "exp", "iat", "iss", "jti", "nbf", "sub", "tenant"}
 KRATOS_URL = dig(CONFIG, "authenticators", "cookie_session", "config", "check_session_url")
 HYDRA_KEYS_URL = dig(CONFIG, "authenticators", "jwt", "config", "jwks_urls")[0]
 # Hydra's access-token key, and one it does not publish. Hydra publishes the
@@ -1557,8 +1676,11 @@ class StandIns(BaseHTTPRequestHandler):
             published = [public(HYDRA_KEY)] + [public(k) for k in PRIVATE_SET["keys"]]
             return self.reply(200, {"keys": published})
         if self.path.split("?")[0] == KRATOS_URL:
-            if SESSION in re.split(r";\s*", self.headers.get("Cookie") or ""):
-                return self.reply(200, {"id": "session", "active": True, "identity": {"id": PERSON}})
+            for cookie in re.split(r";\s*", self.headers.get("Cookie") or ""):
+                key, _, value = cookie.partition("=")
+                if key == SESSION_COOKIE and value in SESSIONS:
+                    held = {} if SESSIONS[value] is ... else {"verifiable_addresses": SESSIONS[value]}
+                    return self.reply(200, {"id": "session", "active": True, "identity": {"id": PERSON, **held}})
             return self.reply(401, {"error": {"code": 401}})
         if self.path == IDENTITY_URL and self.command == "POST":
             asked = json.loads(body)
@@ -1698,7 +1820,7 @@ def check_door(config, rules, label):
                 out.append(f"the door signs with {head.get('kid')}, which the published set does not carry")
             elif (claims.get("iss"), claims.get("aud"), claims.get("sub"), claims.get("tenant"), claims.get("exp", 0) - claims.get("iat", 0)) != (
                 ISSUER, [PRODUCT], PERSON, ALLOWED_TENANT, 300,
-            ):
+            ) or "verifiable_addresses" in claims:
                 out.append(f"the door's token claims {claims}, not {ISSUER}'s for {PRODUCT}, {PERSON} in {ALLOWED_TENANT}, for five minutes")
 
         # A page, not a tenant's: the identity service asked all the same.
@@ -1816,6 +1938,11 @@ def check_door(config, rules, label):
 
 MACHINES = f"/v1/tenants/{ALLOWED_TENANT}/machines"
 END, REFUSED_END = (f"/v1/tenants/{t}/end" for t in (ALLOWED_TENANT, REFUSED_TENANT))
+ID = "0b9e7c52-3f1d-4a68-9c0e-5d2f7a81b364"
+INVITATIONS, REFUSED_INVITATIONS = (f"/v1/tenants/{t}/invitations" for t in (ALLOWED_TENANT, REFUSED_TENANT))
+CANCEL, REFUSED_CANCEL = (f"{of}/{ID}/cancel" for of in (INVITATIONS, REFUSED_INVITATIONS))
+INVITATION = f"/v1/invitations/{ID}"
+ACCEPT = f"{INVITATION}/accept"
 # What no rule at identity.chug.gy matches, by GET with a token it would take.
 UNMATCHED = [
     "/", "/check", "/healthz", "/readyz", "/v1/tenants/x", "/v1/tenantsx", "/v1/tenants;x", "/v1/tenants/x/people", "/v1/tenants/x/machinesx",
@@ -1830,6 +1957,13 @@ UNMATCHED = [
     # Below, beside and about a tenant's end.
     f"{END}/now", f"{END}ed", f"{END};x", f"{END}/../people", f"/x{END}", "/v1/tenants/end", "/v1/tenants//end", "/v1/tenants/x/y/end", "/v1/tenants/X/end",
     f"{END}%2F", f"{END}%2Fnow", f"/v1/tenants/{ALLOWED_TENANT}%2Fend", f"/v1/tenants/{ALLOWED_TENANT}/%65nd", "/v1/tenants/a%2Fb/end", "/v1/tenants/%2e/end",
+    # And its invitations, and an invitation.
+    f"{INVITATIONS}x", f"{INVITATIONS};x", f"{INVITATIONS}/{ID}", f"{INVITATIONS}/{ID}/accept", f"{INVITATIONS}/x/cancel", f"{INVITATIONS}/cancel",
+    f"{CANCEL}/now", f"{CANCEL}led", f"{INVITATIONS}/{ID.upper()}/cancel", f"{INVITATIONS}/{ID}0/cancel", "/v1/tenants/X/invitations", "/v1/tenants//invitations",
+    "/v1/tenants/x/y/invitations", "/v1/tenants/a%2Fb/invitations", f"{INVITATIONS}%2F", f"{INVITATIONS}%2F{ID}/cancel", f"{INVITATIONS}/{ID}%2Fcancel",
+    "/v1/invitations", "/v1/invitations/", "/v1/invitationsx", f"/v1/invitationsx/{ID}", "/v1/invitations/x", "/v1/invitations/x/accept", f"/v1/invitations//accept",
+    f"{INVITATION}0", f"/v1/invitations/{ID.upper()}", f"/v1/invitations/{ID.replace('-', '')}", f"{INVITATION}/cancel", f"{INVITATION};x", f"{ACCEPT}/now", f"{ACCEPT}ed",
+    f"{ACCEPT}/../decline", f"/x{INVITATION}", f"/v1/invitations%2F{ID}", f"{INVITATION}%2Faccept", f"{INVITATION}%0a", f"{INVITATION}%2F", f"/v1/invitations/{ID}%20",
 ]
 # Those that come to a tenant's machines are that path once resolved.
 RESOLVED = [f"/{MACHINES}", f"/v1//tenants/{ALLOWED_TENANT}//machines", f"/v1/tenants/x/../{ALLOWED_TENANT}/machines", f"/v1/tenants/{ALLOWED_TENANT}/people/../machines"]
@@ -1847,6 +1981,22 @@ END_RESOLVED = [
 ]
 
 
+def spelt(path):
+    """Spellings that come to `path` once resolved."""
+    return [path, f"{path}/", f"/{path}", path.replace("/", "//"), f"/x/..{path}", f"{path}/now/..", f"{path}?person=someone&tenant={REFUSED_TENANT}"]
+
+
+# All a session is let through to: by each method, each path and the spellings
+# that come to it.
+BY_SESSION = {
+    "GET": {TENANTS: TENANTS_RESOLVED, INVITATIONS: spelt(INVITATIONS), INVITATION: spelt(INVITATION)},
+    "POST": {TENANTS: TENANTS_RESOLVED, END: END_RESOLVED, INVITATIONS: spelt(INVITATIONS), CANCEL: spelt(CANCEL), ACCEPT: spelt(ACCEPT)},
+}
+# Those of them that take Hydra's token too, and those that do not.
+OWNERS = [("GET", INVITATIONS), ("POST", INVITATIONS), ("POST", CANCEL)]
+INVITEDS = [("GET", INVITATION), ("POST", ACCEPT)]
+
+
 def check_identity(config, rules, label):
     """identity.chug.gy's rules, run."""
     out = []
@@ -1859,7 +2009,7 @@ def check_identity(config, rules, label):
         return calls_during(lambda: running.decide(method, path, host=host, proto=proto, headers=headers))
 
     try:
-        bearer = {"Authorization": f"Bearer {access_token()}"}
+        bearer = {"Authorization": f"Bearer {access_token(**FORGED_CLAIMS)}"}
         door_token = None
 
         # Let through: the identity service asked of the path's tenant, and
@@ -1883,19 +2033,28 @@ def check_identity(config, rules, label):
 
         # A person's own tenants, and a new one: by Hydra's token or by a
         # session, from the console's page too, asked of no tenant and signed
-        # so; and a tenant's end, by either, asked of the path's tenant and
-        # signed so. A POST with a session is the console's alone.
+        # so; a tenant's end and its invitations, by either, asked of the
+        # path's tenant and signed so; and an invitation, by a session alone,
+        # asked of no tenant, signed with the addresses Kratos holds of it, and
+        # no other. A POST with a session is the console's alone.
         console = {"Cookie": f"{SESSION}; other=1", "Origin": PRODUCT}
         by_token, by_console = ("Hydra's token", bearer, False), ("a session from the console", console, True)
+        beside_token = ("the console's session beside Hydra's token", dict(console, **bearer), True)
+        holding = [
+            (f"a session whose addresses are {which}", {"Cookie": f"{SESSION_COOKIE}={which}", "Origin": PRODUCT}, True) for which in SESSIONS
+        ]
         for method, (what, sent, asks_kratos), paths, tenant in (
             *((m, by_token, TENANTS_RESOLVED, "") for m in ("GET", "POST")),
             ("GET", ("a session", {"Cookie": SESSION}, True), TENANTS_RESOLVED, ""),
             *((m, by_console, TENANTS_RESOLVED, "") for m in ("GET", "POST")),
             *(("POST", by, END_RESOLVED, ALLOWED_TENANT) for by in (by_token, by_console)),
+            *((m, by, BY_SESSION[m][p], ALLOWED_TENANT) for m, p in OWNERS for by in (by_token, by_console)),
+            *((m, by_console, BY_SESSION[m][p], "") for m, p in INVITEDS),
+            *((m, by, [p], "") for m, p in INVITEDS for by in (beside_token, *holding)),
         ):
             for path in paths:
                 for proto in ("http", "https"):
-                    (status, headers), calls = decide(method, path, dict(sent, **{"X-Chuggy-Claims": '{"tenant":"forged"}'}), proto=proto)
+                    (status, headers), calls = decide(method, path, dict(sent, **FORGED), proto=proto)
                     expected = {"person": PERSON, "tenant": tenant, "product": PRODUCT, "method": method, "origin": sent.get("Origin", ""), "cookie": asks_kratos}
                     kratos = [c["method"] for c in calls if c["url"].split("?")[0] == KRATOS_URL]
                     if status != 200 or asked_identity(calls) != [expected] or kratos != ["GET"] * asks_kratos:
@@ -1906,7 +2065,14 @@ def check_identity(config, rules, label):
                         "RS256", LAST["kid"], ISSUER, [IDENTITY_PRODUCT], PERSON, tenant,
                     ) or not verifies(token, LAST):
                         out.append(f"{method} {path} with {what} becomes {head} {claims}, not the door's token for {IDENTITY_PRODUCT} alone, of {PERSON} in the tenant {tenant!r}")
-        for path, origin in [(p, o) for p in (TENANTS, END) for o in OTHER_ORIGINS]:
+                        continue
+                    held = {}
+                    if INVITATION in paths or ACCEPT in paths:
+                        session = re.search(rf"{SESSION_COOKIE}=(\w+)", sent["Cookie"]).group(1)
+                        held = {"verifiable_addresses": [] if SESSIONS[session] in (None, ...) else SESSIONS[session]}
+                    if {k: v for k, v in claims.items() if k not in CLAIMED} != held:
+                        out.append(f"{method} {path} with {what} claims {claims}, beside {sorted(CLAIMED)} not {held} alone")
+        for path, origin in [(p, o) for p in BY_SESSION["POST"] for o in OTHER_ORIGINS]:
             from_there = {} if origin is None else {"Origin": origin}
             (status, headers), calls = decide("POST", path, dict(from_there, Cookie=SESSION, Accept="text/html"))
             asked = [(a.get("origin"), a.get("cookie")) for a in asked_identity(calls)]
@@ -1925,6 +2091,8 @@ def check_identity(config, rules, label):
             *((m, f"/v1/tenants/{REFUSED_TENANT}/machines", "Hydra's token", bearer) for m in ("GET", "POST")),
             ("POST", REFUSED_END, "Hydra's token", bearer),
             ("POST", REFUSED_END, "the console's session", console),
+            *((m, p, w, s) for m, p in (("GET", REFUSED_INVITATIONS), ("POST", REFUSED_INVITATIONS), ("POST", REFUSED_CANCEL))
+              for w, s in (("Hydra's token", bearer), ("the console's session", console))),
         ):
             (status, headers), calls = decide(method, path, dict(sent, Accept="text/html"))
             if status != 403 or [a.get("tenant") for a in asked_identity(calls)] != [REFUSED_TENANT] or "location" in headers:
@@ -1949,13 +2117,15 @@ def check_identity(config, rules, label):
             refused["the door's own, sent back"] = carrying(door_token)
         if chug_token:
             refused["the door's own for chug.chug.gy"] = carrying(chug_token)
-        # /v1/tenants and a tenant's end take a session, so there a dead one
-        # stands for it, and Kratos is asked of it.
+        # What takes a session is asked with a dead one in its place, of which
+        # Kratos is asked; and an invitation refuses Hydra's token too.
         dead = {"a session that has ended": {"Cookie": f"{SESSION_COOKIE}=dead", "Origin": PRODUCT}}
         by_session = {k: v for k, v in refused.items() if "Cookie" not in v} | dead
         for what, sent, method, path in [
             (w, s, m, p) for w, s in refused.items() for m, p in (("GET", MACHINES), ("POST", MACHINES), ("POST", f"{MACHINES}/a-1/end"))
-        ] + [(w, s, m, p) for w, s in by_session.items() for m, p in (("GET", TENANTS), ("POST", TENANTS), ("POST", END))]:
+        ] + [(w, s, m, p) for w, s in by_session.items() for m, ps in BY_SESSION.items() for p in ps] + [
+            ("Hydra's token", bearer, m, p) for m, p in INVITEDS
+        ]:
             for accept in ("text/html", "application/json"):
                 (status, headers), calls = decide(method, path, dict(sent, Accept=accept))
                 asked = [c for c in calls if c["url"] != HYDRA_KEYS_URL and not (what in dead and c["url"].split("?")[0] == KRATOS_URL)]
@@ -1968,7 +2138,10 @@ def check_identity(config, rules, label):
         unmatched += [(m, p, IDENTITY_HOST) for m in ("DELETE", "PATCH", "PUT", "HEAD", "OPTIONS") for p in (MACHINES, f"{MACHINES}/a-1")]
         unmatched += [(m, TENANTS, IDENTITY_HOST) for m in ("PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
         unmatched += [(m, END, IDENTITY_HOST) for m in ("GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
-        unmatched += [(m, p, h) for m, p in (("GET", MACHINES), ("GET", TENANTS), ("POST", END)) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "app.chug.gy")]
+        unmatched += [(m, INVITATIONS, IDENTITY_HOST) for m in ("PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
+        unmatched += [(m, p, IDENTITY_HOST) for m in ("GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") for p in (CANCEL, ACCEPT)]
+        unmatched += [(m, INVITATION, IDENTITY_HOST) for m in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")]
+        unmatched += [(m, p, h) for m, p in (("GET", MACHINES), ("GET", TENANTS), ("POST", END), *OWNERS, *INVITEDS) for h in ("identityxchug.gy", "xidentity.chug.gy", "identity.chug.gy.example.com", "app.chug.gy")]
         for method, path, host in unmatched:
             for sent in (bearer, {"Cookie": SESSION, "Origin": PRODUCT}):
                 (status, _), calls = decide(method, path, sent, host=host)
@@ -2001,7 +2174,7 @@ class Service(BaseHTTPRequestHandler):
 
 class Front:
     """Traefik run on identity.chug.gy's Ingress as a view renders it: its
-    host and path, and the Middlewares it names in the order it names them,
+    host and paths, and the Middlewares it names in the order it names them,
     the door's asked at `door_port` and the service's at `service_port`."""
 
     def __init__(self, view, door_port, service_port, label):
@@ -2009,7 +2182,6 @@ class Front:
         directory.mkdir(parents=True, exist_ok=True)
         ingress = view.one("Ingress", "identity", "identity")
         (rule,) = ingress["spec"]["rules"]
-        (path,) = rule["http"]["paths"]
         named = {f"{d['metadata']['namespace']}-{d['metadata']['name']}@kubernetescrd": d for d in view.of("Middleware")}
         chain, middlewares = [], {}
         for reference in dig(ingress, "metadata", "annotations", MIDDLEWARES).split(","):
@@ -2022,7 +2194,12 @@ class Front:
         self.port = free_port()
         (directory / "routes.yaml").write_text(yaml.safe_dump({"http": {
             "routers": {
-                "identity": {"rule": f"Host(`{rule['host']}`) && PathPrefix(`{path['path']}`)", "service": "identity", "middlewares": chain},
+                **{
+                    f"identity{path['path'].replace('/', '-')}": {
+                        "rule": f"Host(`{rule['host']}`) && PathPrefix(`{path['path']}`)", "service": "identity", "middlewares": chain,
+                    }
+                    for path in rule["http"]["paths"]
+                },
                 "ready": {"rule": "Host(`ready.invalid`)", "service": "ping@internal"},
             },
             "middlewares": middlewares,
@@ -2116,21 +2293,26 @@ def check_front(view, door_port, service_port, label):
         def signed(received):
             return [(m, p, "cookie" in h, (claims_of(h)[2] or {}).get("aud")) for m, p, h in received]
 
-        for method, path, body in (("GET", TENANTS, {}), ("POST", TENANTS, JSON_BODY), ("POST", END, JSON_BODY)):
+        for method, path in [(m, p) for m, ps in BY_SESSION.items() for p in ps]:
+            body = JSON_BODY if method == "POST" else {}
             status, answered, _, received = ask(method, path, dict(body, Cookie=SESSION, Origin=PRODUCT))
             if status != 200 or not readable(answered):
                 out.append(f"the console's {method} of {path} with a session is {status} {answered}, not 200 it may read")
             if signed(received) != [(method, path, False, [IDENTITY_PRODUCT])]:
                 out.append(f"the console's {method} of {path} with a session reaches the service as {received}, not with the door's token and no cookie")
+            elif (claims_of(received[0][2])[2]).get("verifiable_addresses") != ([PROVEN] if (method, path) in INVITEDS else None):
+                out.append(f"the console's {method} of {path} with a session tells the service its addresses are {claims_of(received[0][2])[2].get('verifiable_addresses')}")
         # The identity service never refuses the console's own origin at
         # /v1/tenants, so the 403 is a tenant's it refuses.
         bearer = {"Authorization": f"Bearer {access_token()}"}
         ended = {"Cookie": f"{SESSION_COOKIE}=dead"}
         for method, path, what, sent, wanted in (
-            *((m, p, w, s, 401) for m, p in (("GET", TENANTS), ("POST", TENANTS), ("POST", END)) for w, s in (("nothing", {}), ("an ended session", ended))),
+            *((m, p, w, s, 401) for m, ps in BY_SESSION.items() for p in ps for w, s in (("nothing", {}), ("an ended session", ended))),
             *((m, TENANTS, "a session", {"Cookie": SESSION}, 404) for m in ("PUT", "PATCH", "DELETE")),
             ("POST", f"/v1/tenants/{REFUSED_TENANT}/machines", "Hydra's token", bearer, 403),
-            ("POST", REFUSED_END, "a session", {"Cookie": SESSION}, 403),
+            *((m, p, "Hydra's token", bearer, 401) for m, p in INVITEDS),
+            *((m, p, "a session", {"Cookie": SESSION}, 403) for m, p in (
+                ("POST", REFUSED_END), ("GET", REFUSED_INVITATIONS), ("POST", REFUSED_INVITATIONS), ("POST", REFUSED_CANCEL))),
             *((m, END, "a session", {"Cookie": SESSION}, 404) for m in ("GET", "PUT", "PATCH", "DELETE")),
         ):
             status, answered, _, received = ask(method, path, dict(sent, Origin=PRODUCT))
@@ -2138,31 +2320,31 @@ def check_front(view, door_port, service_port, label):
                 out.append(f"the console's {method} of {path} carrying {what} is {status} {answered}, not {wanted} it may read")
 
         # The CLI's: no cookie and no origin.
-        for path in (TENANTS, END):
+        for path in (TENANTS, END, INVITATIONS, CANCEL):
             status, _, _, received = ask("POST", path, dict(JSON_BODY, **bearer))
             if status != 200 or signed(received) != [("POST", path, False, [IDENTITY_PRODUCT])]:
                 out.append(f"the CLI's POST of {path} is {status} and reaches the service as {received}, not with the door's token")
 
         # Its preflight: Traefik's own answer, for GET and POST and the one
         # header alone.
-        for method, header, wanted in (
+        for path, (method, header, wanted) in [(p, asking) for p in (TENANTS, INVITATIONS, CANCEL, INVITATION, ACCEPT) for asking in (
             ("GET", None, True), ("POST", "content-type", True),
             *((m, "content-type", False) for m in ("PUT", "PATCH", "DELETE")),
             *(("POST", h, False) for h in ("authorization", "x-other", "content-type,x-other")),
-        ):
-            status, answered, calls, received = ask("OPTIONS", TENANTS, dict(preflight(method, header), Origin=PRODUCT))
+        )]:
+            status, answered, calls, received = ask("OPTIONS", path, dict(preflight(method, header), Origin=PRODUCT))
             if status != 200 or permitted(answered, method, header) != wanted or calls or received:
-                out.append(f"the console's preflight for {method} with {header} is {status} {answered} having asked {calls} and {received}, not one that {'allows' if wanted else 'refuses'} it asking no one")
+                out.append(f"the console's preflight for {method} with {header} is {status} {answered} at {path} having asked {calls} and {received}, not one that {'allows' if wanted else 'refuses'} it asking no one")
 
         # Any other origin's page reads nothing, and its POST with a session
         # goes no further than the door.
         for origin in OTHER_ORIGINS:
             from_there = {} if origin is None else {"Origin": origin}
             for method, path, sent in (
-                ("GET", TENANTS, {"Cookie": SESSION}), ("GET", TENANTS, {}),
-                *(("POST", p, dict(JSON_BODY, Cookie=SESSION)) for p in (TENANTS, END)),
-                ("OPTIONS", TENANTS, preflight("GET")),
-                *(("OPTIONS", p, preflight("POST", "content-type")) for p in (TENANTS, END)),
+                *(("GET", p, {"Cookie": SESSION}) for p in BY_SESSION["GET"]), ("GET", TENANTS, {}),
+                *(("POST", p, dict(JSON_BODY, Cookie=SESSION)) for p in BY_SESSION["POST"]),
+                *(("OPTIONS", p, preflight("GET")) for p in BY_SESSION["GET"]),
+                *(("OPTIONS", p, preflight("POST", "content-type")) for p in BY_SESSION["POST"]),
             ):
                 status, answered, _, received = ask(method, path, dict(sent, **from_there))
                 if ALLOW_ORIGIN in answered:
@@ -2172,15 +2354,16 @@ def check_front(view, door_port, service_port, label):
                 if method != "OPTIONS" and "origin" not in answered.get("vary", "").lower():
                     out.append(f"{method} {path} from the origin {origin} is {status} {answered}, which does not vary by origin")
 
-        # With a session alone, the service is sent /v1/tenants, by POST a
-        # tenant's end, and no other path, however the path is spelt. Traefik decodes an escape that
-        # needs none, and resolves an encoded dot segment, before the door.
-        for path in TENANTS_RESOLVED + END_RESOLVED + UNMATCHED + [MACHINES, f"{MACHINES}/a-1"] + RESOLVED:
-            for method in ("GET", "POST"):
+        # With a session alone, the service is sent BY_SESSION's paths, each by
+        # its methods, and no other, however the path is spelt. Traefik decodes
+        # an escape that needs none, and resolves an encoded dot segment,
+        # before the door.
+        spellings = dict.fromkeys(s for ps in BY_SESSION.values() for spelt_so in ps.values() for s in spelt_so)
+        for path in [*spellings, *UNMATCHED, MACHINES, f"{MACHINES}/a-1", *RESOLVED]:
+            for method, taken in BY_SESSION.items():
                 status, _, _, received = ask(method, path, {"Cookie": SESSION, "Origin": PRODUCT})
                 sent = [p.split("?")[0] for _, p, _ in received]
-                taken = (TENANTS, END) if method == "POST" else (TENANTS,)
-                due = path in TENANTS_RESOLVED or (path in END_RESOLVED and method == "POST")
+                due = any(path in spelt_so for spelt_so in taken.values())
                 if sent not in ([], *([p + slash] for p in taken for slash in ("", "/"))) or (due and not sent):
                     out.append(f"{method} {path} with a session is {status}, and the service is sent {received}")
     finally:
@@ -2330,6 +2513,32 @@ IDENTITY_RUN_BREAKAGES = [
      with_rules(on_end(retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"')))),
     ("a browser at a tenant's end sent to sign in", f"POST {END} carrying nothing, accepting text/html, is 302", CONFIG,
      with_rules(on_end(lambda x: x.update(errors=[{"handler": "redirect"}])))),
+    *((f"no {rule}", f"{method} {path} with a session from the console is 404", CONFIG, with_rules(without(rule)))
+      for rule, method, path in ((INVITATIONS_RULE, "GET", INVITATIONS), (CANCEL_RULE, "POST", CANCEL), (INVITATION_RULE, "GET", INVITATION), (ACCEPT_RULE, "POST", ACCEPT))),
+    *((f"{rule} not telling of a cookie", [f"POST {path} with a session from the origin {o} is 200" for o in OTHER_ORIGINS], CONFIG,
+       with_rules(on_rule(rule, retext("authorizer", '{{ ne (.MatchContext.Header.Get "Cookie") "" }}', "false"))))
+      for rule, path in ((INVITATIONS_RULE, INVITATIONS), (CANCEL_RULE, CANCEL), (ACCEPT_RULE, ACCEPT))),
+    *((f"{rule} asked of no tenant", (f"POST {path} with Hydra's token is", f"POST {refused} with Hydra's token at a tenant the identity service refuses is 200"), CONFIG,
+       with_rules(on_rule(rule, retext("authorizer", PATH_TENANT, NO_TENANT))))
+      for rule, path, refused in ((INVITATIONS_RULE, INVITATIONS, REFUSED_INVITATIONS), (CANCEL_RULE, CANCEL, REFUSED_CANCEL))),
+    ("an invitation of any id", f"GET {IDENTITY_HOST}/v1/invitations/x is", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, retext("match", UUID, "<[^/]+>")))),
+    ("what is below an invitation, its acceptance matching two rules", f"POST {ACCEPT} with a session from the console is 500", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, lambda x: x["match"].update(url=x["match"]["url"] + "<(/.*)?>", methods=["GET", "POST"])))),
+    *((f"{rule} by Hydra's token too", (f"{method} {path} with the console's session beside Hydra's token is 200 having asked", f"{method} {path} carrying Hydra's token"), CONFIG,
+       with_rules(on_rule(rule, lambda x: x["authenticators"].insert(0, {"handler": "jwt"}))))
+      for rule, method, path in ((INVITATION_RULE, "GET", INVITATION), (ACCEPT_RULE, "POST", ACCEPT))),
+    ("an invitation signed no addresses", f"GET {INVITATION} with a session whose addresses are alive claims", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, retext("mutators", ADDRESSES, "")))),
+    ("an invitation signed the addresses a client's header names", f"GET {INVITATION} with a session whose addresses are unverified claims", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, retext("mutators", ".Extra.identity.verifiable_addresses | default list | toJson", '.MatchContext.Header.Get "X-Verifiable-Addresses"')))),
+    ("an invitation signed nothing where a session has no addresses", f"GET {INVITATION} with a session whose addresses are missing claims", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, retext("mutators", " | default list", "")))),
+    ("an invitation signed an address as it is written", f"GET {INVITATION} with a session whose addresses are quoted is 500", CONFIG,
+     with_rules(on_rule(INVITATION_RULE, retext("mutators", "{{ .Extra.identity.verifiable_addresses | default list | toJson }}",
+                                                 '[{{ range .Extra.identity.verifiable_addresses }}{"value":"{{ .value }}"}{{ end }}]')))),
+    ("/v1/tenants signed the addresses too", f"GET {TENANTS} with a session claims", CONFIG,
+     with_rules(on_tenants(retext("mutators", ANSWERED, ADDRESSES + ANSWERED)))),
 ]
 for breakage, wanted, config, rules in IDENTITY_RUN_BREAKAGES:
     found = check_identity(config, rules, "identity-" + re.sub(r"[^a-z]+", "-", breakage.lower()))
@@ -2370,6 +2579,8 @@ FRONT_BREAKAGES = [
      lambda v: origin_headers(v)["accessControlAllowHeaders"].extend(["Authorization", "X-Other"])),
     ("no Vary", "does not vary by origin",
      lambda v: origin_headers(v).pop("addVaryHeader")),
+    ("no path for an invitation", (f"the console's GET of {INVITATION} with a session is 404", f"the console's POST of {ACCEPT} with a session is 404"),
+     lambda v: identity_ingress(v)["spec"]["rules"][0]["http"]["paths"].pop()),
 ]
 # The rules broken behind Middlewares as rendered.
 FRONT_RULE_BREAKAGES = [
@@ -2395,6 +2606,10 @@ FRONT_RULE_BREAKAGES = [
      on_end(retext("mutators", f'"{IDENTITY_PRODUCT}"', f'"{IDENTITY_PRODUCT}","{PRODUCT}"'))),
     ("GET of a tenant's end answered", f"the console's GET of {END} carrying a session is 200",
      on_end(lambda x: x["match"]["methods"].append("GET"))),
+    ("an acceptance not telling of a cookie", [f"POST {ACCEPT} with a session from the origin {o} is 200" for o in OTHER_ORIGINS],
+     on_rule(ACCEPT_RULE, retext("authorizer", '{{ ne (.MatchContext.Header.Get "Cookie") "" }}', "false"))),
+    ("an acceptance signed no addresses", f"the console's POST of {ACCEPT} with a session tells the service its addresses are None",
+     on_rule(ACCEPT_RULE, retext("mutators", ADDRESSES, ""))),
 ]
 service_port = free_port()
 service_server = ThreadingHTTPServer(("127.0.0.1", service_port), Service)
