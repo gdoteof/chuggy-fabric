@@ -229,6 +229,18 @@ resource "azurerm_storage_account" "chug" {
   allow_nested_items_to_be_public = false
   public_network_access_enabled   = true
 
+  # A file deleted or overwritten, and a container deleted, can be brought
+  # back for this many days. It covers a mistake, not the loss of the account.
+  blob_properties {
+    delete_retention_policy {
+      days = 30
+    }
+
+    container_delete_retention_policy {
+      days = 30
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }
@@ -242,7 +254,8 @@ resource "azurerm_storage_container" "chug_files" {
 
 # How long an agent's session is kept after it was last written. The server
 # keeps sessions beside the files, under the prefix sessions/, and deletes
-# none itself.
+# none itself. A deleted session can still be brought back for the account's
+# 30 days of soft delete, and is gone after them.
 locals {
   chug_session_days = 14
 }
