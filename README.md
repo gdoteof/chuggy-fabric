@@ -3498,7 +3498,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:fb06d6b92858c6d12efb86e41835b3d1e854c542` by that tag and
+at `identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3531,6 +3531,15 @@ the addresses the service reads from Kratos's admin API, at `kratos.adminUrl` in
 them `Cache-Control: no-store, no-transform`: without `no-transform`, Cloudflare,
 in front, replaces each address in the HTML with `[email protected]` and adds
 scripts the pages' Content-Security-Policy refuses.
+
+The console acts, by forms, each a POST under `/console`. An operator creates a
+tenant, ends one and reinstates it, gives an owner to a live tenant that has
+none, sets who can create a tenant, and adds and removes operators. In a tenant
+the operator owns, they also admit a person, make and remove owners, and end a
+machine. The service answers 403 to a POST that does not say it came from the
+console: `Sec-Fetch-Site` must be `same-origin` or, where that header is not
+sent, `Origin` must name the service's own host. It checks this itself, beside
+the door's check of the origin.
 
 It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
 `no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
