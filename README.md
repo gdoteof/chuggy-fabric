@@ -1857,7 +1857,8 @@ Secret's contents with `jwks.json`, each key's `kty`, `kid`, `use`, `alg`,
 A value loaded into the vault reaches its Secret within the hour, an
 ExternalSecret's default refresh.
 `tests/aks-secrets.py` holds this table to the ClusterExternalSecrets, and every
-Secret a workload under `cluster/aks/` reads to one of them.
+Secret a workload under `cluster/aks/` reads to one of them, to a token the
+minter writes, or to `chug-events-key`, which a job in the cluster makes.
 
 ### Who reads Secrets
 

@@ -9,9 +9,10 @@ Each `secretName`, `secretKeyRef`, `secretRef` and projected `secret` in what
 the layers render names a Secret, and each key it names, that a
 ClusterExternalSecret or ExternalSecret of the `secrets` layer writes into that
 namespace, or one of the tokens the minter's tokens.json, as the
-`github-app-token-minter` layer renders it, mints into that namespace, which
-the vault does not carry. A Secret written under another name, into another
-namespace or without the key is a pod that never starts.
+`github-app-token-minter` layer renders it, mints into that namespace, or the
+one in MADE, which a job in the cluster makes; the vault carries neither. A
+Secret written under another name, into another namespace or without the key is
+a pod that never starts.
 
 THE MAPPING IS THE ONE gtr's WORKLOADS READ. Every Secret it writes is read in
 that namespace by something gtr's Flux or an AKS layer applies, the
@@ -151,6 +152,11 @@ DERIVED = {
     ("chug-server", "api.json"): '{{ set (index . "config" | mustFromJson) "effects" false | toJson }}',
     ("chug-server", "effects.json"): '{{ omit (index . "config" | mustFromJson) "effects" | toJson }}',
 }
+# Made in the cluster by a job, by namespace and Secret, with the key it writes:
+# the orchestrator's for the identity service's events, which
+# cluster/aks/ory/chug-events-key.py makes and tests/aks-hydra-events-client.py
+# holds to this name and key.
+MADE = {("chug", "chug-events-key"): {"key.json"}}
 WHOLE = "*"
 
 failures = []
@@ -496,6 +502,8 @@ for (namespace, secret) in written:
         refuse(f"{secret}, the admit App's private key, is written into {namespace}, and only the minter reads it")
     if (namespace, secret) in MINTED:
         refuse(f"{namespace}/{secret} is written from the Key Vault, and the minter writes it")
+    if (namespace, secret) in MADE:
+        refuse(f"{namespace}/{secret} is written from the Key Vault, and a job in the cluster makes it")
 
 # --- what the AKS layers' workloads read ------------------------------------
 
@@ -520,6 +528,10 @@ for (namespace, secret), keys in sorted(aks.items(), key=str):
     if (namespace, secret) in MINTED:
         for key in sorted(keys - {WHOLE} - MINTED[(namespace, secret)]):
             refuse(f"a workload in {namespace} reads {secret}/{key}, and the minter writes `token` alone")
+        continue
+    if (namespace, secret) in MADE:
+        for key in sorted(keys - {WHOLE} - MADE[(namespace, secret)]):
+            refuse(f"a workload in {namespace} reads {secret}/{key}, which the job that makes it does not write")
         continue
     if (namespace, secret) not in written:
         refuse(f"a workload in {namespace} reads the Secret {secret}, which no ExternalSecret writes there")
