@@ -3429,7 +3429,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483` by that tag and
+at `identity/server:f5fced41ec8bbd0e8dc9ffa174ce003f2db97e61` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3443,8 +3443,8 @@ Vault](#secrets-from-the-key-vault)).
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
 lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
 a tenant's machines, which it adds, lists, rekeys and ends, and `/v1/tenants`,
-the tenants the caller may enter, which an image without that route answers
-404. It keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
+the tenants the caller may enter. It keeps each machine's OAuth client at
+Hydra. The door's pods and Traefik's are
 let in, on 8080, and a NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
 `/check`, `/healthz` and `/readyz`, on the same port, are reached by no
 route. Out, it reaches the resolver, Postgres on 5432 outside the cluster's

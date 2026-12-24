@@ -3,9 +3,9 @@
 # of each request it lets through, and Traefik sends the service those the
 # door lets through at https://identity.chug.gy (./route.yaml): a tenant's
 # machines, which it adds, lists, rekeys and ends, and /v1/tenants, the tenants
-# the caller may enter, which an image without that route answers 404. It keeps
-# each machine's OAuth client at Hydra (../ory/), by the admin port, which
-# authenticates nobody, and verifies the door's token by the keys at the public one.
+# the caller may enter. It keeps each machine's OAuth client at Hydra (../ory/),
+# by the admin port, which authenticates nobody, and verifies the door's token
+# by the keys at the public one.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
@@ -89,7 +89,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483@sha256:b02d01190fbb5481f57c2f2c39cc01dd0120f669483a303843e7d72dac7a2f87
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f5fced41ec8bbd0e8dc9ffa174ce003f2db97e61@sha256:3bde0d4ad068016c5f03c61a78e55e71b7fd5c8a39b2f870a44b7e5810b9ecc8
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -106,7 +106,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f83ed95f6e597f565d1040ca094a6a41b620c483@sha256:b02d01190fbb5481f57c2f2c39cc01dd0120f669483a303843e7d72dac7a2f87
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:f5fced41ec8bbd0e8dc9ffa174ce003f2db97e61@sha256:3bde0d4ad068016c5f03c61a78e55e71b7fd5c8a39b2f870a44b7e5810b9ecc8
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
