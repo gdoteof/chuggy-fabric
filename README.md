@@ -1693,6 +1693,7 @@ secret is named `<Secret>-<key>`, lower case, `_` as `-`:
 | `chuggy-hosting-api-password` | `chuggy-hosting`, `postgres-setup` | `chuggy-hosting-api` | `password` |
 | `identity-owner-password` | `identity`, `postgres-setup` | `identity-owner` | `password` |
 | `identity-app-password` | `identity`, `postgres-setup` | `identity-app` | `password` |
+| `kratos-courier-smtp-token` | `identity` | `kratos-courier` | `smtp-token` |
 | `door-keys-jwks` | `door` | `door-keys` | `jwks` |
 | `door-keys-jwks` | `ory` | `door-public-keys` | `jwks.json` |
 
@@ -1713,7 +1714,9 @@ composes from the two passwords and `POSTGRES_HOST`, so a password is loaded
 once. `kratos-courier-smtp-token` is not gtr's, which runs no courier: it is
 the password of Cloudflare's relay, from which `kratos`'s ExternalSecret
 composes `courier-smtp-connection-uri`, the one value Kratos's courier reads
-and its servers do not. `kratos-google-client-secret` is not gtr's either,
+and its servers do not; `identity` receives the same token as the Secret
+`kratos-courier`, by which [the identity service](#the-identity-service) mails
+invitations. `kratos-google-client-secret` is not gtr's either,
 which does not offer Google: Kratos's servers read it and its courier does not.
 The six passwords also land in `postgres-setup`,
 without the DSNs, for the Job that gives them to the roles. `postgres-admin-password` is
@@ -2102,7 +2105,8 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   Kratos's courier, which gtr does not run, is one Deployment of one replica,
   replaced by Recreate, that sends the verification codes Kratos queues
   through the company Cloudflare account's relay as `no-reply@mail.chug.gy`;
-  it alone holds the relay's token.
+  of Ory's pods it alone holds the relay's token, which [the identity
+  service](#the-identity-service) mails invitations by too.
   Traefik limits `id.chug.gy/self-service/verification` to ten requests an
   hour, and `/self-service/login` and `/self-service/registration` to sixty
   each, from each address Cloudflare names in `Cf-Connecting-Ip`, counted by
@@ -3457,7 +3461,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea` by that tag and
+at `identity/server:b7d59aef214268de471904e4d5f9daaa7aca03c8` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3465,15 +3469,25 @@ makes as SpiceDB's is made, without the read-only pair: `identity_owner`
 owns it, and each pod's init container runs `migrate` as that role;
 `identity_app_login` may read and write rows and make nothing, and the
 server runs `serve` as it. Each reads its own role's URL, and the serving
-container mounts nothing of the owner's ([Secrets from the Key
+container mounts nothing of the owner's. The serving container alone mounts
+the relay's token, from the Secret `kratos-courier` ([Secrets from the Key
 Vault](#secrets-from-the-key-vault)).
 
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
 lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
 a tenant's machines, which it adds, lists, rekeys and ends; `/v1/tenants`,
-by GET for the tenants the caller may enter and by POST to create one; and
-`/v1/tenants/<tenant>/end`, by POST, by which a tenant's owner ends it. It
-keeps each machine's OAuth client at Hydra.
+by GET for the tenants the caller may enter and by POST to create one;
+`/v1/tenants/<tenant>/end`, by POST, by which a tenant's owner ends it;
+`/v1/tenants/<tenant>/invitations`, by which its owner invites a person by
+email address (POST) and lists the open invitations (GET), and
+`/v1/tenants/<tenant>/invitations/<id>/cancel`, by POST; and
+`/v1/invitations/<id>`, by which the person invited reads one (GET) and, by
+POST of its `/accept`, enters the tenant. It keeps each machine's OAuth client
+at Hydra.
+
+It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
+`no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
+same send-only token.
 
 It also serves `/v1/events`, one stream of the facts of what ended or resumed
 access, for the orchestrator's server to read inside the cluster and not
@@ -3485,19 +3499,21 @@ stream. A stream ends when its token expires, and when its pod is stopped.
 The door's pods, Traefik's, and those of `chug-api` and `chug-effects` in
 `chug` are let in, on 8080, and a NetworkPolicy admits nothing else. What
 leaves `chug` is that namespace's own policy, in `cluster/aks/chug/chug.yaml`.
-The Ingress serves `/v1/tenants` alone, so `/v1/events`, `/check`, `/healthz`
-and `/readyz`, on the same port, are reached by no route. A policy admits to
-a port and not to a path, so the orchestrator's pods reach those others too;
-`/check` says whether a person may enter a tenant, and changes nothing.
+The Ingress serves `/v1/tenants` and `/v1/invitations` alone, so `/v1/events`,
+`/check`, `/healthz` and `/readyz`, on the same port, are reached by no route.
+A policy admits to a port and not to a path, so the orchestrator's pods reach
+those others too; `/check` says whether a person may enter a tenant, and
+changes nothing.
 
-Out, it reaches the resolver, Postgres on 5432 outside the cluster's
-pod and service ranges, and Hydra's pods, on 4444 for the keys the door's
-token is verified by and on 4445, the admin port, for the machines' clients,
-and nothing else. The admin port authenticates nobody, and admits these pods
-by a policy AKS alone has, `cluster/aks/ory/identity-network-policy.yaml`.
-Each process holds at most fifteen database connections, ten to answer by, two
-to carry out client work, two the streams read on and one that listens, so a
-rollout, two pods and one more, holds at most forty-five.
+Out, it reaches the resolver, Postgres on 5432 and the relay on 465, both
+outside the cluster's pod and service ranges, and Hydra's pods, on 4444 for the
+keys the door's token is verified by and on 4445, the admin port, for the
+machines' clients, and nothing else. The admin port authenticates nobody, and
+admits these pods by a policy AKS alone has,
+`cluster/aks/ory/identity-network-policy.yaml`. Each process holds at most
+sixteen database connections, ten to answer by, two to carry out client work,
+two the streams read on, one the mail is sent by and one that listens, so a
+rollout, two pods and one more, holds at most forty-eight.
 `tests/aks-identity.py` and `tests/aks-door.py` hold who reaches what.
 
 An operator runs its commands in a running pod, as `identity_app_login`,
@@ -3510,6 +3526,22 @@ when they could not run:
     kubectl -n identity exec deploy/identity -c identity -- node --no-warnings packages/server/src/main.ts tenants '<person id>' --config /etc/identity/config.json
 
 The requests' shapes are chuggy-ai/identity's (`packages/server/AGENTS.md`).
+
+Whether an invitation's mail was sent is in the server's log, by the
+invitation's id and never by the address:
+
+    kubectl -n identity logs -l app=identity -c identity --prefix --tail=-1 | grep '<invitation id>'
+
+`an invitation was mailed` is the relay having taken it, which is not yet
+delivery. `an invitation's mail was not sent yet` carries the `reason` and is
+tried again until the invitation expires, 7 days after it was made. `an
+invitation's mail was refused` is final: the relay refused the address or the
+message, and the owner cancels and invites again. No such line is a mail not yet
+tried, which either pod does within 30 seconds, or one tried by a pod since
+replaced, whose lines Loki keeps:
+`{namespace="identity"} |= "<invitation id>"`. The tenant's owner reads the same
+as `mail`, `Pending`, `Sent` or `Failed`, in the list of open invitations.
+
 A new image is a change to `identity.yaml`, its tag and digest; nothing
 deploys a new commit by itself. `serve` answers `/readyz` only while the
 database is at exactly its build's migrations, so a release that adds a
@@ -3531,7 +3563,7 @@ namespace. What it lets through at
 [the identity service](#the-identity-service). Nothing routes to the door
 itself, and nothing serves its proxy port.
 
-At `identity.chug.gy` three rules let requests through, and every refusal is
+At `identity.chug.gy` seven rules let requests through, and every refusal is
 JSON. `identity-machines` takes GET and POST of
 `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra access
 token for the door and never by a cookie. `identity-tenants` takes GET and
@@ -3540,15 +3572,29 @@ asks the identity service of no tenant, as a page of the orchestrator's is
 asked. `identity-tenant-end` takes POST alone of `/v1/tenants/<tenant>/end`
 alone, with either, and asks of the tenant in the path, whose permanent id the
 service's answer puts in the token: the service ends no other.
+`identity-invitations` takes GET and POST of
+`/v1/tenants/<tenant>/invitations`, and `identity-invitation-cancel` POST of
+`/v1/tenants/<tenant>/invitations/<id>/cancel`, as `identity-tenant-end` does.
+`identity-invitation` takes GET of `/v1/invitations/<id>`, and
+`identity-invitation-accept` POST of `/v1/invitations/<id>/accept`, by a session
+cookie alone, and ask of no tenant, because the person invited is of none yet.
+An `<id>` is a UUID, in lower case.
 
-What `identity-tenants` and `identity-tenant-end` ask names the product
+Those last two alone sign `verifiable_addresses`, the session's own
+`identity.verifiable_addresses` as Kratos answers it, by which the identity
+service decides whether the person proved the address invited; it is `[]` where
+the session has none, which proves nothing. Hydra's token does not say which
+addresses were proved, so neither rule takes it, and nothing a client sends is
+in the claim.
+
+What every rule here but `identity-machines` asks names the product
 `https://chug.chug.gy`, and the token each signs is for
 `https://identity.chug.gy` alone. The two answer different questions. The
 identity service uses the product only to refuse a request with a cookie, by a
 method other than GET, HEAD or OPTIONS, from any other origin, so it is the
 one origin whose page may act with a person's session: the console's, and no
 page is at `identity.chug.gy`. A POST with a session from any other origin, or
-from none, is 403 by either rule. The audience is who may take the token,
+from none, is 403 by each of those rules. The audience is who may take the token,
 which is the service the request goes to, so the orchestrator refuses it.
 
 A path that reaches the door with a percent-encoded character in it, such as

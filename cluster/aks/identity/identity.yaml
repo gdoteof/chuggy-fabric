@@ -1,18 +1,27 @@
-# The identity service, chuggy-ai/identity's server, which decides which
-# tenant a person may enter. The door, Ory Oathkeeper (../door/), asks /check
-# of each request it lets through, and Traefik sends the service those the
-# door lets through at https://identity.chug.gy (./route.yaml): a tenant's
-# machines, which it adds, lists, rekeys and ends; /v1/tenants, by GET for
-# the tenants the caller may enter and by POST to create one; and a tenant's
-# /end, by which its owner ends it. It keeps each machine's OAuth client at
-# Hydra (../ory/), by the admin port, which authenticates nobody, and verifies
-# the door's token by the keys at the public one.
+# The identity service, chuggy-ai/identity's server, which decides which tenant
+# a person may enter. The door, Ory Oathkeeper (../door/), asks /check of each
+# request it lets through, and Traefik sends the service those the door lets
+# through at https://identity.chug.gy (./route.yaml): a tenant's machines,
+# which it adds, lists, rekeys and ends; /v1/tenants, by GET for the tenants
+# the caller may enter and by POST to create one; a tenant's /end, by which its
+# owner ends it, and its /invitations, by which its owner invites a person by
+# email address, lists the open invitations and cancels one; and
+# /v1/invitations/<id>, by which the person invited reads and accepts it. It
+# keeps each machine's OAuth client at Hydra (../ory/), by the admin port,
+# which authenticates nobody, and verifies the door's token by the keys at the
+# public one.
 #
 # IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
 # reader: the orchestrator's server in `chug` (../chug/), which asks it inside
 # the cluster and not through the door. The configuration's `events` says which
 # token opens it: Hydra's, for the audience https://identity.chug.gy/events
 # alone, to the client `chug-events`.
+#
+# IT MAILS EACH INVITATION'S LINK, by the configuration's `invitations`:
+# through Cloudflare's relay as no-reply@mail.chug.gy, as Kratos's courier
+# sends (../ory/courier.yaml), with the same send-only token. `serve` alone
+# reads the token, from the Secret `kratos-courier`, which the container
+# `identity` alone mounts. `serve` checks the relay's certificate always.
 #
 # ITS IMAGE IS BUILT HERE (../build-system/runs/build-identity-run.yaml) and
 # named by its commit's tag and by digest. A new commit is a new tag and
@@ -31,10 +40,10 @@
 # A RELEASE WITH A NEW MIGRATION makes the old pods unready: `serve` answers
 # /readyz only while the database is at exactly its build's migrations, and
 # the first new pod's `migrate` moves it past them. The Service then has no
-# endpoint until a new pod serves. Each process holds at most fifteen
+# endpoint until a new pod serves. Each process holds at most sixteen
 # connections, ten to answer by, two to carry out client work, two the streams
-# read on and one that listens, so a rollout, two pods and one more, holds at
-# most forty-five.
+# read on, one the mail is sent by and one that listens, so a rollout, two pods
+# and one more, holds at most forty-eight.
 #
 # THE DOOR'S PODS, TRAEFIK'S AND THE ORCHESTRATOR'S IN, AND NOTHING ELSE: a
 # policy admits them to 8080 alone. /v1/events, /check, /healthz and /readyz
@@ -42,12 +51,12 @@
 # to a port and not to a path, so the orchestrator's pods reach /check too,
 # which says whether a person may enter a tenant and changes nothing. An
 # operator reaches it through `kubectl exec` or `kubectl port-forward`, which
-# NetworkPolicy does not see.
-# Out, the resolver, 5432 outside the cluster's pod and service ranges
-# (infra/azure/aks.tf), where the Azure server is, and Hydra's pods on their
-# public and admin ports, and nothing else. ../ory/identity-network-policy.yaml
-# admits these pods to the admin port.
-# tests/aks-identity.py holds this, and tests/aks-door.py the door's side.
+# NetworkPolicy does not see. Out, the resolver, 5432 and 465 outside the
+# cluster's pod and service ranges (infra/azure/aks.tf), where the Azure server
+# and the relay are, and Hydra's pods on their public and admin ports, and
+# nothing else. ../ory/identity-network-policy.yaml admits these pods to the
+# admin port. tests/aks-identity.py holds this, and tests/aks-door.py the
+# door's side.
 ---
 apiVersion: v1
 kind: Namespace
@@ -100,7 +109,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea@sha256:8c8d32edb699875f77390c2e0181323eff84c6b8b64a430245bf1ae2abcbe15e
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:b7d59aef214268de471904e4d5f9daaa7aca03c8@sha256:e90fa0baab77071ca653c81634c7e917fc9e473ecb19d394d5fdb7730c5e8870
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -117,7 +126,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea@sha256:8c8d32edb699875f77390c2e0181323eff84c6b8b64a430245bf1ae2abcbe15e
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:b7d59aef214268de471904e4d5f9daaa7aca03c8@sha256:e90fa0baab77071ca653c81634c7e917fc9e473ecb19d394d5fdb7730c5e8870
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
@@ -146,6 +155,7 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/identity, readOnly: true }
             - { name: app-database, mountPath: /var/run/identity/database, readOnly: true }
+            - { name: relay, mountPath: /var/run/identity/relay, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: config
@@ -162,6 +172,12 @@ spec:
             defaultMode: 0444
             items:
               - { key: database-url, path: url }
+        - name: relay
+          secret:
+            secretName: kratos-courier
+            defaultMode: 0444
+            items:
+              - { key: smtp-token, path: password }
         - name: tmp
           emptyDir: {}
       # SIGTERM ends every stream at once and lets what else it is answering
@@ -198,9 +214,10 @@ spec:
 # (../chug-api/, ../chug-effects/), to 8080 alone, and no other pod. What
 # leaves `chug` is that namespace's own policy (../chug/chug.yaml).
 # Out: the resolver, and 5432 outside the cluster's pod and service ranges,
-# as ../chuggy-hosting/api.yaml's first two rules are; and Hydra's pods, at
-# their own ports, 4444 for the keys and 4445 for the machines' clients. No
-# 443: it calls nothing on the internet.
+# as ../chuggy-hosting/api.yaml's first two rules are; 465 outside them too,
+# for the relay the invitations are mailed through, which is all it calls on
+# the internet; and Hydra's pods, at their own ports, 4444 for the keys and
+# 4445 for the machines' clients. No 443.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -258,6 +275,14 @@ spec:
               - 10.43.0.0/16
       ports:
         - { protocol: TCP, port: 5432 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 465 }
     - to:
         - namespaceSelector:
             matchLabels:

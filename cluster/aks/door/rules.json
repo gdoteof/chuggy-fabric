@@ -60,6 +60,38 @@
   "errors": [{"handler": "json"}]
  },
  {
+  "id": "identity-invitations",
+  "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/invitations", "methods": ["GET", "POST"]},
+  "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "json"}]
+ },
+ {
+  "id": "identity-invitation-cancel",
+  "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/invitations/<[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}>/cancel", "methods": ["POST"]},
+  "authenticators": [{"handler": "jwt"}, {"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":{{ printIndex .MatchContext.RegexpCaptureGroups 1 | toJson }},\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "json"}]
+ },
+ {
+  "id": "identity-invitation",
+  "match": {"url": "http<s?>://identity.chug.gy/v1/invitations/<[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}>", "methods": ["GET"]},
+  "authenticators": [{"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],\"verifiable_addresses\":{{ .Extra.identity.verifiable_addresses | default list | toJson }},{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "json"}]
+ },
+ {
+  "id": "identity-invitation-accept",
+  "match": {"url": "http<s?>://identity.chug.gy/v1/invitations/<[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}>/accept", "methods": ["POST"]},
+  "authenticators": [{"handler": "cookie_session"}],
+  "authorizer": {"handler": "remote_json", "config": {"payload": "{\"person\":{{ .Subject | toJson }},\"tenant\":\"\",\"product\":\"https://chug.chug.gy\",\"method\":{{ .MatchContext.Method | toJson }},\"origin\":{{ .MatchContext.Header.Get \"Origin\" | toJson }},\"cookie\":{{ ne (.MatchContext.Header.Get \"Cookie\") \"\" }}}"}},
+  "mutators": [{"handler": "id_token", "config": {"claims": "{\"aud\":[\"https://identity.chug.gy\"],\"verifiable_addresses\":{{ .Extra.identity.verifiable_addresses | default list | toJson }},{{ .Header.Get \"X-Chuggy-Claims\" | trimPrefix \"{\" }}"}}],
+  "errors": [{"handler": "json"}]
+ },
+ {
   "id": "identity-machines",
   "match": {"url": "http<s?>://identity.chug.gy/v1/tenants/<[a-z0-9-]+>/machines<(/[A-Za-z0-9._~-]+)*>", "methods": ["GET", "POST"]},
   "authenticators": [{"handler": "jwt"}],

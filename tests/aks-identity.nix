@@ -1,9 +1,10 @@
 # The identity service, cluster/aks/identity/, rendered with every AKS layer by
-# `kubectl kustomize`: `serve` sees only the app's URL, the door's pods,
-# Traefik's and the orchestrator's alone are let in, /v1/tenants alone is
-# routed, one client's token opens the stream of events, and Hydra's admin port
-# admits these pods and no others that are not declared.
-# What it holds, and why, is aks-identity.py's header.
+# `kubectl kustomize`: `serve` sees only the app's URL and alone holds the
+# relay's token, the door's pods, Traefik's and the orchestrator's alone are
+# let in, /v1/tenants and /v1/invitations alone are routed, one client's token
+# opens the stream of events, and Hydra's admin port admits these pods and no
+# others that are not declared. What it holds, and why, is aks-identity.py's
+# header.
 { pkgs }:
 
 let
