@@ -2889,6 +2889,9 @@ zone, signing in as `chuggy-production-chug`, which holds Storage Blob Data
 Contributor on the container and Storage Blob Delegator on the account, and
 nothing else there. The server's configuration names the container (`files`
 of kind `AzureBlob`); the API has no lasting disk to keep a file on.
+A file deleted or overwritten there, or the container deleted, can be brought
+back for 30 days (soft delete). No copy is kept outside the account: the
+[Postgres backup](#postgres-backup) holds the database alone.
 
 **Its registry and its build.** The orchestrator uses the cluster, Flux,
 Tekton, the Postgres server and the Key Vault, and is not bound by
