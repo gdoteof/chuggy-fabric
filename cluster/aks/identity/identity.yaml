@@ -2,11 +2,11 @@
 # tenant a person may enter. The door, Ory Oathkeeper (../door/), asks /check
 # of each request it lets through, and Traefik sends the service those the
 # door lets through at https://identity.chug.gy (./route.yaml): a tenant's
-# machines, which it adds, lists, rekeys and ends, and /v1/tenants, by GET
-# for the tenants the caller may enter and by POST to create one. It keeps each
-# machine's OAuth client at Hydra (../ory/), by the admin port, which
-# authenticates nobody, and verifies the door's token by the keys at the
-# public one.
+# machines, which it adds, lists, rekeys and ends; /v1/tenants, by GET for
+# the tenants the caller may enter and by POST to create one; and a tenant's
+# /end, by which its owner ends it. It keeps each machine's OAuth client at
+# Hydra (../ory/), by the admin port, which authenticates nobody, and verifies
+# the door's token by the keys at the public one.
 #
 # IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
 # reader: the orchestrator's server in `chug` (../chug/), which asks it inside
@@ -100,7 +100,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:658790fc435c4700c79b971438506135ebecb663@sha256:9968314ad036a1dba2e5e124a9b3c75bc235d4edfc8cf3f19a830a883ab8a594
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea@sha256:8c8d32edb699875f77390c2e0181323eff84c6b8b64a430245bf1ae2abcbe15e
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -117,7 +117,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:658790fc435c4700c79b971438506135ebecb663@sha256:9968314ad036a1dba2e5e124a9b3c75bc235d4edfc8cf3f19a830a883ab8a594
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea@sha256:8c8d32edb699875f77390c2e0181323eff84c6b8b64a430245bf1ae2abcbe15e
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:

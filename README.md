@@ -3457,7 +3457,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:658790fc435c4700c79b971438506135ebecb663` by that tag and
+at `identity/server:5bcfbe0a5697669decaaa41b78113e23a98febea` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3470,8 +3470,9 @@ Vault](#secrets-from-the-key-vault)).
 
 [The door](#the-door) asks its `/check`, and Traefik sends it what the door
 lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
-a tenant's machines, which it adds, lists, rekeys and ends, and `/v1/tenants`,
-by GET for the tenants the caller may enter and by POST to create one. It
+a tenant's machines, which it adds, lists, rekeys and ends; `/v1/tenants`,
+by GET for the tenants the caller may enter and by POST to create one; and
+`/v1/tenants/<tenant>/end`, by POST, by which a tenant's owner ends it. It
 keeps each machine's OAuth client at Hydra.
 
 It also serves `/v1/events`, one stream of the facts of what ended or resumed
@@ -3530,22 +3531,25 @@ namespace. What it lets through at
 [the identity service](#the-identity-service). Nothing routes to the door
 itself, and nothing serves its proxy port.
 
-At `identity.chug.gy` two rules let requests through, and every refusal is
+At `identity.chug.gy` three rules let requests through, and every refusal is
 JSON. `identity-machines` takes GET and POST of
 `/v1/tenants/<tenant>/machines` and what is below it, with a Hydra access
 token for the door and never by a cookie. `identity-tenants` takes GET and
 POST of `/v1/tenants` itself, with that token or a Kratos session cookie, and
 asks the identity service of no tenant, as a page of the orchestrator's is
-asked.
+asked. `identity-tenant-end` takes POST alone of `/v1/tenants/<tenant>/end`
+alone, with either, and asks of the tenant in the path, whose permanent id the
+service's answer puts in the token: the service ends no other.
 
-What `identity-tenants` asks names the product `https://chug.chug.gy`, and the
-token it signs is for `https://identity.chug.gy` alone. The two answer
-different questions. The identity service uses the product only to refuse a
-request with a cookie, by a method other than GET, HEAD or OPTIONS, from any
-other origin, so it is the one origin whose page may act with a person's
-session: the console's, and no page is at `identity.chug.gy`. The audience is
-who may take the token, which is the service the request goes to, so the
-orchestrator refuses it.
+What `identity-tenants` and `identity-tenant-end` ask names the product
+`https://chug.chug.gy`, and the token each signs is for
+`https://identity.chug.gy` alone. The two answer different questions. The
+identity service uses the product only to refuse a request with a cookie, by a
+method other than GET, HEAD or OPTIONS, from any other origin, so it is the
+one origin whose page may act with a person's session: the console's, and no
+page is at `identity.chug.gy`. A POST with a session from any other origin, or
+from none, is 403 by either rule. The audience is who may take the token,
+which is the service the request goes to, so the orchestrator refuses it.
 
 A path that reaches the door with a percent-encoded character in it, such as
 `%2F`, matches no rule. Traefik resolves doubled slashes and dot segments
