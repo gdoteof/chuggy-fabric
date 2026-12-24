@@ -15,8 +15,8 @@
 # the door does, by the `product` the rule names (README.md, "The door").
 #
 # NOTHING OUTSIDE /v1/tenants IS ROUTED. /check, which the door asks,
-# /healthz and /readyz are on the port this Ingress sends to, and Traefik
-# answers them 404.
+# /v1/events, which the orchestrator reads inside the cluster, /healthz and
+# /readyz are on the port this Ingress sends to, and Traefik answers them 404.
 #
 # tests/aks-door.py holds that the door is asked and what another origin is
 # answered, and tests/aks-identity.py what the Ingress serves.

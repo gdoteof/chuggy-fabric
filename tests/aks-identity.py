@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Refuse an identity service that `serve` could reach the owner's database
-URL from, that a pod but the door's and Traefik's could reach, that a route
-serves more of than /v1/tenants, that is configured otherwise than the door and
+URL from, that a pod but the door's, Traefik's and the orchestrator's could
+reach, that a route serves more of than /v1/tenants, that opens its stream of
+events to a token meant for something else, that is configured otherwise than the door and
 Hydra are, or that runs other than as it is meant to; and an admin port in
 `ory` that admits a caller not declared here; read off what `kubectl kustomize` renders of every AKS layer, its Secrets'
 mapping among them, and never off the files.
@@ -37,6 +38,13 @@ identity.chug.gy puts in its token, `door.audience` the whole of the door's
 4445 of Hydra's pods; `hydra.tokenUrl` is /oauth2/token at Hydra's own issuer.
 Run over broken copies too.
 
+ONE TOKEN OPENS THE STREAM, /v1/events. `events` is EVENTS whole: its issuer
+and `jwksUrl` are `door`'s too, so Hydra signs it; its audience is not the
+API's, nor the one the door asks for, nor one any rule of the door's, for any
+host, puts in a token; and its subject is the id of no client any layer
+declares or is configured as, but one declared to Hydra for that audience
+alone. Run over broken copies too.
+
 EACH CONTAINER SEES ITS OWN ROLE'S URL, AND `serve` NOTHING OF THE OWNER'S.
 The file `databaseUrlFile` names resolves, through each container's mounts,
 to a Secret volume's item: `identity-owner`'s `database-url` for `migrate`,
@@ -57,17 +65,20 @@ namespace's only Service.
 
 ONE ROUTE, /v1/tenants AT identity.chug.gy. One Ingress in the namespace
 serves that host at that path, by prefix, to the Service `identity`'s port
-`http`, and nothing else: so /check, /healthz and /readyz, on the same port,
-are on no route. No other kind of route is in the namespace, and no Ingress
-in any layer serves the host elsewhere. That it asks the door first is
+`http`, and nothing else: so /v1/events, /check, /healthz and /readyz, on the
+same port, are on no route. No other kind of route is in the namespace, and
+in no layer does an Ingress serve the host elsewhere, or a route of any kind
+name this Service or an ExternalName that is it. That it asks the door first is
 tests/aks-door.py's. Run over broken copies too, each of which it must refuse.
 
-THE DOOR'S PODS AND TRAEFIK'S ALONE ARE ADMITTED. A policy in `identity`
+THE DOOR'S PODS, TRAEFIK'S AND THE ORCHESTRATOR'S ALONE ARE ADMITTED. A policy in `identity`
 selects every pod there for both ingress and egress, and the ingress rules
-any layer renders in `identity` are two, each to TCP 8080 alone: from the
-namespace `door`, pods labelled `app: door`, and from `kube-system`, pods
-labelled `app.kubernetes.io/name: traefik`; run over broken copies too. That
-those are the door's pods, and that the door reaches this Service's pods at
+any layer renders in `identity` are three, each to TCP 8080 alone: from the
+namespace `door`, pods labelled `app: door`; from `kube-system`, pods
+labelled `app.kubernetes.io/name: traefik`; and from `chug`, pods labelled
+`app: chug-api` or `app: chug-effects`, which of every workload any layer
+renders are those two Deployments' and no other's; run over broken copies
+too. That the first are the door's pods, and that the door reaches this Service's pods at
 that port, is tests/aks-door.py's. Each egress rule names its ports and peers
 and is one of three: 53 alone to kube-dns; TCP 5432 alone to address blocks that
 except the cluster's pod and service ranges (infra/azure/aks.tf); or TCP 4444
@@ -85,7 +96,8 @@ what no policy admits. tests/ory-admin.py and tests/keto.py hold gtr's render,
 which has not that policy. Run over broken copies too.
 
 WHAT THIS CANNOT SEE: that the image's commit was built, that its program
-reads its configuration as written, that the vault holds both passwords, and
+reads its configuration as written, that Hydra holds no client `chug-events`
+made by hand for another use, what leaves `chug`, that the vault holds both passwords, and
 what the CNI does with the policy, which only the cluster shows.
 """
 
@@ -135,6 +147,13 @@ TRAEFIK = {
     ],
     "ports": [{"protocol": "TCP", "port": PORT}],
 }
+# The one token that opens /v1/events.
+EVENTS = {
+    "issuer": "https://auth.chug.gy",
+    "audience": "https://identity.chug.gy/events",
+    "jwksUrl": "http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json",
+    "subject": "chug-events",
+}
 
 
 def pods(namespace, app):
@@ -145,6 +164,13 @@ def pods(namespace, app):
     }
 
 
+# The orchestrator's processes, which read the stream.
+CHUG = "chug"
+READERS = ["chug-api", "chug-effects"]
+THE_ORCHESTRATOR = {
+    "from": [pods(CHUG, app) for app in READERS],
+    "ports": [{"protocol": "TCP", "port": PORT}],
+}
 ORY = "ory"
 HYDRA = pods(ORY, "hydra")
 PUBLIC_PORT, ADMIN_PORT = 4444, 4445
@@ -157,6 +183,13 @@ CALLERS = (
     ("keto", "keto-write", 4467, [API, ACCESS_PLANE]),
 )
 HOST = "identity.chug.gy"
+EVENTS_PATH = "/v1/events"
+# What Traefik takes a route from beside an Ingress, by its own kinds and the
+# Gateway API's.
+ROUTES = {
+    "IngressRoute", "IngressRouteTCP", "IngressRouteUDP", "TraefikService",
+    "HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute",
+}
 ROUTE = (HOST, "/v1/tenants", "Prefix", {"service": {"name": "identity", "port": {"name": "http"}}})
 
 failures = []
@@ -388,6 +421,7 @@ CONFIGURED = {
     "audience": None,
     "door": {"issuer", "jwksUrl", "audience"},
     "hydra": {"adminUrl", "tokenUrl"},
+    "events": set(EVENTS),
 }
 
 
@@ -415,6 +449,67 @@ def hydra_url(documents, url, service, pod_port, path):
     return None
 
 
+def signed_for(rule):
+    """The audiences each of a door rule's mutators puts in a token; None for
+    one that puts none this can read."""
+    found = []
+    for mutator in rule["mutators"]:
+        claims = re.match(r'\{"aud":(\[[^\]]*\]),', (mutator.get("config") or {}).get("claims", ""))
+        found.append(json.loads(claims.group(1)) if claims else None)
+    return found
+
+
+CLIENT_ID = re.compile(r"client_?id", re.IGNORECASE)
+
+
+def clients(node):
+    """(id, audience) of each OAuth client named in a document: by a key
+    `client_id` or `clientId`, by a variable ending in CLIENT_ID, or by either
+    in a file a ConfigMap holds. The audience is None but where one is declared
+    beside the id."""
+    if isinstance(node, list):
+        for item in node:
+            yield from clients(item)
+    elif isinstance(node, dict):
+        if str(node.get("name", "")).endswith("CLIENT_ID") and "value" in node:
+            yield node["value"], None
+        for key, value in node.items():
+            if CLIENT_ID.fullmatch(str(key)) and isinstance(value, str):
+                yield value, node.get("audience")
+            else:
+                yield from clients(value)
+    elif isinstance(node, str) and CLIENT_ID.search(node):
+        try:
+            held = yaml.safe_load(node)
+        except yaml.YAMLError:
+            return
+        if isinstance(held, (dict, list)):
+            yield from clients(held)
+
+
+def misstreamed(configured, documents, door, rules):
+    """What is wrong with the token that is to open the stream."""
+    events, out = configured["events"], []
+    if events != EVENTS:
+        out.append(f"events is {events}, not {EVENTS}")
+    for key in ("issuer", "jwksUrl"):
+        if events[key] != configured["door"][key]:
+            out.append(f"events.{key} is {events[key]}, and door.{key} is {configured['door'][key]}")
+    others = {
+        "the API's": [configured["audience"]],
+        "the door's": [configured["door"]["audience"], *door["authenticators"]["jwt"]["config"]["target_audience"]],
+        **{f"the door's rule {r['id']}'s": [a for carried in signed_for(r) for a in carried or []] for r in rules},
+    }
+    for whose, audiences in others.items():
+        if events["audience"] in audiences:
+            out.append(f"events.audience is {events['audience']}, which is {whose}")
+    for document in documents:
+        for client, audience in clients(document):
+            if client == events["subject"] and audience != [events["audience"]]:
+                out.append(f"events.subject is {client}, a client {name(document)} names for another use, with the audience {audience}")
+    return out
+
+
 def misconfigured(held):
     """What is wrong with (configuration, documents), where the configuration
     is to name the door and Hydra as the documents render them."""
@@ -424,18 +519,18 @@ def misconfigured(held):
     if keys != CONFIGURED:
         return [f"the configuration has the keys {keys}, not {CONFIGURED}"]
     door = yaml.safe_load(only(documents, "door", "config.yaml"))
+    rules = json.loads(only(documents, "door", "rules.json"))
     issued = [
-        r for r in json.loads(only(documents, "door", "rules.json"))
+        r for r in rules
         if urlsplit(r["match"]["url"].replace("http<s?>", "https")).hostname == HOST
     ]
     if not issued:
         out.append(f"the door has no rule for {HOST}")
     for rule in issued:
-        for mutator in rule["mutators"]:
-            claims = re.match(r'\{"aud":(\[[^\]]*\]),', (mutator.get("config") or {}).get("claims", ""))
-            carried = json.loads(claims.group(1)) if claims else None
+        for carried in signed_for(rule):
             if carried != [configured["audience"]]:
                 out.append(f"audience is {configured['audience']}, and the door's rule {rule['id']} puts {carried} in its token")
+    out += misstreamed(configured, documents, door, rules)
     asked = door["authenticators"]["jwt"]["config"]["target_audience"]
     if asked != [configured["door"]["audience"]]:
         out.append(f"door.audience is {configured['door']['audience']}, and the door asks {asked} of an access token")
@@ -460,16 +555,58 @@ def misconfigured(held):
 
 
 NEIGHBOURS = [d for d in everything if (d.get("metadata") or {}).get("namespace") in (ORY, "door")]
+# And every document that names an OAuth client.
+CONFIGURING = NEIGHBOURS + [d for d in everything if d not in NEIGHBOURS and any(clients(d))]
 
 
 def configure(section, key, value):
     return lambda held: (held[0][section] if section else held[0]).update({key: value})
 
 
-found = misconfigured((configuration, NEIGHBOURS))
+def retext(key, change):
+    """`change` made to the text the one ConfigMap holds at `key`."""
+    def apply(held):
+        (data,) = [d["data"] for d in held[1] if d["kind"] == "ConfigMap" and key in (d.get("data") or {})]
+        changed = change(data[key])
+        assert changed != data[key], f"nothing in {key} to break"
+        data[key] = changed
+    return apply
+
+
+def named_as(client, **declared):
+    """One more document, naming a client."""
+    return lambda held: held[1].append({
+        "kind": "ConfigMap",
+        "metadata": {"name": "another", "namespace": ORY},
+        "data": {"another-client.json": json.dumps({"client_id": client, **declared})},
+    })
+
+
+found = misconfigured((configuration, CONFIGURING))
 failures += found
 if not found:
-    show_refused("the configuration", misconfigured, (configuration, NEIGHBOURS), (
+    declared = copy.deepcopy((configuration, CONFIGURING))
+    named_as(EVENTS["subject"], audience=[EVENTS["audience"]])(declared)
+    if misconfigured(declared):
+        refuse(f"the client {EVENTS['subject']}, declared for the stream alone, is refused")
+    show_refused("the configuration", misconfigured, (configuration, CONFIGURING), (
+        ("no events", lambda held: held[0].pop("events")),
+        ("events without a subject", lambda held: held[0]["events"].pop("subject")),
+        ("events with a key `serve` does not take", configure("events", "scope", "events")),
+        ("the stream by the API's audience", configure("events", "audience", "https://identity.chug.gy")),
+        ("the stream by the door's audience", configure("events", "audience", "https://chug.chug.gy/door")),
+        ("the stream by the orchestrator's audience", configure("events", "audience", "https://chug.chug.gy")),
+        ("the stream by another issuer", configure("events", "issuer", "https://auth.vteng.io")),
+        ("the stream's keys at the admin port", configure("events", "jwksUrl", "http://hydra-admin.ory.svc.cluster.local:4445/.well-known/jwks.json")),
+        ("the stream to the CLI's client", configure("events", "subject", "chug")),
+        ("a door's rule for another host signing for the stream", retext(
+            "rules.json", lambda t: t.replace(r'{\"aud\":[\"https://chug.chug.gy\"]', rf'{{\"aud\":[\"{EVENTS["audience"]}\"]', 1))),
+        ("the CLI's client under the stream's id", retext(
+            "chug-client.json", lambda t: t.replace('"client_id": "chug"', f'"client_id": "{EVENTS["subject"]}"'))),
+        ("the stream's client declared for the door too", named_as(EVENTS["subject"], audience=[EVENTS["audience"], "https://chug.chug.gy/door"])),
+        ("an app signing people in as the stream's client", lambda held: held[1].append({
+            "kind": "Deployment", "metadata": {"name": "another", "namespace": "headlamp"},
+            "spec": {"env": [{"name": "OIDC_CLIENT_ID", "value": EVENTS["subject"]}]}})),
         ("no audience", lambda held: held[0].pop("audience")),
         ("a key `serve` does not take", configure("hydra", "publicUrl", "https://auth.chug.gy")),
         ("another product's audience", configure(None, "audience", "https://chug.chug.gy")),
@@ -572,19 +709,41 @@ for service in services:
         or not all(ports.get(t, t) == PORT for t in targets)
     ):
         refuse(f"{name(service)} is not a ClusterIP Service on {PORT} to {DEPLOYMENT}'s pods")
-for route in in_namespace:
-    if route.get("kind") in ("IngressRoute", "IngressRouteTCP", "HTTPRoute"):
-        refuse(f"{name(route)} routes into {NAMESPACE}")
 
 
-def misrouted(ingresses):
-    """What the Ingresses in the namespace, and those anywhere naming HOST,
-    serve, where it is not ROUTE alone; None where it is."""
+def named(node, namespace):
+    """Every (namespace, name) a part of a route written in `namespace` names."""
+    if isinstance(node, list):
+        for item in node:
+            yield from named(item, namespace)
+    elif isinstance(node, dict):
+        if isinstance(node.get("name"), str):
+            yield node.get("namespace") or namespace, node["name"]
+        for value in node.values():
+            yield from named(value, namespace)
+
+
+def misrouted(documents):
+    """What the routes in the namespace, those anywhere naming HOST and those
+    anywhere to this Service serve, where it is not ROUTE alone; None where it
+    is."""
     served = []
-    for ingress in ingresses:
-        ispec = ingress["spec"]
+    # The Service, and every ExternalName that is it or a name in its namespace.
+    ours = {(NAMESPACE, DEPLOYMENT)} | {
+        (d["metadata"].get("namespace"), d["metadata"]["name"])
+        for d in documents
+        if d.get("kind") == "Service" and d["spec"].get("externalName", "").split(".")[1:2] == [NAMESPACE]
+    }
+    for route in documents:
+        namespace = route["metadata"].get("namespace")
+        to_us = not ours.isdisjoint(named(route["spec"], namespace))
+        if route["kind"] in ROUTES and (namespace == NAMESPACE or to_us):
+            served.append(name(route))
+        if route["kind"] != "Ingress":
+            continue
+        ingress, ispec = route, route["spec"]
         rules = ispec.get("rules") or []
-        if ingress["metadata"].get("namespace") != NAMESPACE and not any(r.get("host") == HOST for r in rules):
+        if namespace != NAMESPACE and not to_us and not any(r.get("host") == HOST for r in rules):
             continue
         if "defaultBackend" in ispec:
             served.append((None, None, None, ispec["defaultBackend"]))
@@ -594,22 +753,44 @@ def misrouted(ingresses):
     return None if served == [ROUTE] else served
 
 
-def own(ingresses):
-    return next(i for i in ingresses if i["metadata"].get("namespace") == NAMESPACE)
+def own(documents):
+    return next(d for d in documents if d["kind"] == "Ingress" and d["metadata"].get("namespace") == NAMESPACE)
 
 
 def paths(ingresses):
     return own(ingresses)["spec"]["rules"][0]["http"]["paths"]
 
 
-INGRESSES = [d for d in everything if d.get("kind") == "Ingress"]
-served = misrouted(INGRESSES)
+def elsewhere(kind, spec):
+    """One more document, in another namespace."""
+    return lambda documents: documents.append({"kind": kind, "metadata": {"name": "other", "namespace": "chuggy"}, "spec": spec})
+
+
+def by_external_name(documents):
+    """An Ingress in another namespace, at another host, to this Service."""
+    elsewhere("Service", {"type": "ExternalName", "externalName": f"{DEPLOYMENT}.{NAMESPACE}.svc.cluster.local"})(documents)
+    elsewhere("Ingress", {"rules": [{"host": "other.chug.gy", "http": {"paths": [
+        {"path": EVENTS_PATH, "pathType": "Prefix", "backend": {"service": {"name": "other", "port": {"number": PORT}}}}]}}]})(documents)
+
+
+ROUTED = [d for d in everything if d.get("kind") in {"Ingress", "Service"} | ROUTES]
+served = misrouted(ROUTED)
 if served is not None:
-    refuse(f"the Ingresses of {NAMESPACE} and {HOST} serve {served}, not {ROUTE} alone")
+    refuse(f"the routes to {NAMESPACE} and {HOST} serve {served}, not {ROUTE} alone")
 else:
     for breakage, change in (
         ("no Ingress", lambda i: i.remove(own(i))),
         ("the whole host", lambda i: paths(i)[0].update(path="/")),
+        ("widened to /v1", lambda i: paths(i)[0].update(path="/v1")),
+        ("the stream in its place", lambda i: paths(i)[0].update(path=EVENTS_PATH)),
+        ("the stream beside it", lambda i: paths(i).append(dict(paths(i)[0], path=EVENTS_PATH))),
+        ("the stream at another host, by an ExternalName", by_external_name),
+        ("the stream at another host, by an IngressRoute", elsewhere("IngressRoute", {"routes": [
+            {"match": f"Path(`{EVENTS_PATH}`)", "services": [{"name": DEPLOYMENT, "namespace": NAMESPACE, "port": PORT}]}]})),
+        ("the stream at another host, by an HTTPRoute", elsewhere("HTTPRoute", {"rules": [
+            {"backendRefs": [{"name": DEPLOYMENT, "namespace": NAMESPACE, "port": PORT}]}]})),
+        ("another kind of route in the namespace", lambda i: i.append(
+            {"kind": "IngressRouteTCP", "metadata": {"name": "other", "namespace": NAMESPACE}, "spec": {}})),
         ("/check beside it", lambda i: paths(i).append(dict(paths(i)[0], path="/check"))),
         ("a second host", lambda i: own(i)["spec"]["rules"].append(dict(own(i)["spec"]["rules"][0], host="other.chug.gy"))),
         ("every other host, by a default backend", lambda i: own(i)["spec"].update(defaultBackend=ROUTE[3])),
@@ -617,12 +798,12 @@ else:
         ("the host in another namespace too", lambda i: i.append(
             dict(copy.deepcopy(own(i)), metadata={"name": "other", "namespace": "chuggy"}))),
     ):
-        copied = copy.deepcopy(INGRESSES)
+        copied = copy.deepcopy(ROUTED)
         change(copied)
         if misrouted(copied) is None:
             refuse(f"the route: the broken copy `{breakage}` is not refused")
 
-# --- the door's pods and Traefik's in; DNS, Postgres and Hydra out -----------
+# --- the door's pods, Traefik's and the orchestrator's in; DNS, Postgres and Hydra out -----------
 
 aks_tf = (ROOT / "infra" / "azure" / "aks.tf").read_text()
 CLUSTER = [
@@ -680,9 +861,9 @@ def misadmitted(policies):
     """What is wrong with whom the policies admit."""
     out, rules = [], [(p, r) for p in policies for r in p["spec"].get("ingress") or []]
     for policy, rule in rules:
-        if rule not in (THE_DOOR, TRAEFIK):
-            out.append(f"{name(policy)} admits {rule}, neither the door's pods nor Traefik's to {PORT} alone")
-    for who, wanted in (("the door's", THE_DOOR), ("Traefik's", TRAEFIK)):
+        if rule not in (THE_DOOR, TRAEFIK, THE_ORCHESTRATOR):
+            out.append(f"{name(policy)} admits {rule}, neither the door's pods, Traefik's nor the orchestrator's to {PORT} alone")
+    for who, wanted in (("the door's", THE_DOOR), ("Traefik's", TRAEFIK), ("the orchestrator's", THE_ORCHESTRATOR)):
         if not any(rule == wanted for _, rule in rules):
             out.append(f"no policy in {NAMESPACE} admits {who} pods to {PORT} alone")
     return out
@@ -690,6 +871,10 @@ def misadmitted(policies):
 
 def admitting(policies):
     return next(p["spec"]["ingress"] for p in policies if p["spec"].get("ingress"))
+
+
+def readers(policies):
+    return admitting(policies)[admitting(policies).index(THE_ORCHESTRATOR)]
 
 
 found = misadmitted(policies)
@@ -702,12 +887,50 @@ if not found:
         ("all of kube-system", lambda p: admitting(p)[admitting(p).index(TRAEFIK)]["from"][0].pop("podSelector")),
         ("Traefik's label in any namespace", lambda p: admitting(p)[admitting(p).index(TRAEFIK)]["from"][0].update(namespaceSelector={})),
         ("everyone", lambda p: admitting(p).append({})),
+        ("the orchestrator not admitted", lambda p: admitting(p).remove(THE_ORCHESTRATOR)),
+        ("the orchestrator's API alone", lambda p: readers(p)["from"].pop(1)),
+        ("all of `chug`", lambda p: readers(p)["from"][0].pop("podSelector")),
+        ("all of `chug`, by an empty selector", lambda p: readers(p)["from"][0].update(podSelector={})),
+        ("all of `chug`, by a rule beside it", lambda p: admitting(p).append(
+            {"from": [{"namespaceSelector": pods(CHUG, "")["namespaceSelector"]}], "ports": THE_ORCHESTRATOR["ports"]})),
+        ("another app of `chug`", lambda p: readers(p)["from"].append(pods(CHUG, "chug-migrate"))),
+        ("the orchestrator's label in any namespace", lambda p: readers(p)["from"][0].update(namespaceSelector={})),
+        ("the orchestrator on every port", lambda p: readers(p).pop("ports")),
+        ("the orchestrator on another port too", lambda p: readers(p)["ports"].append({"protocol": "TCP", "port": 9090})),
     ):
         copied = copy.deepcopy(policies)
         change(copied)
         if not misadmitted(copied):
             refuse(f"who is admitted: the broken copy `{breakage}` is not refused")
 
+
+def misread(workloads):
+    """What is wrong with which workloads run pods THE_ORCHESTRATOR admits."""
+    admitted = sorted(
+        name(w)
+        for w in workloads
+        if w["metadata"].get("namespace") == CHUG
+        and any(ory_admin.selects(p["podSelector"], ory_admin.pod_labels(w), name(w)) for p in THE_ORCHESTRATOR["from"])
+    )
+    wanted = [f"Deployment {CHUG}/{reader}" for reader in READERS]
+    return [] if admitted == wanted else [f"the orchestrator's rule admits the pods of {admitted}, not of {wanted}"]
+
+
+def relabel(workload, app):
+    return lambda workloads: next(
+        w for w in workloads if w["metadata"]["name"] == workload
+    )["spec"]["template"]["metadata"]["labels"].update(app=app)
+
+
+WORKLOADS = [d for d in everything if d.get("kind") in POD_KINDS]
+found = misread(WORKLOADS)
+failures += found
+if not found:
+    show_refused("whose pods the orchestrator's are", misread, WORKLOADS, (
+        ("the API's pods labelled otherwise", relabel("chug-api", "chug")),
+        ("the effects' pods labelled otherwise", relabel("chug-effects", "chug")),
+        ("the migration's pods labelled as the API's", relabel("chug-migrate", "chug-api")),
+    ))
 
 
 def to_hydra(policies):
@@ -839,4 +1062,4 @@ if not found:
 if failures:
     print("\n".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods and Traefik's alone in, {ROUTE[1]} at {HOST} alone routed, configured as the door and Hydra are, Hydra's admin port its callers' alone, held")
+print(f"AKS identity: {DEPLOYMENT}, two replicas, migrate as the owner and serve as the app, the door's pods, Traefik's and the orchestrator's alone in, {ROUTE[1]} at {HOST} alone routed, configured as the door and Hydra are, its stream one client's, Hydra's admin port its callers' alone, held")

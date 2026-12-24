@@ -3432,7 +3432,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:66c3a2e3b88642909b48b9bc0205fc246dcbbeef` by that tag and
+at `identity/server:658790fc435c4700c79b971438506135ebecb663` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3447,16 +3447,31 @@ Vault](#secrets-from-the-key-vault)).
 lets through at `https://identity.chug.gy` (`cluster/aks/identity/route.yaml`):
 a tenant's machines, which it adds, lists, rekeys and ends, and `/v1/tenants`,
 by GET for the tenants the caller may enter and by POST to create one. It
-keeps each machine's OAuth client at Hydra. The door's pods and Traefik's are
-let in, on 8080, and a NetworkPolicy admits nothing else. The Ingress serves `/v1/tenants` alone, so
-`/check`, `/healthz` and `/readyz`, on the same port, are reached by no
-route. Out, it reaches the resolver, Postgres on 5432 outside the cluster's
+keeps each machine's OAuth client at Hydra.
+
+It also serves `/v1/events`, one stream of the facts of what ended or resumed
+access, for the orchestrator's server to read inside the cluster and not
+through the door. The configuration's `events` names the one token that opens
+it: Hydra's, for the audience `https://identity.chug.gy/events` alone, to the
+client `chug-events`; while Hydra has no such client, nobody reads the
+stream. A stream ends when its token expires, and when its pod is stopped.
+
+The door's pods, Traefik's, and those of `chug-api` and `chug-effects` in
+`chug` are let in, on 8080, and a NetworkPolicy admits nothing else. What
+leaves `chug` is that namespace's own policy, in `cluster/aks/chug/chug.yaml`.
+The Ingress serves `/v1/tenants` alone, so `/v1/events`, `/check`, `/healthz`
+and `/readyz`, on the same port, are reached by no route. A policy admits to
+a port and not to a path, so the orchestrator's pods reach those others too;
+`/check` says whether a person may enter a tenant, and changes nothing.
+
+Out, it reaches the resolver, Postgres on 5432 outside the cluster's
 pod and service ranges, and Hydra's pods, on 4444 for the keys the door's
 token is verified by and on 4445, the admin port, for the machines' clients,
 and nothing else. The admin port authenticates nobody, and admits these pods
 by a policy AKS alone has, `cluster/aks/ory/identity-network-policy.yaml`.
-Each process holds at most twelve database connections, so a rollout, two
-pods and one more, holds at most thirty-six.
+Each process holds at most fifteen database connections, ten to answer by, two
+to carry out client work, two the streams read on and one that listens, so a
+rollout, two pods and one more, holds at most forty-five.
 `tests/aks-identity.py` and `tests/aks-door.py` hold who reaches what.
 
 An operator runs its commands in a running pod, as `identity_app_login`,
