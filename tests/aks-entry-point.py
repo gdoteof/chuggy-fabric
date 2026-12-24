@@ -76,18 +76,20 @@ and COURIER_SMTP_CONNECTION_URI as a required reference to the `kratos`
 Secret's `courier-smtp-connection-uri`; publishing no port, and selected by
 no `ory` Service, budget or other workload. No other `ory` container is given
 that variable, none as a literal, and no `ory` object carries an SMTP URI.
-Where Kratos's document enables verification, every route Traefik takes for
-id.chug.gy/self-service/verification goes to `kratos-public` through a
-RateLimit Middleware keyed on Cf-Connecting-Ip, with a positive average and
-burst: Kratos mails a code for each request there, and through the tunnel
-every request's source is cloudflared's. Loki stores to the
-container `loki` by a federated token, as the service account `loki` that
-Terraform federates and annotated with LOKI_CLIENT_ID, from pods labelled for
-the webhook. The spend check runs likewise as `spend-check` in `milestone`,
-annotated with SPEND_CHECK_CLIENT_ID, and is given SUBSCRIPTION_ID,
-LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID. Alloy
-tolerates the build pools' taint. Headlamp's binding names
-users as AKS's JWT authenticator does, `aks:jwt:` first, or it grants no one.
+Every route Traefik takes for id.chug.gy/self-service/verification goes to
+`kratos-public` through a RateLimit Middleware keyed on Cf-Connecting-Ip, ten
+an hour with a burst of ten: Kratos mails a code for each request there, and
+through the tunnel every request's source is cloudflared's. So is every route
+for /self-service/login and /self-service/registration there, sixty an hour
+with a burst of sixty each, where a code is guessed; the three share no
+Middleware, and /self-service/methods/oidc, where a provider sends a browser
+back, passes through none. Loki stores to the container `loki` by a federated
+token, as the service account `loki` that Terraform federates and annotated
+with LOKI_CLIENT_ID, from pods labelled for the webhook. The spend check runs
+likewise as `spend-check` in `milestone`, annotated with SPEND_CHECK_CLIENT_ID,
+and is given SUBSCRIPTION_ID, LOGS_INGESTION_ENDPOINT and SPEND_CHECK_RULE_ID.
+Alloy tolerates the build pools' taint. Headlamp's binding names users as AKS's
+JWT authenticator does, `aks:jwt:` first, or it grants no one.
 
 GRAFANA ADMITS WHOM GTR'S DOES, AND WHOM HEADLAMP DOES. tests/grafana-sign-in.py
 holds who signs in on gtr's render of cluster/apps/monitoring.yaml, the file
@@ -801,57 +803,73 @@ for document in documents.get("ory", []):
     if any(re.match(r"smtps?://", text) for text in strings(document)):
         refuse(f"layer ory: {name(document)} carries an SMTP URI, whose password is the relay's token")
 
-# Where Kratos verifies by mail, the endpoint that queues it is rate limited
-# at Traefik, per address as Cloudflare names it, which no client chooses.
-VERIFICATION = ("id.chug.gy", "/self-service/verification")
-kratos_documents = [
-    yaml.safe_load((document.get("data") or {}).get("kratos.yaml") or "{}") or {}
-    for document in documents.get("ory", [])
-    if document.get("kind") == "ConfigMap" and document["metadata"]["name"].startswith("kratos-config-")
-]
-if any(dig(d, "selfservice", "flows", "verification", "enabled") is True for d in kratos_documents):
-    host, wanted_path = VERIFICATION
-    middlewares = {
-        f"{d['metadata'].get('namespace')}-{d['metadata']['name']}@kubernetescrd": d
-        for d in everything
-        if d.get("kind") == "Middleware" and str(d.get("apiVersion", "")).startswith("traefik.io/")
-    }
-    routes = []
+# Kratos's endpoints that mail a code or take a guess at one are rate limited
+# at Traefik, per address as Cloudflare names it, which no client chooses: each
+# path, its requests an hour, and what goes unlimited where it is not.
+KRATOS_HOST = "id.chug.gy"
+LIMITED = {
+    "/self-service/verification": (10, "the endpoint mails whoever is named to it"),
+    "/self-service/login": (60, "codes are guessed there, five to a flow and any number of flows"),
+    "/self-service/registration": (60, "codes are guessed there, five to a flow and any number of flows"),
+}
+UNLIMITED = "/self-service/methods/oidc"
+rate_limits = {
+    f"{d['metadata'].get('namespace')}-{d['metadata']['name']}@kubernetescrd": dig(d, "spec", "rateLimit")
+    for d in everything
+    if d.get("kind") == "Middleware"
+    and str(d.get("apiVersion", "")).startswith("traefik.io/")
+    and dig(d, "spec", "rateLimit") is not None
+}
+
+
+def kratos_routes(wanted_path):
+    """Each Ingress path Traefik takes for WANTED_PATH at Kratos's host or for a
+    path beneath it, with the rate limits it passes through."""
+    covering, within = [], []
     for document in everything:
         if document.get("kind") != "Ingress":
             continue
+        annotation = dig(document, "metadata", "annotations", "traefik.ingress.kubernetes.io/router.middlewares") or ""
+        limits = [named.strip() for named in annotation.split(",") if named.strip() in rate_limits]
         for rule in dig(document, "spec", "rules") or []:
-            if rule.get("host") != host:
+            if rule.get("host") != KRATOS_HOST:
                 continue
             for entry in dig(rule, "http", "paths") or []:
-                path, kind = entry.get("path") or "/", entry.get("pathType")
-                covers = kind == "Prefix" and (path == "/" or wanted_path == path.rstrip("/") or wanted_path.startswith(path.rstrip("/") + "/"))
-                within = path == wanted_path or path.startswith(wanted_path + "/")
-                if covers or within:
-                    routes.append((document, entry, covers, within))
-    covering = sorted((r for r in routes if r[2]), key=lambda r: len(r[1].get("path") or "/"))
-    held = [r for r in routes if r[3]] + [r for r in covering[-1:] if not r[3]]
-    if not covering:
-        refuse(f"no Ingress routes {host}{wanted_path}, where Kratos takes a verification code back")
-    for document, entry, _, _ in held:
-        where = f"{name(document)}'s {host}{entry.get('path')}"
+                path = entry.get("path") or "/"
+                route = (f"{name(document)}'s {KRATOS_HOST}{path}", path, entry, limits)
+                if path == wanted_path or path.startswith(wanted_path + "/"):
+                    within.append(route)
+                elif entry.get("pathType") == "Prefix" and (wanted_path + "/").startswith(path.rstrip("/") + "/"):
+                    covering.append(route)
+    exact = any(path == wanted_path and entry.get("pathType") == "Prefix" for _, path, entry, _ in within)
+    # Traefik takes the longest, so a covering path answers only where no
+    # Ingress takes the whole of this one.
+    return within + ([] if exact else sorted(covering, key=lambda route: len(route[1]))[-1:])
+
+
+passed = {}
+for wanted_path, (hourly, unlimited) in LIMITED.items():
+    routes = kratos_routes(wanted_path)
+    if not routes:
+        refuse(f"no Ingress routes {KRATOS_HOST}{wanted_path}, where Kratos takes a code back")
+    for where, _, entry, limits in routes:
         backend = dig(entry, "backend", "service") or {}
         if backend.get("name") != "kratos-public" or dig(backend, "port", "number") != 4433:
             refuse(f"{where} goes to {backend}, not Service kratos-public on 4433")
-        annotation = dig(document, "metadata", "annotations", "traefik.ingress.kubernetes.io/router.middlewares") or ""
-        limits = [
-            dig(middlewares.get(named.strip()), "spec", "rateLimit")
-            for named in annotation.split(",")
-            if dig(middlewares.get(named.strip()), "spec", "rateLimit") is not None
-        ]
-        if not limits:
-            refuse(f"{where} passes through no RateLimit Middleware, and the endpoint mails whoever is named to it")
+        if len(limits) != 1:
+            refuse(f"{where} passes through {len(limits)} RateLimit Middlewares, not one, and {unlimited}")
         for limit in limits:
-            if not all(isinstance(limit.get(k), int) and not isinstance(limit.get(k), bool) and limit.get(k) > 0 for k in ("average", "burst")):
-                refuse(f"{where}'s rate limit does not give average and burst as positive numbers: {limit}")
-            criterion = limit.get("sourceCriterion") or {}
+            if passed.setdefault(limit, wanted_path) != wanted_path:
+                refuse(f"{where} shares {limit} with {passed[limit]}, and one spends the other's requests")
+            given = dict(rate_limits[limit])
+            criterion = given.pop("sourceCriterion", None) or {}
+            if given != {"average": hourly, "period": "1h", "burst": hourly}:
+                refuse(f"{where}'s rate limit is {given}, not {hourly} an hour with a burst of {hourly}")
             if set(criterion) != {"requestHeaderName"} or str(criterion["requestHeaderName"]).lower() != "cf-connecting-ip":
                 refuse(f"{where}'s rate limit is not keyed on Cf-Connecting-Ip alone, and every request through the tunnel shares cloudflared's address: {criterion}")
+for where, _, _, limits in kratos_routes(UNLIMITED):
+    if limits:
+        refuse(f"{where} is rate limited, and a provider sends every browser that signs in back to {UNLIMITED}")
 
 # --- chuggy on chug.gy -------------------------------------------------------
 

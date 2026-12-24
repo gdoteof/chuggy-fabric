@@ -2101,9 +2101,12 @@ Service RBAC Admin", held on that namespace, would be both keys, as
   through the company Cloudflare account's relay as `no-reply@mail.chug.gy`;
   it alone holds the relay's token.
   Traefik limits `id.chug.gy/self-service/verification` to ten requests an
-  hour from each address Cloudflare names in `Cf-Connecting-Ip`, counted by
+  hour, and `/self-service/login` and `/self-service/registration` to sixty
+  each, from each address Cloudflare names in `Cf-Connecting-Ip`, counted by
   each of its two replicas apart; nothing limits mail to one recipient from
-  many addresses.
+  many addresses. A provider's callback is not limited.
+  Signing up without an invite is built there and off
+  ([Opening sign-up](#opening-sign-up)).
 - **Database setup.** Every Job that makes a database or a role on the Azure
   server runs in `postgres-setup`, chuggy's included, a
   Job and a script each, because it runs as the administrator and that
@@ -5077,7 +5080,8 @@ always refused.
 under the same gate, and makes an identity only of an address Google verified.
 A person whose identity holds only GitHub links Google at `/settings` first:
 until then the gate takes them for a stranger. `tests/aks-kratos-providers.py`
-holds it.
+holds it. Sign-up there without an invite is off
+([Opening sign-up](#opening-sign-up)).
 
 An identity also holds an account because its owner, signed in by password or
 by passkey, pressed `Link GitHub` on `https://id.vteng.io/settings`, or because whoever
@@ -5187,6 +5191,64 @@ refused, the plane down, without the route, and never answering, and a cookie
 holding the text Kratos skips a hook on. It was not run through Hydra, the
 edge or the console. The permission's name, and what GitHub does with a
 callback it does not list, are GitHub's documentation.
+
+### Opening sign-up
+
+At `id.chug.gy` a person can be let to sign up without an invite: with GitHub,
+with Google, or with an e-mail address and a code mailed to it, adding a
+password in settings afterwards. **It is off.** All of it is one Kustomize
+component, `cluster/aks/ory/open-sign-up/`, and gtr has none of it.
+
+| | Closed, as now | Open |
+|---|---|---|
+| GitHub, Google | an identity for a browser holding an open invite link | an identity where the provider verified the address |
+| E-mail and a code | refused, and nothing is mailed | an identity once the right code comes back |
+| Password, passkey | refused by the access plane's gate | the same, and added in settings |
+| Signing in by a mailed code | no | yes, to any stored address |
+| Changing the address in settings | yes | no |
+| Recovery | off | off: a person who forgot a password signs in by code |
+
+The rate limits on `id.chug.gy` are the same in both.
+
+**Before opening it**, two things nothing here can hold:
+
+1. **Review the stored addresses nobody verified.** Open, every address stored
+   with an identity is a way to sign in as it, verified or not, so whoever
+   reads mail at a mistyped one gets that person's identity. List them, and
+   correct or delete each, or have its owner verify it:
+
+   ```sh
+   kubectl -n ory exec deploy/kratos -c kratos -- \
+     kratos list identities --page-size 500 --format json \
+     --endpoint http://127.0.0.1:4434 |
+     jq -r '.next_page_token as $next
+       | (.identities[] | . as $i | .verifiable_addresses[]?
+         | select(.verified | not) | [$i.id, .value] | @tsv),
+         (if ($next // "") != "" then "more: --page-token \($next)" else empty end)'
+   ```
+
+2. **The access plane's gate is up**, because every refusal in the table is its
+   answer: `kubectl -n chuggy rollout status deployment/chuggy-access-plane`.
+   While it is down nobody it would refuse is made an identity, and each is
+   shown an error page in place of the refusal.
+
+**To open it**, add one line to `cluster/aks/ory/kustomization.yaml`:
+
+```yaml
+components:
+  - over-gtr
+  - open-sign-up
+```
+
+It goes after `over-gtr`, which sets one of the same variables. **To close it**,
+take the line out: identities made meanwhile stay, and one whose only way in
+was a mailed code cannot sign in until it is opened again. The checks
+`aks-open-sign-up`, `aks-kratos-providers` and `aks-entry-point` hold the live
+render closed and refuse that line, so the commit that opens sign-up changes
+what they hold.
+
+`tests/aks-open-sign-up.py` renders both states and holds each. No check runs
+Kratos.
 
 ### Storage, and what it does and does not survive
 

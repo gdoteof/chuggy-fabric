@@ -1,0 +1,40 @@
+<div id="signup">
+  {{{card}}}
+  {{> js_setup nodes=nodes}}
+  {{#if extraPartial }}
+    {{> (extraPartial) }}
+  {{/if}}
+</div>
+{{! The image's own registration.hbs, with the rules and the script below. The
+    card is a provider's buttons and a code's form.
+
+    READ AGAINST THE IMAGE
+    sha256:46a7bac1ad0c67c692b37d0380613fd4618fd751afac2c5314aa8d3ae77ef1f0
+    because both are about where that image draws things, and
+    tests/aks-open-sign-up.py holds the pod to it.
+
+    The first rule hides the password and passkey forms, which the image draws
+    and the access plane's gate always refuses. HIDDEN IS NOT OFF: the gate is
+    what refuses one posted.
+
+    MESSAGE 4190001 IS THE GATE'S REFUSAL, whose own words are about invites.
+    The one a person meets here is a provider's account whose address the
+    provider did not verify, so the words drawn are about that.
+
+    THE SCRIPT IS FOR THE ENTER KEY, which presses a form's first button.
+    After a wrong code the image draws `Resend code` first. }}
+<style>
+  #signup form:has(input[name="password"]),
+  #signup form[data-testid="passkey-flow"] { display: none; }
+  #signup [data-testid="ui/message/4190001"] { font-size: 0; }
+  #signup [data-testid="ui/message/4190001"]::after {
+    content: "Verify your email address there first, or sign up with a code.";
+    font-size: 0.875rem;
+  }
+</style>
+<script>
+  document.querySelectorAll('button[name="resend"]').forEach((r) => {
+    const go = r.form && r.form.querySelector('button[name="method"]');
+    if (go && r.compareDocumentPosition(go) & Node.DOCUMENT_POSITION_FOLLOWING) r.before(go);
+  });
+</script>

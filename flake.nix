@@ -578,6 +578,11 @@
         aks-flow-mappings = import ./tests/aks-flow-mappings.nix { inherit pkgs; };
         aks-kratos-providers = import ./tests/aks-kratos-providers.nix { inherit pkgs; };
 
+        # And sign-up at id.chug.gy: closed as the live layer renders it, and
+        # open as it would render with the switch named, where only a proven
+        # address makes an identity; and each check run on a broken copy.
+        aks-open-sign-up = import ./tests/aks-open-sign-up.nix { inherit pkgs; };
+
         # And its Secrets: each one a workload there reads is written from the
         # Key Vault, as gtr's workloads read it.
         aks-secrets = import ./tests/aks-secrets.nix { inherit pkgs; };
