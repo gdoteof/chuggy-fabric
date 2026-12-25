@@ -18,9 +18,17 @@
 # pages' Content-Security-Policy refuses. It refuses a form that the browser
 # does not say came from the console, whatever the door let through.
 #
-# IT SERVES ONE STREAM, /v1/events, of what ended or resumed access, to one
-# reader: the orchestrator's server in `chug` (../chug/), which asks it inside
-# the cluster and not through the door. The configuration's `events` says which
+# AN INVITATION MAY CARRY `metadata`, a JSON object of at most 2,048 bytes that
+# whoever invites sets and nobody changes, by which a product says what the
+# invitation is for. The service stores it and never reads it. The tenant's list
+# of open invitations answers it, and the stream below tells it once the
+# invitation is accepted; the person invited is not shown it, nor who invited
+# them, and it is in no mail or log line.
+#
+# IT SERVES ONE STREAM, /v1/events, of what ended or resumed access and of each
+# invitation accepted, with who sent it and its `metadata`, to one reader: the
+# orchestrator's server in `chug` (../chug/), which asks it inside the cluster
+# and not through the door. The configuration's `events` says which
 # token opens it: Hydra's, for the audience https://identity.chug.gy/events
 # alone, to the client `chug-events`.
 #
@@ -117,7 +125,7 @@ spec:
           matchLabelKeys: [pod-template-hash]
       initContainers:
         - name: migrate
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3@sha256:c5209de0235335f241b1a9347d62dec9874fb930bca3a2039ec34d47cffe9e50
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:154af9f33dc54353ceac68bb10b9d8247c9f38b4@sha256:d945fbc1a727aacc6596a31ad622e4c03e8efde4356c0af73f43ca67631e056c
           imagePullPolicy: IfNotPresent
           args: [migrate, --config, /etc/identity/config.json]
           resources:
@@ -134,7 +142,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: identity
-          image: ${REGISTRY_LOGIN_SERVER}/identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3@sha256:c5209de0235335f241b1a9347d62dec9874fb930bca3a2039ec34d47cffe9e50
+          image: ${REGISTRY_LOGIN_SERVER}/identity/server:154af9f33dc54353ceac68bb10b9d8247c9f38b4@sha256:d945fbc1a727aacc6596a31ad622e4c03e8efde4356c0af73f43ca67631e056c
           imagePullPolicy: IfNotPresent
           args: [serve, --config, /etc/identity/config.json]
           ports:
