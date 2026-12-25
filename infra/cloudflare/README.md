@@ -2,13 +2,13 @@
 
 The Cloudflare API tokens chuggy's workloads use, each scoped to what it does.
 The Chuggy account's are declared here, so a plan shows what a token may do
-before it exists, and each one's credential goes from Cloudflare into
-infra/azure's Key Vault in the same apply, and nobody reads it on the way. The
-company account's `claude-sessions`, `kratos-courier` and
+before it exists, and each one's credential is put in infra/azure's Key Vault
+by `roll-tokens.py`, after the apply that makes the token ([Rolling](#rolling)).
+The company account's `claude-sessions`, `kratos-courier` and
 `terraform-chug-gy-dns` were made before they were governed here, so each is
 imported (below), and the table says where each one's credential is.
 
-| Token | May | From | Into the Key Vault as |
+| Token | May | From | In the Key Vault as |
 |---|---|---|---|
 | `chuggy-postgres-backup` | Object Read & Write on the R2 bucket `chuggy-postgres-backups`, in the company account | the cluster's egress address alone | `postgres-backup-r2-endpoint`, `-access-key-id`, `-secret-access-key` |
 | `chuggy-hosting-api` | Workers Scripts, D1, Workers KV Storage and Queues Write, and Workers R2 Storage Write and Account Analytics Read, on the account; no zone | the cluster's egress address alone | `chuggy-hosting-api-cloudflare-api-token` |
@@ -41,28 +41,46 @@ refuses it, S3 API included. The egress address is infra/azure's
 change to the cluster's outbound addresses is applied here straight after,
 or every request from the cluster is refused.
 
-A token is rotated by making the new one before deleting the old, then
-having External Secrets read the new credential at once rather than within
-its hour:
+## Rolling
 
-    CLOUDFLARE_API_TOKEN=$(az keyvault secret show --vault-name chuggy-production-kv \
-      --name cloudflare-token-admin --query value --output tsv) \
-    TF_VAR_personal_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
-      --name cloudflare-token-admin-personal --query value --output tsv) \
-    TF_VAR_company_token_admin=$(az keyvault secret show --vault-name chuggy-production-kv \
-      --name cloudflare-token-admin-company --query value --output tsv) \
-    TF_VAR_company_dns_token=$(az keyvault secret show --vault-name chuggy-production-kv \
-      --name cloudflare-token-company-dns --query value --output tsv) \
-      terraform apply -replace=cloudflare_account_token.postgres_backups \
-      -var-file=environments/production.tfvars
-    kubectl --context chuggy-production -n postgres-backup annotate --overwrite \
-      externalsecret postgres-backup-r2 force-sync="$(date +%s)"
+A token's live value is in the Key Vault, and in what reads it from there,
+alone. Terraform keeps the value it made a token with in its state, so a token
+made here is rolled after the apply that makes or replaces it, and rotated the
+same way, with no `-replace`:
 
-The annotation goes on the ExternalSecret, the one the ClusterExternalSecret
-makes in `postgres-backup`: it refreshes at once, and the annotation is then
-removed from it. One put on the ClusterExternalSecret is not copied to it. The
-context is the one `az aks get-credentials` names for the AKS cluster
-(infra/azure/README.md), so that the command reaches no other cluster.
+    ./roll-tokens.py                    # every token made here
+    ./roll-tokens.py postgres_backups   # one, as Terraform names it
+
+**The order is apply, then roll, and never the other way.** The apply also
+takes out of the state the vault secrets it once wrote (`secrets.tf`). While
+they are still there, an apply would write a dead value over a rolled one, so
+the script refuses a state that lists one.
+
+For each token it asks Cloudflare for a new value, which refuses the old one
+from then on, and writes the new one into the vault with the token's own
+expiry. It then has External Secrets read it at once rather than within its
+hour, and restarts the Hosting API, which reads its key only as it starts.
+The four readers share one secret, so naming one rolls all four. It ends at
+the first failure, naming what it rolled; a token it could not roll keeps its
+value in the vault. Its header says the rest.
+
+It runs signed in and initialised as in [Running it](#running-it), without the
+providers' tokens, which it reads from the vault itself, from an operator's
+address, with `kubectl`'s context `chuggy-production`, the one
+`az aks get-credentials` names for the AKS cluster (infra/azure/README.md). Its
+annotation goes on the ExternalSecret, the one the ClusterExternalSecret makes
+in the namespace: one put on the ClusterExternalSecret is not copied to it.
+
+A token added here is added to the script's tables, and its secret is made by
+its first roll and declared in `secrets.tf` after, as the import of a secret
+that is not there fails. `tests/roll-tokens.py` holds the tables to the tree.
+
+**What a plan here reads from the vault** is one secret's value, that of
+`postgres-backup-r2-endpoint`, which Terraform still writes and which is a URL.
+The others are declared without a value and read through Azure Resource
+Manager, which returns none. The nightly plan also reads
+`cloudflare-token-readers`, to sign in ([The readers](#the-readers)). So its
+identity, `cloudflare-planner`, needs those two secrets and no other.
 
 ## The token administrator
 
@@ -178,19 +196,19 @@ administrators or `terraform-chug-gy-dns`, so it can make, change or roll no
 token and write no record either. `readers.tf` makes one, `chuggy-reader`, in
 each account a token administrator here signs in to, and one,
 `chuggy-reader-dns`, for the `company_dns` provider, made through the company
-administrator, and puts their values in one Key Vault secret,
+administrator. `roll-tokens.py` writes the four into one Key Vault secret,
 `cloudflare-token-readers`: a JSON object keyed by the environment name each
-provider reads its token from, `CLOUDFLARE_API_TOKEN`,
-`TF_VAR_personal_token_admin`, `TF_VAR_company_token_admin` and
-`TF_VAR_company_dns_token`. A provider added here adds its reader and its key
-in one change, and `tests/cloudflare-readers.py` refuses one without the
-others; what reads the object changes with none of them.
+provider reads its token from. `readers.json` says which reader each name gets.
+A provider added here adds its reader and its key there in one change, and
+`tests/cloudflare-readers.py` refuses one without the others; what reads the
+object changes with none of them. The nightly plan then fails until the change
+is applied and the readers are rolled.
 
 Each reader has one policy of Reads alone, an administrator's on its own
 account and a zone's on its one zone, and is admitted from the cluster's
 egress address alone; no token here may write tokens, which the same test
-holds. The state the plan reads holds the value of every token made here, so
-whatever reads it may use each one from wherever that token's filter admits.
+holds. The state the plan reads holds a token's live value only from the apply
+that made it until the roll after it.
 
 The lock holds each provider's linux_arm64 `h1:`, since the cluster's nodes
 are Arm: the exception infra/azure/README.md describes.
@@ -256,5 +274,8 @@ is applied first, and the account's ID is looked up by name, so it is in no
 file here. infra/azure grants External Secrets read on each credential
 (`external_secrets_reads`), once it exists.
 
-The state, beside infra/azure's, holds the value of each token made here; an
-imported token's value is not in it.
+The state, beside infra/azure's, and a plan hold the value each token was made
+with, which is live only from the apply that made it until the roll after it
+([Rolling](#rolling)), and dead after. A refresh reads back the last four
+characters of the live one and no more. An imported token's value is in
+neither.

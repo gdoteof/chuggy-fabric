@@ -60,11 +60,3 @@ resource "cloudflare_account_token" "cutover" {
     }
   }
 }
-
-resource "azurerm_key_vault_secret" "cutover_token" {
-  name            = "cloudflare-token-cutover"
-  key_vault_id    = data.azurerm_key_vault.main.id
-  value           = cloudflare_account_token.cutover.value
-  content_type    = "Cloudflare API token chuggy-cutover: cutover/cloudflare.py's CLOUDFLARE_API_TOKEN"
-  expiration_date = local.cutover_expires
-}

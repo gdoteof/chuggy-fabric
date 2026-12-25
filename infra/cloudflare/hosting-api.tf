@@ -6,11 +6,11 @@
 # from the cluster's egress address alone, so a copy is of no use outside the
 # cluster.
 #
-# Its value goes from here into the Key Vault, which the secrets layer maps
-# into chuggy-hosting-api; nobody reads it on the way. Rotating it is the
-# README's `-replace`, then the force-sync of the ExternalSecret the
-# ClusterExternalSecret `chuggy-hosting-api` makes, as the README's rotation
-# does, then a restart of the API, which reads it at start.
+# The value the API uses is the one roll-tokens.py rolled, from Cloudflare into
+# the Key Vault, which the secrets layer maps into chuggy-hosting-api; the
+# state holds only the one it was made with, dead since. Rotating it is that
+# roll, which also syncs the ExternalSecret and restarts the API, as the API
+# reads it at start.
 locals {
   hosting_api = [
     "Workers Scripts Write",
@@ -39,10 +39,4 @@ resource "cloudflare_account_token" "hosting_api" {
   lifecycle {
     create_before_destroy = true
   }
-}
-resource "azurerm_key_vault_secret" "hosting_api_cloudflare_api_token" {
-  name         = "chuggy-hosting-api-cloudflare-api-token"
-  key_vault_id = data.azurerm_key_vault.main.id
-  value        = cloudflare_account_token.hosting_api.value
-  content_type = "Cloudflare API token: chuggy-hosting-api's value"
 }

@@ -540,6 +540,12 @@
         # deleted whatever the path, and no secret in an argument or output.
         backup-bucket = import ./tests/backup-bucket.nix { inherit pkgs; };
 
+        # The Cloudflare tokens' values, rolled into the Key Vault by
+        # infra/cloudflare/roll-tokens.py, run against fakes: a state from
+        # before the vault secrets left it is refused, a failure leaves the
+        # vault as it was, and no value is in an argument, a file or output.
+        roll-tokens = import ./tests/roll-tokens.nix { inherit pkgs; };
+
         # And the guard a merged plan of infra/azure is read by before it is applied:
         # what it refuses, its two lists pinned, and no value printed.
         azure-apply-guard = import ./tests/azure-apply-guard.nix { inherit pkgs; };
