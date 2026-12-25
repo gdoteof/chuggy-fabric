@@ -10,9 +10,9 @@
 # bucket's objects (company.tf), as that token could lift the bucket's lock.
 #
 # R2's S3 credential is the token's ID and the SHA-256, in hex, of its value.
-# Each goes from here into the Key Vault, which the secrets layer maps into
-# postgres-backup-r2; nobody reads it on the way. Rotating it (README.md)
-# makes the new token before deleting the old.
+# roll-tokens.py rolls that value and writes both into the Key Vault, which the
+# secrets layer maps into postgres-backup-r2; the state holds only the value it
+# was made with, dead since. Rotating it is that roll (README.md).
 
 resource "cloudflare_account_token" "postgres_backups" {
   provider   = cloudflare.company
@@ -54,18 +54,4 @@ resource "azurerm_key_vault_secret" "postgres_backup_r2_endpoint" {
   key_vault_id = data.azurerm_key_vault.main.id
   value        = "https://${local.company_account_id}.r2.cloudflarestorage.com"
   content_type = "R2's S3 endpoint for the account"
-}
-
-resource "azurerm_key_vault_secret" "postgres_backup_r2_access_key_id" {
-  name         = "postgres-backup-r2-access-key-id"
-  key_vault_id = data.azurerm_key_vault.main.id
-  value        = cloudflare_account_token.postgres_backups.id
-  content_type = "R2 access key ID: the token chuggy-postgres-backup's ID"
-}
-
-resource "azurerm_key_vault_secret" "postgres_backup_r2_secret_access_key" {
-  name         = "postgres-backup-r2-secret-access-key"
-  key_vault_id = data.azurerm_key_vault.main.id
-  value        = sha256(cloudflare_account_token.postgres_backups.value)
-  content_type = "R2 secret access key: the SHA-256 of the token chuggy-postgres-backup's value"
 }

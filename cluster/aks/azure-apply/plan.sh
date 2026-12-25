@@ -11,8 +11,9 @@
 # to $WORK_DIR/changes, `none` or `some`, written last, so a run that stopped
 # before it leaves apply.sh nothing to apply. The plan as Terraform prints it
 # goes to the log, where Terraform masks sensitive values. Neither file is
-# printed: both hold in clear what the root's state holds, such as
-# infra/cloudflare's token values.
+# printed: both hold in clear what the root's state holds and the variables it
+# was given, for infra/cloudflare the tokens it signs in with and the value each
+# token it makes was made with, live until the roll after its apply.
 #
 # AN `ephemeral` BLOCK IS REFUSED BEFORE THE PLAN. Terraform opens an ephemeral
 # resource while it plans and again while it applies, one of azapi's opens by

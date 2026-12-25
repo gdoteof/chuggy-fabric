@@ -7,20 +7,21 @@
 # `system:serviceaccount:drift:cloudflare-planner`; nothing here can widen it.
 # It reads two blobs, the states `chuggy.tfstate` and
 # `fabric/cloudflare/production.tfstate`; it is Reader on the Key Vault and the
-# egress address; it reads the values of the six vault secrets
-# infra/cloudflare writes; and it sends records by the drift rule. It writes
-# nothing in Azure but those records.
+# egress address; of the vault's values it needs two, the readers
+# (`cloudflare-token-readers`), which sign the plan in to Cloudflare, and the
+# backup's endpoint, which infra/cloudflare still writes; and it sends records
+# by the drift rule. It writes nothing in Azure but those records.
 #
-# WHAT IT READS HOLDS WRITERS. That state and those secrets hold the value of
-# every token infra/cloudflare makes, and two of the tokens are admitted from
-# the egress address a pod here leaves by: `postgres_backups`, which writes the
-# backup bucket's objects (infra/cloudflare/postgres-backup.tf), and
-# `hosting_api`, which writes Workers scripts, D1, Workers KV, Queues and R2
-# storage (infra/cloudflare/hosting-api.tf). So whatever runs as
-# `cloudflare-planner` can write what those two write, though the plan itself
-# signs in to Cloudflare with the readers alone (plan.yaml). `cutover` and
-# `claude_sessions` are admitted from the operators' addresses alone, and the
-# tokens made elsewhere and imported have no value in the state.
+# THE STATE HOLDS A LIVE WRITER ONLY BETWEEN AN APPLY AND ITS ROLL. It keeps the
+# value each token infra/cloudflare makes was made with, and
+# infra/cloudflare/roll-tokens.py makes that value a dead one after the apply.
+# Until it has, whatever runs as `cloudflare-planner` can use a token made then
+# that is admitted from the egress address a pod here leaves by:
+# `postgres_backups`, which writes the backup bucket's objects
+# (infra/cloudflare/postgres-backup.tf), or `hosting_api`, which writes Workers
+# scripts, D1, Workers KV, Queues and R2 storage
+# (infra/cloudflare/hosting-api.tf). The plan itself signs in to Cloudflare with
+# the readers alone (plan.yaml).
 #
 # WHO MAY RUN AS IT is whoever may create a pod, a Job or a token here. No Role
 # or binding is in this namespace and none anywhere has a subject here

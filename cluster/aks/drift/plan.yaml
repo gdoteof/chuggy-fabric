@@ -21,8 +21,9 @@
 # record and never this one.
 #
 # WHAT HOLDS A SECRET STAYS IN MEMORY. The checkout and the work directory are
-# one `medium: Memory` volume: the saved plan and its JSON hold the value of
-# every token infra/cloudflare makes, and never reach a node's disk. The
+# one `medium: Memory` volume: the saved plan and its JSON hold the readers it
+# signs in with, and the value each token infra/cloudflare makes was made with,
+# live until the roll after its apply; neither reaches a node's disk. The
 # providers and Terraform's binary are no secret, and are on disk.
 #
 # AZURE'S TOKEN GOES TO `plan` AND `record` ALONE. It is injected into every
@@ -138,7 +139,7 @@ spec:
               resources:
                 # Terraform's own use, an estimate of 1Gi, and what the memory
                 # volume holds beside the checkout: each provider's archive
-                # while init unpacks it, up to about 35 MiB, and the plan.
+                # while init unpacks it, up to about 60 MB, and the plan.
                 requests: { cpu: 250m, memory: 384Mi }
                 limits: { memory: 1344Mi }
               volumeMounts:
