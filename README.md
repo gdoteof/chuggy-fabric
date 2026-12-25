@@ -2912,11 +2912,12 @@ It reads its secrets from the vault itself, by name, as its configuration
 names them (its `secrets` of kind `AzureKeyVault`), signing in as the managed
 identity `chuggy-production-chug`, federated with the service account `chug`
 in the namespace `chug`, whose client ID is the output `chug_client_id`. That
-identity holds Key Vault Secrets User on each of its eight secrets, one role
+identity holds Key Vault Secrets User on each of its nine secrets, one role
 assignment each, and on nothing else, so none of them is in a Kubernetes
 Secret: its database password, the files signing key, the GitHub App key,
-the GitHub App's client secret, the job identity key, the session key, the web
-client's secret and the key it signs Web Push notifications with.
+the GitHub App's client secret, the job identity key, the RSA key that is to
+replace it, the session key, the web client's secret and the key it signs Web
+Push notifications with.
 
 No secret value is Terraform's. Each secret is declared in
 `infra/azure/chug.tf` as an Azure Resource Manager resource (`azapi`), which
