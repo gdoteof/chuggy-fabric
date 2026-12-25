@@ -63,9 +63,9 @@
 #
 # WHAT LEAVES THE JOB. The saved plan, its JSON and every token stay in a
 # directory outside the checkout that is removed on exit, and out of the log,
-# since the state holds the Postgres administrator's password and the JSON
-# prints it in full. Terraform's own output goes to the log, where it masks
-# sensitive values. The handoffs are azure-plan/changes.json,
+# since the JSON prints in full whatever secret the state holds. Terraform's
+# own output goes to the log, where it masks sensitive values. The handoffs
+# are azure-plan/changes.json,
 # `{"version":1,"changes":[{"subject","effect"}]}`, made from the JSON alone,
 # with each subject the resource change's `address` exactly, as the applier's
 # guard matches it, the effect guard.py's `effect`, data sources and no-ops
