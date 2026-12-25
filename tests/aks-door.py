@@ -2559,6 +2559,8 @@ RUN_BREAKAGES = [
      with_rules(lambda r: [x["match"].update(url=f"http<s?>://{HOST}/v1/tenants/<[^/?]+>/sign-in<.*>") for x in r if x["id"] == "chug-sign-in"])),
     ("chug-job-identity matching below a document", "GET /job-identity/chuggy/jwks/x without a session is", CONFIG,
      with_rules(lambda r: [x["match"].update(url=f"http<s?>://{HOST}/job-identity/<.+>") for x in r if x["id"] == "chug-job-identity"])),
+    ("chug-page matching a tenant's key set too", "GET /job-identity/chuggy/jwks without a session is 500", CONFIG,
+     with_rules(lambda r: [x["match"].update(url=x["match"]["url"].replace("|jwks)$", ")$")) for x in r if x["id"] == "chug-page"])),
     ("the session asked by the caller's method", "a DELETE is",
      with_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method")), RULES_LIST),
     ("chug-page signing for next.chug.gy", "/runs/new becomes", CONFIG,
