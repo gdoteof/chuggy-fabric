@@ -101,25 +101,3 @@ import {
   to = azapi_resource.postgres_admin_password
   id = "${azurerm_key_vault.main.id}/secrets/postgres-admin-password"
 }
-
-import {
-  to = azurerm_postgresql_flexible_server.main
-  id = "${azurerm_resource_group.main.id}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${local.name}"
-}
-
-# Forgotten and not destroyed: the state that held the value is what goes.
-removed {
-  from = random_password.postgres_admin
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = azurerm_key_vault_secret.postgres_admin_password
-
-  lifecycle {
-    destroy = false
-  }
-}
