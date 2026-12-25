@@ -7,7 +7,9 @@
 # egress address alone.
 #
 # Their values are one Key Vault secret, a JSON object keyed by the environment
-# name each provider reads its token from. A provider added here adds its
+# name each provider reads its token from. readers.json names the secret and
+# each key's reader, and roll-tokens.py writes it: the state holds only the
+# values the readers were made with, dead since. A provider added here adds its
 # reader and its key, and what reads the object changes with neither.
 locals {
   # Everything a plan here refreshes through an administrator's provider: each
@@ -104,16 +106,4 @@ resource "cloudflare_account_token" "reader_company_dns" {
   lifecycle {
     create_before_destroy = true
   }
-}
-
-resource "azurerm_key_vault_secret" "readers" {
-  name         = "cloudflare-token-readers"
-  key_vault_id = data.azurerm_key_vault.main.id
-  value = jsonencode({
-    CLOUDFLARE_API_TOKEN        = cloudflare_account_token.reader.value
-    TF_VAR_personal_token_admin = cloudflare_account_token.reader_personal.value
-    TF_VAR_company_token_admin  = cloudflare_account_token.reader_company.value
-    TF_VAR_company_dns_token    = cloudflare_account_token.reader_company_dns.value
-  })
-  content_type = "Cloudflare API tokens: the readers, each keyed by the environment name its provider reads"
 }

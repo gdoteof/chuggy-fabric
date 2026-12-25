@@ -71,8 +71,9 @@ only by their own directory.
     infra/azure/                    the Azure environment in Terraform: its
                                     network and the AKS cluster, one root
                                     module per cloud
-    infra/cloudflare/               the Cloudflare tokens workloads use, each
-                                    written into the Azure Key Vault
+    infra/cloudflare/               the Cloudflare tokens workloads use, and
+                                    the roll that puts each in the Azure Key
+                                    Vault
     infra/job-identity/             what makes Google Cloud and Anthropic
                                     trust the orchestrator's job identity
                                     tokens
@@ -1729,7 +1730,8 @@ there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes
 none; it lands in `postgres-backup` for the dump and in `postgres-setup` for
 the Job that sets it. The three `postgres-backup-r2-*` are
-the R2 credential, which `infra/cloudflare` writes. The nine rows after
+the R2 credential: `infra/cloudflare`'s apply writes the endpoint and its
+`roll-tokens.py` the other two. The nine rows after
 `chug-gy-oidc-session-key` are gtr's services' ([gtr's services on
 AKS](#gtrs-services-on-aks)): each is gtr's value, made by hand there, but
 `sirdocalot-password`, which is new, and from which `sirdocalot`'s
@@ -1834,8 +1836,8 @@ secrets are.
 
 The Hosting API's three rows are new, and not gtr's
 ([The Hosting API](#the-hosting-api)). `chuggy-hosting-api-cloudflare-api-token`
-is `infra/cloudflare`'s, which makes the token and writes it into the vault
-(`hosting-api.tf`). The other two, the operator's token and
+is `infra/cloudflare`'s, which makes the token (`hosting-api.tf`) and whose
+`roll-tokens.py` writes its value into the vault. The other two, the operator's token and
 `chuggy_hosting_owner`'s password, from which the ExternalSecret composes
 `database-url`, are generated into the vault, never printed and without a
 newline:
@@ -3845,10 +3847,11 @@ rules, from this tree, through a token of its own that lasts an hour
 The credential is the token `chuggy-postgres-backup`, which
 [`infra/cloudflare`](infra/cloudflare/README.md) makes: Object Read & Write on
 `chuggy-postgres-backups` alone, and only from the cluster's egress address,
-so a stolen copy is of no use outside the cluster. Its apply writes the three
-Key Vault secrets the mapping reads, `postgres-backup-r2-endpoint`,
+so a stolen copy is of no use outside the cluster. The mapping reads three Key
+Vault secrets: `postgres-backup-r2-endpoint`, which its apply writes, and
 `postgres-backup-r2-access-key-id` and `postgres-backup-r2-secret-access-key`,
-and nobody reads them on the way.
+which the roll after it writes
+([Rolling](infra/cloudflare/README.md#rolling)).
 
 `postgres-backup-password`, the dump's role's, is already there, and the
 server administrator's password is not in this namespace.
@@ -4243,19 +4246,20 @@ contents and values never leave the run.
 CronJob `cloudflare-plan`, at 04:30 UTC, which runs the applier's own scripts,
 so the two checks cannot plan or count differently. It signs in to Azure as
 `cloudflare-planner`, which the account layer lets read the two states the plan
-reads, the Key Vault's secrets `infra/cloudflare` writes and the egress address,
-and send by the drift rule. It signs in to Cloudflare as the readers
+reads, the Key Vault secrets it needs and the egress address, and send by the
+drift rule. It needs the values of two of those secrets, the readers and the
+backup's endpoint. It signs in to Cloudflare as the readers
 (`infra/cloudflare/README.md`, "The readers"), read from the Key Vault into the
 plan's environment, and never as an administrator or `terraform-chug-gy-dns`.
 
-What it reads holds writers. The state and those secrets hold every token
-`infra/cloudflare` makes, and two are admitted from the cluster's egress
-address: the backup's, which writes the backup bucket's objects, and the
-Hosting API's, which writes Workers, D1, KV, Queues and R2. So whatever runs as
-`cloudflare-planner` can write what those do. Whoever may create a pod, a Job
-or a token in `drift` can: the cluster's administrators, Flux and Tekton's
-controller, each of which reads those Secrets already
-(`cluster/aks/drift/platform.yaml`).
+The state it reads holds the value each token was made with, dead once the token
+is rolled, which is done after every apply that makes one
+(`infra/cloudflare/README.md`, "Rolling"). Between the two, whatever runs as
+`cloudflare-planner` can write what a token made then does, if it is admitted
+from the cluster's egress address, as the backup's and the Hosting API's are.
+Whoever may create a pod, a Job or a token in `drift` runs as it: the cluster's
+administrators, Flux and Tekton's controller, each of which reads those tokens'
+Secrets already (`cluster/aks/drift/platform.yaml`).
 
 An operator reads a night's run, or starts one, and deletes the one started
 once it is read:

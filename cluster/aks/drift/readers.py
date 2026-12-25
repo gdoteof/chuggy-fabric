@@ -6,7 +6,7 @@
 The nightly plan of infra/cloudflare runs plan.sh through this (plan.yaml). The
 readers are the Key Vault secret `cloudflare-token-readers`, a JSON object
 keyed by the environment name each provider reads its token from
-(infra/cloudflare/readers.tf). This reads it as the pod's workload identity and
+(infra/cloudflare/readers.json). This reads it as the pod's workload identity and
 becomes the program, with those names added to its own environment.
 
 THE TOKENS REACH THE PROGRAM'S ENVIRONMENT AND NOWHERE ELSE: no Kubernetes

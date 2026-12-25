@@ -33,12 +33,13 @@ is on a memory volume, and the providers are not. `drift-scripts` carries
 exactly the seven files the containers run, each as the tree has it,
 unsubstituted; apply.sh is not one.
 
-readers.py READS WHAT readers.tf WRITES, run by this Python against an Entra
-and a Key Vault on loopback. It asks Entra for the vault's scope in exchange
-for the pod's token, and the vault for the secret readers.tf names; the program
-gets the readers beside the rest of the environment, and its arguments; the
-names alone are printed. Two accounts, three, and every key readers.tf's secret
-has are taken. A key that is a path, an ARM_ name or another TF_VAR_, an empty
+readers.py READS WHAT readers.json NAMES, from which
+infra/cloudflare/roll-tokens.py writes the secret, run by this Python against an
+Entra and a Key Vault on loopback. It asks Entra for the vault's scope in
+exchange for the pod's token, and the vault for the secret readers.json names;
+the program gets the readers beside the rest of the environment, and its
+arguments; the names alone are printed. Two accounts, three, and every key
+readers.json has are taken. A key that is a path, an ARM_ name or another TF_VAR_, an empty
 or numeric value, no default account, a list, no JSON and a 403 each run
 nothing, and print no value.
 
@@ -333,13 +334,9 @@ for container in (pod.get("initContainers") or []) + pod["containers"]:
 
 # --- readers.py -------------------------------------------------------------
 
-READERS_TF = (ROOT / "infra/cloudflare/readers.tf").read_text()
-secret = re.search(r'resource "azurerm_key_vault_secret" "readers" \{\n(.*?)\n\}', READERS_TF, re.S)
-named = re.search(r'^  name\s*=\s*"([^"]+)"', secret[1], re.M) if secret else None
-encoded = re.search(r"jsonencode\(\{\n(.*?)\n  \}\)", secret[1], re.S) if secret else None
-SECRET = named[1] if named else None
-KEYS = re.findall(r"^\s*(\w+)\s*=", encoded[1], re.M) if encoded else []
-check(SECRET and KEYS, "infra/cloudflare/readers.tf names no Key Vault secret `readers` of a JSON object")
+READERS = json.loads((ROOT / "infra/cloudflare/readers.json").read_text())
+SECRET, KEYS = READERS.get("secret"), list(READERS.get("tokens") or {})
+check(SECRET and KEYS, "infra/cloudflare/readers.json names no secret, or no tokens")
 finish()
 
 FEDERATED, ISSUED, VALUE = "FEDERATED-TOKEN-VALUE", "ISSUED-ACCESS-TOKEN", "READER-TOKEN-VALUE"
@@ -352,7 +349,7 @@ PROGRAM.write_text(
 
 
 class Azure(BaseHTTPRequestHandler):
-    """Entra's token endpoint, and a vault holding `held` under readers.tf's
+    """Entra's token endpoint, and a vault holding `held` under readers.json's
     name and answering `status`."""
 
     asked, status, held = [], 200, ""
@@ -430,7 +427,7 @@ DEFAULT, SECOND, THIRD = "CLOUDFLARE_API_TOKEN", "TF_VAR_personal_token_admin", 
 for name, readers in {
     "two": tokens(DEFAULT, SECOND),
     "three": tokens(DEFAULT, SECOND, THIRD),
-    "readers-tf": tokens(*KEYS),
+    "readers-json": tokens(*KEYS),
 }.items():
     status, given, printed, environment = read(name, readers)
     check(status == 0 and given is not None, f"readers.py, {name}: exit {status}, ran {given is not None}: {printed}")

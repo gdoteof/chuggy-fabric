@@ -23,11 +23,12 @@ for `api_token = var.<v>`. It signs in as a token administrator with no
 `api_token` or a `<v>` ending `_token_admin`, and with a zone's token for a
 `<v>` ending `_token`; any other `<v>` or `api_token` is a finding, as is one
 environment name read by two providers.
-`azurerm_key_vault_secret.readers` is declared once, named
-`cloudflare-token-readers`, its value a `jsonencode` of exactly those names,
-each `= cloudflare_account_token.<x>.value`, no name and no `<x>` twice; each
-`<x>` is declared. An administrator's reader is made through the provider its
-name is read by; a zone's through an administrator's provider.
+readers.json, from which roll-tokens.py writes the readers' secret, names that
+secret `cloudflare-token-readers`, which `local.token_secrets` declares, and
+maps exactly those names, each to the `<x>` of a `cloudflare_account_token.<x>`,
+no name and no `<x>` twice; each `<x>` is declared. An administrator's reader
+is made through the provider its name is read by; a zone's through an
+administrator's provider.
 
 EVERY READER ONLY READS. Each reader has the `account_id` of the
 administrator it is made through, `local.<p>account_id`. An administrator's
@@ -52,7 +53,8 @@ account. Each reader's `condition` is the egress address alone:
 `local.reader_permissions` and `local.zone_reader_permissions` are each
 declared once, a list of plain strings each ending ` Read`.
 
-NO TOKEN WHOSE VALUE STATE HOLDS WRITES TOKENS. No string in any .tf here,
+NO TOKEN MADE HERE WRITES TOKENS. State holds the value each is made with until
+it is rolled, so whoever read one that did could make any other. No string in any .tf here,
 a template's included, names `API Tokens Write` or `API Tokens Edit`, and
 none that holds a template names `API Tokens`, which this cannot resolve.
 
@@ -61,20 +63,22 @@ name says, and lets the reader refresh everything a plan here refreshes
 through its account's administrator, nor that a zone's reader reads the zone
 its provider writes. That is the plan's to show.
 
-THE CASES, (a) to (t), each on a copy of the layer, after the tree, each
+THE CASES, (a) to (x), each on a copy of the layer, after the tree, each
 refused with the finding named in CASES. A case whose
 text is not found in the copy fails.
 
 Exit 0 clean, 1 on a finding.
 """
 
+import json
 import re
 import sys
 import tempfile
 from pathlib import Path
 
 LAYER = Path("infra/cloudflare")
-SECRET_BLOCK = "readers"
+READERS_FILE = "readers.json"
+SECRETS_LIST = "token_secrets"
 SECRET_NAME = "cloudflare-token-readers"
 WRITES_TOKENS = re.compile(r"API Tokens (?:Write|Edit)\b")
 OPENERS = {"{": "}", "[": "]", "(": ")"}
@@ -288,6 +292,31 @@ def provider_of(file, own):
     return file.text(own["provider"]) if "provider" in own else "cloudflare"
 
 
+def once(pairs):
+    """A JSON object, refused where it names a key twice."""
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("a key is named twice")
+    return dict(pairs)
+
+
+def read_readers(path, findings):
+    """readers.json: the secret's name, and each environment name's token."""
+    try:
+        parsed = json.loads(path.read_text(), object_pairs_hook=once)
+    except (OSError, ValueError) as error:
+        findings.append(f"{path.name} cannot be read: {error}")
+        return None, {}
+    tokens = parsed.get("tokens") if isinstance(parsed, dict) and set(parsed) == {"secret", "tokens"} else None
+    if not isinstance(tokens, dict) or not all(isinstance(block, str) for block in tokens.values()):
+        findings.append(f"{path.name} is not a `secret` and its `tokens`, each name to a token's")
+        return None, {}
+    if parsed["secret"] != SECRET_NAME:
+        findings.append(f"{path.name}'s secret is not named {SECRET_NAME}")
+    for block in sorted({block for block in tokens.values() if list(tokens.values()).count(block) > 1}):
+        findings.append(f"{path.name} gives cloudflare_account_token.{block} twice")
+    return parsed["secret"], tokens
+
+
 def check(root):
     directory = root / LAYER
     if not directory.is_dir():
@@ -335,13 +364,13 @@ def check(root):
                 if labels[1] in tokens:
                     findings.append(f"{file.name}: cloudflare_account_token.{labels[1]} is declared twice")
                 tokens[labels[1]] = (file, file.attributes(open_, close, findings))
-            elif kind == "resource" and labels == ["azurerm_key_vault_secret", SECRET_BLOCK]:
-                secrets.append((file, file.attributes(open_, close, findings)))
             elif kind == "locals":
                 own = file.attributes(open_, close, findings)
                 for local in PERMISSION_LISTS:
                     if local in own:
                         permissions.append((local, file, own[local]))
+                if SECRETS_LIST in own:
+                    secrets.append((file, own[SECRETS_LIST]))
 
     administrators = {where: prefix for where, prefix, administrator in providers.values() if administrator}
     if not administrators:
@@ -371,49 +400,20 @@ def check(root):
             findings.append(f"{file.name}: local.{local} holds a template")
 
     # The secret, and through it the readers.
-    readers = {}
+    secret, readers = read_readers(directory / READERS_FILE, findings)
     if len(secrets) != 1:
-        findings.append(f"azurerm_key_vault_secret.{SECRET_BLOCK} is declared {len(secrets)} times, not once")
-    for file, own in secrets:
-        where = f"{file.name}: azurerm_key_vault_secret.{SECRET_BLOCK}"
-        if file.text(own.get("name", (0, 0))) != f'"{SECRET_NAME}"':
-            findings.append(f"{where} is not named {SECRET_NAME}")
-        value = file.text(own.get("value", (0, 0)))
-        body = re.fullmatch(r"jsonencode\(\{(.*)\}\)", value)
-        if not body:
-            findings.append(f"{where}'s value is not a jsonencode of one object")
-            continue
-        first, last = own["value"]
-        lines = []
-        start = None
-        for t in file.top[first:last]:
-            if t.kind == "newline":
-                if start is not None:
-                    lines.append(" ".join(file.code[start:end].split()))
-                start = None
-            else:
-                start = t.start if start is None else start
-                end = t.end
-        for line in lines[1:]:
-            entry = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*) = cloudflare_account_token\.([a-z0-9_]+)\.value", line)
-            if not entry:
-                if line != "})":
-                    findings.append(f"{where} holds `{line}`, not `<NAME> = cloudflare_account_token.<x>.value`")
-                continue
-            key, block = entry.groups()
-            if key in readers:
-                findings.append(f"{where} names {key} twice")
-            if block in [b for b, _ in readers.values()]:
-                findings.append(f"{where} gives cloudflare_account_token.{block} twice")
-            readers[key] = (block, where)
+        findings.append(f"local.{SECRETS_LIST} is declared {len(secrets)} times, not once")
+    for file, (first, last) in secrets:
+        if secret not in [t.text for t in file.top[first:last] if t.kind == "string"]:
+            findings.append(f"{file.name}: local.{SECRETS_LIST} does not declare {READERS_FILE}'s secret, {secret}")
 
     for key in sorted(set(providers) - set(readers)):
         findings.append(f"provider {providers[key][0]} reads {key}, and the secret {SECRET_NAME} has no reader for it")
     for key in sorted(set(readers) - set(providers)):
-        findings.append(f"{readers[key][1]} names {key}, which no cloudflare provider reads")
+        findings.append(f"{READERS_FILE} names {key}, which no cloudflare provider reads")
 
     for key in sorted(set(readers) & set(providers)):
-        block, _ = readers[key]
+        block = readers[key]
         provider, prefix, administrator = providers[key]
         if block not in tokens:
             findings.append(f"cloudflare_account_token.{block}, {key}'s reader, is not declared")
@@ -488,8 +488,8 @@ CASES = [
      swap('reader_permissions = ["Account API Tokens Read"]',
           'reader_permissions = ["Account API Tokens Read", "Workers Scripts Write"]'),
      "'Workers Scripts Write', which is not a Read"),
-    ("(b) the secret drops TF_VAR_personal_token_admin", "readers.tf",
-     swap("    TF_VAR_personal_token_admin = cloudflare_account_token.reader_personal.value\n", ""),
+    ("(b) the secret drops TF_VAR_personal_token_admin", READERS_FILE,
+     swap('    "TF_VAR_personal_token_admin": "reader_personal",\n', ""),
      "reads TF_VAR_personal_token_admin, and the secret"),
     ("(c) reader_personal loses its provider", "readers.tf",
      swap("  provider   = cloudflare.personal\n", "", READER_HEAD.format("personal")),
@@ -508,7 +508,7 @@ CASES = [
     ("(g) hosting-api's list gains Account API Tokens Write", "hosting-api.tf",
      swap('    "Account Analytics Read",\n', '    "Account Analytics Read",\n    "Account API Tokens Write",\n'),
      "'Account API Tokens Write' writes tokens"),
-    ("(h) the secret named for one reader", "readers.tf",
+    ("(h) the secret named for one reader", READERS_FILE,
      swap(f'"{SECRET_NAME}"', '"cloudflare-token-reader"'),
      f"is not named {SECRET_NAME}"),
     ("(i) reader_company gains a zone DNS Write policy", "readers.tf",
@@ -529,8 +529,8 @@ CASES = [
      swap('provider "azurerm" {',
           'provider "cloudflare" {\n  alias     = "zone_dns"\n  api_token = var.zone_dns_token\n}\n\nprovider "azurerm" {'),
      f"provider cloudflare.zone_dns reads TF_VAR_zone_dns_token, and the secret {SECRET_NAME} has no reader for it"),
-    ("(n) the secret drops TF_VAR_company_dns_token", "readers.tf",
-     swap("    TF_VAR_company_dns_token    = cloudflare_account_token.reader_company_dns.value\n", ""),
+    ("(n) the secret drops TF_VAR_company_dns_token", READERS_FILE,
+     swap(',\n    "TF_VAR_company_dns_token": "reader_company_dns"', ""),
      f"provider cloudflare.company_dns reads TF_VAR_company_dns_token, and the secret {SECRET_NAME} has no reader"),
     ("(o) zone_reader_permissions gains DNS Write", "readers.tf",
      swap('zone_reader_permissions = ["DNS Read"]', 'zone_reader_permissions = ["DNS Read", "DNS Write"]'),
@@ -554,6 +554,18 @@ CASES = [
      swap("  api_token = var.company_dns_token\n", "  api_token = var.company_dns_key\n"),
      "provider cloudflare.company_dns signs in with var.company_dns_key, "
      "neither a token administrator's nor a zone's token"),
+    ("(u) one reader for two names", READERS_FILE,
+     swap('"reader_company"', '"reader_personal"'),
+     "gives cloudflare_account_token.reader_personal twice"),
+    ("(v) a name no provider reads", READERS_FILE,
+     swap("TF_VAR_company_dns_token", "TF_VAR_zone_dns_token"),
+     f"{READERS_FILE} names TF_VAR_zone_dns_token, which no cloudflare provider reads"),
+    ("(w) the secret is not declared", "secrets.tf",
+     swap(f'    "{SECRET_NAME}",\n', ""),
+     f"local.{SECRETS_LIST} does not declare {READERS_FILE}'s secret"),
+    ("(x) a name twice", READERS_FILE,
+     swap("TF_VAR_company_dns_token", "TF_VAR_company_token_admin"),
+     "a key is named twice"),
 ]
 
 
@@ -563,7 +575,7 @@ def run_cases(root):
         with tempfile.TemporaryDirectory() as work:
             target = Path(work) / LAYER
             target.mkdir(parents=True)
-            for path in (root / LAYER).glob("*.tf"):
+            for path in [*(root / LAYER).glob("*.tf"), root / LAYER / READERS_FILE]:
                 (target / path.name).write_text(path.read_text())
             path = target / file
             changed = edit(path.read_text())

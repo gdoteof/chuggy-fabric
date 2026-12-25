@@ -1,0 +1,9 @@
+{
+  "secret": "cloudflare-token-readers",
+  "tokens": {
+    "CLOUDFLARE_API_TOKEN": "reader",
+    "TF_VAR_personal_token_admin": "reader_personal",
+    "TF_VAR_company_token_admin": "reader_company",
+    "TF_VAR_company_dns_token": "reader_company_dns"
+  }
+}
