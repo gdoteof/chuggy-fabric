@@ -75,7 +75,7 @@ output "postgres_admin_login" {
 
 output "postgres_admin_password_secret" {
   description = "The Key Vault secret holding the Postgres administrator's password."
-  value       = azurerm_key_vault_secret.postgres_admin_password.name
+  value       = azapi_resource.postgres_admin_password.name
 }
 
 output "subscription_id" {

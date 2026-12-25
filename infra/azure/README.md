@@ -218,10 +218,13 @@ Azure role assignment the account layer makes; anyone else needs one too.
   hours; the second waits for `drift_missing_alert`, set once both checks
   have sent. README "Drift" says more.
 
-The Postgres administrator's password is generated here. It is kept in state
-and in the Key Vault secret `postgres-admin-password`, and nowhere else; no
-output prints it. Making that secret needs Key Vault Secrets Officer, which
-the account layer grants every superadmin.
+The Postgres administrator's password is in the Key Vault secret
+`postgres-admin-password` alone, declared here without its value, so no plan
+or state holds it. An operator changes it with
+`az postgres flexible-server update --admin-password` and
+`az keyvault secret set`, both, since neither follows the other. Setting the
+secret needs Key Vault Secrets Officer, which the account layer grants every
+superadmin.
 
 ## What it costs
 
