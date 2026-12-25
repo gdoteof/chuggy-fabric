@@ -73,6 +73,9 @@ only by their own directory.
                                     module per cloud
     infra/cloudflare/               the Cloudflare tokens workloads use, each
                                     written into the Azure Key Vault
+    infra/job-identity/             what makes Google Cloud and Anthropic
+                                    trust the orchestrator's job identity
+                                    tokens
     cutover/                        the runbook and scripts that move
                                     production from gtr to AKS and onto
                                     chug.gy, keeping every record

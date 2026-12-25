@@ -1,5 +1,5 @@
-# The Azure environment under infra/azure, and the Cloudflare tokens under
-# infra/cloudflare: that their Terraform is formatted, that each takes one
+# The Azure environment under infra/azure, the Cloudflare tokens under
+# infra/cloudflare, and the trust in job identities under infra/job-identity: that their Terraform is formatted, that each takes one
 # version of each provider and has a CLI ceiling (terraform-pins.py), that
 # each Cloudflare provider has a reader that only reads, and that no token
 # there may write tokens (cloudflare-readers.py), that the audit log's filter
@@ -16,6 +16,7 @@ pkgs.runCommand "chuggy-azure-infra" {
   root=${../.}
   tofu fmt -check -recursive -diff "$root/infra/azure"
   tofu fmt -check -recursive -diff "$root/infra/cloudflare"
+  tofu fmt -check -recursive -diff "$root/infra/job-identity"
   python3 -I ${./terraform-pins.py} "$root"
   python3 -I ${./cloudflare-readers.py} "$root"
   python3 -I ${./audit-transform.py} "$root"
