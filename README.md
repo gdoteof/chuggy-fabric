@@ -1723,7 +1723,7 @@ invitations. `kratos-google-client-secret` is not gtr's either,
 which does not offer Google: Kratos's servers read it and its courier does not.
 The six passwords also land in `postgres-setup`,
 without the DSNs, for the Job that gives them to the roles. `postgres-admin-password` is
-Terraform's, the server administrator's, and lands in `postgres-setup` and no
+the server administrator's, and lands in `postgres-setup` and no
 other namespace: whoever reads Secrets there holds the server, and nothing
 there serves. `postgres-backup-password` is `postgres_backup`'s, the role
 [the backup](#postgres-backup) dumps as, which reads every table and writes

@@ -25,7 +25,7 @@ lands in `chuggy` alone, and the admit App's in no Secret: no ExternalSecret
 reads `chuggy-github-app-admit-private-key`, which only the minter reads, as
 gtr's host copies the admit key into no Secret. Each Key Vault secret is named `<Secret>-<key>`, lower
 case, `_` as `-`, which Key Vault accepts. `postgres-admin-password`,
-Terraform's server administrator, lands in `postgres-setup`, where the Jobs
+the server administrator's, lands in `postgres-setup`, where the Jobs
 that make databases read it, and in no other; `postgres-backup-password`, the
 role the backup dumps as, in `postgres-backup` and `postgres-setup`, and in no
 other; `chuggy-hosting-source-identity` and `identity-source-identity`, the
@@ -107,7 +107,7 @@ MINTER = ("github-app-token-minter", "github-app-token-minter", "tokens.json")
 APP_KEYS = {"chuggy-github-app-portal", "chuggy-github-app-worker", "chuggy-github-app-admit"}
 # The admit App's key: the minter reads it, and nothing maps it.
 UNMAPPED = "chuggy-github-app-admit-private-key"
-# Terraform's Postgres administrator, into the one namespace whose Jobs read
+# The Postgres administrator's password, into the one namespace whose Jobs read
 # it, where every Job that makes a database runs, cluster/aks/postgres-setup/;
 # and the role the backup dumps as, there, where a Job makes it, and where the
 # backup reads it, cluster/aks/postgres-backup/; and the deploy keys on
