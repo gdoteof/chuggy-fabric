@@ -16,9 +16,9 @@
 #
 # WHAT HOLDS A SECRET STAYS IN MEMORY. The checkout and the work directory are
 # one `medium: Memory` volume: the saved plan, its JSON, the outputs and the
-# errored.tfstate a failed state write leaves in infra/azure hold the Postgres
-# administrator's password, and never reach a node's disk. Terraform's binary
-# is no secret, and is on disk.
+# errored.tfstate a failed state write leaves in infra/azure hold in clear
+# whatever secret the state does, and never reach a node's disk. Terraform's
+# binary is no secret, and is on disk.
 #
 # EACH CREDENTIAL REACHES ITS STEPS ALONE. Azure's token is injected into every
 # container but those `skip-containers` names, which leaves `step-plan`,

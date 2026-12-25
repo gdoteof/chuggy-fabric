@@ -139,7 +139,7 @@ def write(relative, text="x\n"):
 
 REFUSED = {
     # (a)
-    "tree: (a) a terraform block changed": replace("versions.tf", '"= 3.9.1"', '"= 3.9.0"'),
+    "tree: (a) a terraform block changed": replace("versions.tf", '"= 2.14.0"', '"= 2.13.0"'),
     "tree: (a) a terraform block added": append("extra.tf", '\nterraform {\n  required_version = ">= 1.9"\n}\n'),
     "tree: (a) a provider block added": append("extra.tf", '\nprovider "random" {}\n'),
     "tree: (a) a provider block changed": replace("providers.tf", '"core"', '"none"'),
