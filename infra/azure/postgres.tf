@@ -1,10 +1,5 @@
 # chuggy's and Ory's databases. Reached only from inside the virtual network,
 # through the subnet delegated to it in network.tf; it has no public address.
-resource "random_password" "postgres_admin" {
-  length  = 40
-  special = false
-}
-
 resource "azurerm_postgresql_flexible_server" "main" {
   name                = local.name
   resource_group_name = azurerm_resource_group.main.name
@@ -24,11 +19,9 @@ resource "azurerm_postgresql_flexible_server" "main" {
   private_dns_zone_id           = azurerm_private_dns_zone.postgres.id
   public_network_access_enabled = false
 
-  # The administrator's password is in state and in Key Vault, and nowhere
-  # else: the setup jobs read it from Key Vault to make each service's
-  # database and roles.
-  administrator_login    = "chuggyadmin"
-  administrator_password = random_password.postgres_admin.result
+  # The administrator's password is in the Key Vault secret below, where the
+  # setup jobs read it, and never here: a value given here is kept in state.
+  administrator_login = "chuggyadmin"
 
   authentication {
     password_auth_enabled         = true
@@ -91,9 +84,42 @@ resource "azurerm_postgresql_flexible_server_configuration" "password_methods" {
   value     = "scram-sha-256"
 }
 
-resource "azurerm_key_vault_secret" "postgres_admin_password" {
-  name         = "postgres-admin-password"
-  key_vault_id = azurerm_key_vault.main.id
-  value        = random_password.postgres_admin.result
-  content_type = "password for ${azurerm_postgresql_flexible_server.main.administrator_login} on ${azurerm_postgresql_flexible_server.main.fqdn}"
+# The administrator's password, declared without its value as chug.tf declares
+# its secrets: an operator gives it, to the server and to the vault.
+resource "azapi_resource" "postgres_admin_password" {
+  type      = "Microsoft.KeyVault/vaults/secrets@2023-07-01"
+  name      = "postgres-admin-password"
+  parent_id = azurerm_key_vault.main.id
+  body      = { properties = {} }
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+import {
+  to = azapi_resource.postgres_admin_password
+  id = "${azurerm_key_vault.main.id}/secrets/postgres-admin-password"
+}
+
+import {
+  to = azurerm_postgresql_flexible_server.main
+  id = "${azurerm_resource_group.main.id}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${local.name}"
+}
+
+# Forgotten and not destroyed: the state that held the value is what goes.
+removed {
+  from = random_password.postgres_admin
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = azurerm_key_vault_secret.postgres_admin_password
+
+  lifecycle {
+    destroy = false
+  }
 }

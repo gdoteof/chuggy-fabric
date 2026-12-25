@@ -4053,7 +4053,7 @@ applies it in `apply` mode and does nothing in `plan` mode, and `render` and
 Azure's token reaches `plan`, `record` and `apply` alone, the API's `settings`
 alone, and the reporter's bearer `approvals` alone. A plan-mode run asks of
 `apply-azure` too, so it previews the apply's verdict. The checkout and the
-plan, which hold the Postgres administrator's password, are on a memory volume
+plan, which hold in clear whatever the state does, are on a memory volume
 and never on a node's disk. The pod runs on the `core` pool, which the guard
 refuses to change, and the autoscaler does not take its node while it runs.
 
@@ -4190,8 +4190,8 @@ ticket is never weighed.
 `plan-azure` runs `main`'s `.chug/tasks/plan-azure.sh`, never the ticket's, on
 a runner of the ticket's owner, the only place the `azure` connector gives a
 job the planner identity's token, so it waits until that owner's runner claims
-it. The planner reads production's state, which holds the Postgres
-administrator's password, and plans without a lease and without refreshing.
+it. The planner reads production's state, and plans without a lease and
+without refreshing.
 The script's header states what it plans, when it plans nothing instead, and
 what leaves the job; `tests/plan-azure.py` holds it and the catalog's entries.
 

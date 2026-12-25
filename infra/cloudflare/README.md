@@ -256,6 +256,5 @@ is applied first, and the account's ID is looked up by name, so it is in no
 file here. infra/azure grants External Secrets read on each credential
 (`external_secrets_reads`), once it exists.
 
-The state, beside infra/azure's, holds the value of each token made here, as
-infra/azure's holds the Postgres administrator's password; an imported token's
-value is not in it.
+The state, beside infra/azure's, holds the value of each token made here; an
+imported token's value is not in it.

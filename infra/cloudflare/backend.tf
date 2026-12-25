@@ -1,7 +1,6 @@
 # State is kept beside infra/azure's, in the storage account the Azure account
 # layer makes, by Entra identity. environments/<name>.backend.hcl names the
-# file. The state holds each token's value, as infra/azure's holds the
-# Postgres administrator's password.
+# file. The state holds each token's value.
 terraform {
   backend "azurerm" {
     resource_group_name  = "tfstate"
