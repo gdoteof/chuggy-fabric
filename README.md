@@ -3507,7 +3507,7 @@ cluster.
 
 chuggy-ai/identity's server, which decides which tenant a person may enter,
 runs as the layer `identity` (`cluster/aks/identity/identity.yaml`): two pods,
-at `identity/server:a22a0fcfc13a2d657e86638be618f57b98fc9ab3` by that tag and
+at `identity/server:154af9f33dc54353ceac68bb10b9d8247c9f38b4` by that tag and
 its digest, built from `runs/build-identity-run.yaml`, spread over nodes
 where they can be and one kept through a drain. Its records are the database
 `identity` on the Azure server, which `identity-database` in `postgres-setup`
@@ -3554,9 +3554,17 @@ It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
 `no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
 same send-only token.
 
+Whoever invites may set `metadata` on the invitation, a JSON object of at most
+2,048 bytes, by which a product says what the invitation is for. The service
+stores it, never reads it, and does not let it change. The tenant's list of open
+invitations answers it. The person invited is shown neither it nor who invited
+them, and it is in no mail or log line.
+
 It also serves `/v1/events`, one stream of the facts of what ended or resumed
-access, for the orchestrator's server to read inside the cluster and not
-through the door. The configuration's `events` names the one token that opens
+access and of each invitation accepted, for the orchestrator's server to read
+inside the cluster and not through the door. Each `InvitationAccepted` carries
+`inviter`, the id of the person who sent the invitation, and its `metadata`,
+where it has one. The configuration's `events` names the one token that opens
 it: Hydra's, for the audience `https://identity.chug.gy/events` alone, to the
 client `chug-events`; while Hydra has no such client, nobody reads the
 stream. A stream ends when its token expires, and when its pod is stopped.
