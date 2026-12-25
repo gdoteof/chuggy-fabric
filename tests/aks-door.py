@@ -78,7 +78,8 @@ THE RULES. For the orchestrator, `chug-tenant` and `chug-page` authenticate by
 `jwt` and then `cookie_session`, ask `remote_json` of the product
 https://chug.chug.gy, sign with `id_token` for that audience alone and send a
 browser to sign in returning to it; `chug-files`, `chug-file-upload`,
-`chug-sign-in` and `chug-client` are open: `noop`, `allow` and `noop`, by GET
+`chug-sign-in`, `chug-client` and `chug-job-identity`, a tenant's discovery
+document and key set, are open: `noop`, `allow` and `noop`, by GET
 and HEAD alone but `chug-file-upload`, by PUT alone. Each is on chug.chug.gy
 alone and either scheme. On identity.chug.gy alone, `identity-machines`, by
 GET and POST alone, authenticates by `jwt` alone, and `identity-tenants`,
@@ -224,7 +225,7 @@ OTHER_PRODUCT, OTHER_HOST = "https://next.chug.gy", "next.chug.gy"
 DOOR_AUDIENCE = "https://chug.chug.gy/door"
 # The orchestrator's rules: those that sign, and the open ones' methods.
 SIGNED = {"chug-tenant", "chug-page"}
-OPEN = {"chug-files": ["GET", "HEAD"], "chug-file-upload": ["PUT"], "chug-sign-in": ["GET", "HEAD"], "chug-client": ["GET", "HEAD"]}
+OPEN = {"chug-files": ["GET", "HEAD"], "chug-file-upload": ["PUT"], "chug-sign-in": ["GET", "HEAD"], "chug-client": ["GET", "HEAD"], "chug-job-identity": ["GET", "HEAD"]}
 IDENTITY_PRODUCT, IDENTITY_HOST = "https://identity.chug.gy", "identity.chug.gy"
 IDENTITY_RULE, TENANTS_RULE, TENANTS = "identity-machines", "identity-tenants", "/v1/tenants"
 END_RULE = "identity-tenant-end"
@@ -1314,6 +1315,8 @@ CHECKS = [
      edit_rules(lambda r: [x["authenticators"].append({"handler": "noop"}) for x in r if x["id"] == "chug-tenant"])),
     ("the rules", check_rules, "chug-sign-in answering POST",
      edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "chug-sign-in"])),
+    ("the rules", check_rules, "chug-job-identity answering POST",
+     edit_rules(lambda r: [x["match"]["methods"].append("POST") for x in r if x["id"] == "chug-job-identity"])),
     ("the rules", check_rules, "chug-file-upload answering GET",
      edit_rules(lambda r: [x["match"]["methods"].append("GET") for x in r if x["id"] == "chug-file-upload"])),
     ("the rules", check_rules, "chug-files answering POST",
@@ -1972,21 +1975,26 @@ def check_door(config, rules, label):
         # Every URL at the host, without a session, by every method: what
         # is not open asks for a session, and an open one is let through by
         # its methods alone, asking no one.
+        documents = [f"/job-identity/{t}/{d}" for t in ("chuggy", "a.b_c~d-1", "x" * 64) for d in (".well-known/openid-configuration", "jwks")]
+        exact = ["/v1/tenants/x/sign-in", "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh", *documents]
+
         def opened(method, path):
             if re.fullmatch(r"/files/[^/]+", path) and method == "PUT":
                 return True
             if method not in ("GET", "HEAD"):
                 return False
-            return path.startswith("/files/") or path in ("/v1/tenants/x/sign-in", "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh")
+            return path.startswith("/files/") or path in exact
 
         def nobodys(method, path):
-            closed = ("/files/", "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh", "/v1/tenants/x/sign-in")
-            return path.startswith(closed[0]) or path in closed[1:]
+            return path.startswith("/files/") or path in exact
 
         paths = [
             "/", "/index.html", "/v1/tenants/x", "/v1/tenants/x/y", "/v1/other", "/x/files/y", "/files", "/files/app.js", "/files/a/b.css",
             "/v1/tenants/x/sign-in", "/v1/tenants/x/sign-in/invitations", "/v1/tenants/x/sign-inx", "/v1/sign-in",
             "/client/chug.mjs", "/client/chug.mjs.sha256", "/client/install.sh", "/client/other", "/client/chug.mjsx",
+            *documents, "/job-identity", "/job-identity/chuggy", "/job-identity/jwks", "/job-identity/chuggy/jwksx", "/job-identity/chuggy/jwks/x",
+            "/job-identity/chuggy/.well-known", "/job-identity/chuggy/xwell-known/openid-configuration", "/job-identity/chuggy/x/jwks",
+            "/job-identity/.x/jwks", f"/job-identity/{'x' * 65}/jwks", "/job-identity/a%2Fb/jwks", "/x/job-identity/chuggy/jwks",
         ]
         for path in paths:
             for method in METHODS + ["OPTIONS"]:
@@ -2549,6 +2557,10 @@ RUN_BREAKAGES = [
      with_rules(lambda r: [x.update(authenticators=[{"handler": "cookie_session"}]) for x in r if x["id"] == "chug-tenant"])),
     ("chug-sign-in matching any tenant path", "GET /v1/tenants/x/sign-in/invitations without a session is", CONFIG,
      with_rules(lambda r: [x["match"].update(url=f"http<s?>://{HOST}/v1/tenants/<[^/?]+>/sign-in<.*>") for x in r if x["id"] == "chug-sign-in"])),
+    ("chug-job-identity matching below a document", "GET /job-identity/chuggy/jwks/x without a session is", CONFIG,
+     with_rules(lambda r: [x["match"].update(url=f"http<s?>://{HOST}/job-identity/<.+>") for x in r if x["id"] == "chug-job-identity"])),
+    ("chug-page matching a tenant's key set too", "GET /job-identity/chuggy/jwks without a session is 500", CONFIG,
+     with_rules(lambda r: [x["match"].update(url=x["match"]["url"].replace("|jwks)$", ")$")) for x in r if x["id"] == "chug-page"])),
     ("the session asked by the caller's method", "a DELETE is",
      with_config(lambda c: c["authenticators"]["cookie_session"]["config"].pop("force_method")), RULES_LIST),
     ("chug-page signing for next.chug.gy", "/runs/new becomes", CONFIG,
