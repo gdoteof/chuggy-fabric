@@ -182,6 +182,8 @@ Azure role assignment the account layer makes; anyone else needs one too.
   past `log_daily_quota_gb`, 5 GB, until the workspace's daily reset at 16:00
   UTC, and an alert emails every superadmin when it does (the account layer's
   action group `operators`).
+
+  The workspace refuses shared-key sign-in.
 - Postgres accepts SCRAM passwords only, not md5.
 - `prevent_destroy` on the cluster, the registry, the vault, the storage
   account, the Postgres server and the audit workspace: a plan that would

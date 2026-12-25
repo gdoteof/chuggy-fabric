@@ -10,6 +10,12 @@ resource "azurerm_log_analytics_workspace" "main" {
   retention_in_days   = var.log_retention_days
   tags                = local.tags
 
+  # The workspace's shared keys, which the state holds, are refused: they
+  # would let whoever has read it send records in among the audit logs.
+  # Diagnostic settings and data collection rules, all that sends here, use
+  # neither key.
+  local_authentication_enabled = false
+
   # A ceiling on a runaway source, several times the expected volume. Past
   # it, ingestion stops, audit logs included, until the workspace's daily
   # reset (16:00 UTC for this one).
@@ -55,10 +61,10 @@ resource "azurerm_monitor_diagnostic_setting" "key_vault" {
   }
 }
 
-# Every read and write of the Terraform state, which holds each Cloudflare
-# token's value (infra/cloudflare), as the vault's are: the account layer's
-# storage account, which backend.tf names and which has no workspace of its
-# own.
+# Every read and write of the Terraform state, as the vault's are. Of each
+# Cloudflare token it holds only a value since rolled dead (infra/cloudflare).
+# It is in the account layer's storage account, which backend.tf names and
+# which has no workspace of its own.
 resource "azurerm_monitor_diagnostic_setting" "state" {
   name                       = "audit"
   target_resource_id         = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/tfstate/providers/Microsoft.Storage/storageAccounts/chuggystate/blobServices/default"

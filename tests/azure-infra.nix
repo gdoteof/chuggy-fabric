@@ -3,7 +3,8 @@
 # version of each provider and has a CLI ceiling (terraform-pins.py), that
 # each Cloudflare provider has a reader that only reads, and that no token
 # there may write tokens (cloudflare-readers.py), that none of them reads a
-# Cloudflare token's value or makes a password that its state would hold
+# Cloudflare token's value or makes a password that its state would hold, and
+# that the Log Analytics workspace refuses its shared keys
 # (terraform-state-values.py), that the audit log's filter drops only what it
 # names (audit-transform.py), and that its cluster gives
 # pods and services the ranges k3s gives them. The NetworkPolicies under

@@ -15,6 +15,8 @@ state account keeps every version. So in every .tf file under infra/:
 - NO PASSWORD IS GENERATED HERE. A `resource` of `random_password` or
   `random_string` is a finding; a `removed` block naming one is not.
 - NO `administrator_password` IS GIVEN to a server.
+- A LOG ANALYTICS WORKSPACE REFUSES ITS SHARED KEYS, which the provider reads
+  into state: each sets `local_authentication_enabled = false`.
 
 The files are read as text, so a comment that holds one is a finding too. A
 `.tf.json` file is refused by terraform-pins.py.
@@ -38,6 +40,9 @@ IDENTIFIED = re.compile(r"\s*\.\s*id\b")
 RANDOM = re.compile(r'\bresource\s+"?random_(?:password|string)\b')
 PASSWORD = re.compile(r'\badministrator_password"?\s*[=:]')
 
+WORKSPACE = re.compile(r'^resource "azurerm_log_analytics_workspace" .*?^}', re.M | re.S)
+KEYS_REFUSED = re.compile(r"^  local_authentication_enabled\s*=\s*false$", re.M)
+
 
 def check(files):
     findings = []
@@ -54,10 +59,15 @@ def check(files):
             refuse(found.start(), "a random_password or random_string, whose value state keeps")
         for found in PASSWORD.finditer(text):
             refuse(found.start(), "an administrator_password, which state keeps")
+        for workspace in WORKSPACE.finditer(text):
+            if not KEYS_REFUSED.search(workspace[0]):
+                refuse(workspace.start(), "a workspace that takes its shared keys, which state keeps")
     return findings
 
 
 READ = "is read for more than its id"
+KEYS = "a workspace that takes its shared keys"
+WORKSPACE_WITH = 'resource "azurerm_log_analytics_workspace" "w" {\n%s}\n'
 CASES = [
     ("a token's value", 'x = cloudflare_account_token.reader.value\n', READ),
     ("its hash", 'x = sha256(cloudflare_account_token.postgres_backups.value)\n', READ),
@@ -73,6 +83,10 @@ CASES = [
     ("a string made", 'resource "random_string" "p" {\n  length = 32\n}\n', "a random_password or random_string"),
     ("a password forgotten", 'removed {\n  from = random_password.p\n}\n', None),
     ("a password given", 'administrator_password = var.p\n', "an administrator_password"),
+    ("a workspace that says nothing of its keys", WORKSPACE_WITH % "", KEYS),
+    ("one that takes them", WORKSPACE_WITH % "  local_authentication_enabled = true\n", KEYS),
+    ("one that refuses them in a comment", WORKSPACE_WITH % "  # local_authentication_enabled = false\n", KEYS),
+    ("one that refuses them", WORKSPACE_WITH % "  local_authentication_enabled = false\n", None),
 ]
 
 
@@ -83,6 +97,8 @@ def main():
     failures = check(files)
     if not any("cloudflare_account_token" in text for text in files.values()):
         failures.append("no .tf file under infra/ declares a cloudflare_account_token")
+    if not any(WORKSPACE.search(text) for text in files.values()):
+        failures.append("no .tf file under infra/ declares an azurerm_log_analytics_workspace")
     for title, planted, expect in CASES:
         findings = [finding for finding in check(files | {"infra/planted.tf": planted})
                     if finding.startswith("infra/planted.tf:")]
