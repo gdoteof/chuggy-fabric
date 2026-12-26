@@ -175,15 +175,34 @@ spec:
     trustForwardHeader: false
     authResponseHeaders: [Authorization, Cookie]
 ---
-# Without the middleware annotation this Ingress would serve chug.chug.gy
-# without asking the door.
+# An invitation's mailed link goes to Kratos's sign-in, which returns the
+# browser to the console's place for that invitation once it is signed in, and
+# at once where it is already. The door's own redirect returns every browser to
+# https://chug.chug.gy/, and its `return_to_query_param` would name the page by
+# `http`, the scheme the tunnel reaches Traefik by, which Kratos refuses.
+#
+# The address returned to is the one the server itself redirects the link to.
+# It is not the link, which would come back here without end.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: invitation
+  namespace: chug
+spec:
+  redirectRegex:
+    regex: '^https?://chug\.chug\.gy/invitations/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\?.*)?$'
+    replacement: 'https://id.chug.gy/self-service/login/browser?return_to=https%3A%2F%2Fchug.chug.gy%2F%23%2Finvitations%2F$1'
+---
+# Without the door's Middleware this Ingress would serve chug.chug.gy without
+# asking the door. `invitation` is before it, or the door would answer the link
+# first.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: chug
   namespace: chug
   annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: chug-door@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: chug-invitation@kubernetescrd,chug-door@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:

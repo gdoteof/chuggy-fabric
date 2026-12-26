@@ -3552,7 +3552,10 @@ the door's check of the origin.
 
 It mails each invitation's link, `https://chug.chug.gy/invitations/<id>`, as
 `no-reply@mail.chug.gy` through the relay Kratos's courier sends by, with the
-same send-only token.
+same send-only token. The Middleware `invitation` (`cluster/aks/chug/chug.yaml`)
+answers that link before the door does: it sends the browser to Kratos's
+sign-in, to be returned to the console's page for that invitation, and Kratos
+returns one already signed in at once.
 
 Whoever invites may set `metadata` on the invitation, a JSON object of at most
 2,048 bytes, by which a product says what the invitation is for. The service

@@ -34,10 +34,18 @@ THE ROUTES. The Middlewares `door` in `chug`, for chug.chug.gy, and `door` in
 and passes on the Authorization and Cookie the door answers with, and nothing
 more or less. An Ingress serves each host, and every one in any layer that
 does, by name, by wildcard or by naming no host, serves it alone and names
-that host's Middlewares alone: chug.chug.gy's `door`, and identity.chug.gy's
+that host's Middlewares alone: chug.chug.gy's `invitation` and then its `door`, and identity.chug.gy's
 `console-origin` and then its `door`, but at /console, which is served too,
 its `door` alone; no other names either `door`, and no other kind of route, nor a chart's values, names the hosts. What
 the Ingresses reach is tests/aks-chug.py's and tests/aks-identity.py's.
+
+THE INVITATION'S LINK. The Middleware `invitation` in `chug` is a
+`redirectRegex` and nothing else. RUN in Traefik, before the door: the link the
+identity service mails, https://chug.chug.gy/invitations/<id>, by GET and HEAD,
+with a session and without, is a redirect to Kratos's sign-in that returns to
+https://chug.chug.gy/#/invitations/<id>, whatever its query, asking neither the
+door nor the server; every other path, one that only resembles the link among
+them, is the door's as it was.
 
 THE CONSOLE'S ORIGIN. The Middleware `console-origin` in `identity` is
 `headers` that allow the origin https://chug.chug.gy, whole and alone, with
@@ -305,6 +313,9 @@ FORWARD_AUTH = {
 MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
 REFERENCE = "chug-door@kubernetescrd"
 IDENTITY_REFERENCE = "identity-door@kubernetescrd"
+# What answers an invitation's mailed link before the door does.
+INVITATION_MIDDLEWARE = ("Middleware", "chug", "invitation")
+INVITATION_REFERENCE = "chug-invitation@kubernetescrd"
 # What the console's page may ask of identity.chug.gy and read of its answers.
 ORIGIN_MIDDLEWARE = ("Middleware", "identity", "console-origin")
 ORIGIN_REFERENCE = "identity-console-origin@kubernetescrd"
@@ -319,7 +330,7 @@ ORIGIN_HEADERS = {
 # all an Ingress of its own names, in order, by the paths it serves: the
 # longest here that is the path or above it.
 BEHIND = {
-    HOST: (MIDDLEWARE, REFERENCE, {"/": REFERENCE}),
+    HOST: (MIDDLEWARE, REFERENCE, {"/": f"{INVITATION_REFERENCE},{REFERENCE}"}),
     IDENTITY_HOST: (IDENTITY_MIDDLEWARE, IDENTITY_REFERENCE, {"/": f"{ORIGIN_REFERENCE},{IDENTITY_REFERENCE}", CONSOLE: IDENTITY_REFERENCE}),
 }
 ROUTES = {"Ingress", "IngressRoute", "IngressRouteTCP", "HTTPRoute", "Middleware"}
@@ -745,11 +756,18 @@ def route_of(view, wanted, middleware, reference, named):
     for under in sorted(set(named) - serving):
         out.append(f"no Ingress serves what is under {wanted}{under}")
     for document in view.everything:
-        if (document.get("kind"), (document.get("metadata") or {}).get("namespace"), (document.get("metadata") or {}).get("name")) == ORIGIN_MIDDLEWARE:
+        if (document.get("kind"), (document.get("metadata") or {}).get("namespace"), (document.get("metadata") or {}).get("name")) in (ORIGIN_MIDDLEWARE, INVITATION_MIDDLEWARE):
             continue
         if document.get("kind") in (ROUTES | {"HelmRelease"}) - {"Ingress"} and wanted in json.dumps(document.get("spec")):
             out.append(f"{name(document)} names {wanted}, which an Ingress alone serves")
     return out
+
+
+def check_invitation(view):
+    middleware = view.one(*INVITATION_MIDDLEWARE)
+    if middleware.get("apiVersion") != "traefik.io/v1alpha1" or set(middleware.get("spec") or {}) != {"redirectRegex"}:
+        return [f"{name(middleware)} is {middleware.get('apiVersion')} {middleware.get('spec')}, not a redirectRegex alone"]
+    return []
 
 
 def check_origin(view):
@@ -1214,6 +1232,16 @@ CHECKS = [
      lambda v: chug_annotations(v).update({MIDDLEWARES[:-1]: chug_annotations(v).pop(MIDDLEWARES)})),
     ("the route", check_route, "the annotation's Middleware misspelt",
      lambda v: chug_annotations(v).update({MIDDLEWARES: "door@kubernetescrd"})),
+    ("the route", check_route, "chug.chug.gy not put to the door",
+     lambda v: chug_annotations(v).update({MIDDLEWARES: INVITATION_REFERENCE})),
+    ("the route", check_route, "chug.chug.gy put to the door before the invitation's link",
+     lambda v: chug_annotations(v).update({MIDDLEWARES: f"{REFERENCE},{INVITATION_REFERENCE}"})),
+    ("the route", check_route, "the invitation's link left to the door",
+     lambda v: chug_annotations(v).update({MIDDLEWARES: REFERENCE})),
+    ("the invitation's link", check_invitation, "no Middleware",
+     lambda v: v.rendered["chug"].remove(v.one(*INVITATION_MIDDLEWARE))),
+    ("the invitation's link", check_invitation, "headers set beside the redirect",
+     lambda v: v.one(*INVITATION_MIDDLEWARE)["spec"].update(headers={"accessControlAllowOriginList": ["*"]})),
     ("the route", check_route, "trustForwardHeader: true",
      lambda v: forward_auth(v).update(trustForwardHeader=True)),
     ("the route", check_route, "Authorization not passed on",
@@ -2299,16 +2327,17 @@ class Service(BaseHTTPRequestHandler):
 
 
 class Front:
-    """Traefik run on identity.chug.gy's Ingresses as a view renders them: the
-    host and paths, and the Middlewares each names in the order it names them,
-    the door's asked at `door_port` and the service's at `service_port`."""
+    """Traefik run on a namespace's Ingresses, identity.chug.gy's or
+    chug.chug.gy's, as a view renders them: the host and paths, and the
+    Middlewares each names in the order it names them, the door's asked at
+    `door_port` and the service's at `service_port`."""
 
-    def __init__(self, view, door_port, service_port, label):
+    def __init__(self, view, door_port, service_port, label, namespace="identity"):
         directory = WORK / label
         directory.mkdir(parents=True, exist_ok=True)
         named = {f"{d['metadata']['namespace']}-{d['metadata']['name']}@kubernetescrd": d for d in view.of("Middleware")}
         routers, middlewares = {}, {}
-        for ingress in view.of("Ingress", "identity"):
+        for ingress in view.of("Ingress", namespace):
             (rule,) = ingress["spec"]["rules"]
             chain = []
             for reference in dig(ingress, "metadata", "annotations", MIDDLEWARES).split(","):
@@ -2514,6 +2543,52 @@ def check_front(view, door_port, service_port, label):
                 status, answered, _, received = ask("GET", CONSOLE, dict(sent, Accept=accept))
                 if (status, answered.get("location")) != wanted or received:
                     out.append(f"GET {CONSOLE} carrying {what}, accepting {accept}, is {status} {answered}, not {wanted}")
+    finally:
+        running.close()
+    return out
+
+
+LINKED = "3f0c2b7e-5a41-4d0e-9c86-0b1f2a7d9e54"
+LINK = f"/invitations/{LINKED}"
+LINK_SIGN_IN = f"{SIGN_IN}?return_to={urllib.parse.quote(f'{PRODUCT}/#/invitations/{LINKED}', safe='')}"
+# Paths that are not the link, which the door is asked of.
+NOT_LINKS = (
+    "/", "/invitations", "/invitations/", "/invitations/x", f"{LINK}/", f"{LINK}/x", f"{LINK}0", f"/x{LINK}", LINK.upper(),
+    f"/invitations/{LINKED.upper()}", f"/v1/tenants/{ALLOWED_TENANT}{LINK}", f"/?to={PRODUCT}{LINK}",
+)
+
+
+def check_link(view, door_port, service_port, label):
+    """An invitation's mailed link at chug.chug.gy, run in Traefik before the
+    door, and what is not one."""
+    out = []
+    try:
+        running = Front(view, door_port, service_port, label, "chug")
+    except Refused as error:
+        return [str(error)]
+
+    def ask(method, path, headers):
+        Service.received.clear()
+        (status, answered), calls = calls_during(lambda: running.ask(method, path, headers, HOST))
+        return status, answered.get("location"), calls, list(Service.received)
+
+    page = {"Accept": "text/html"}
+    try:
+        for method, path, (what, sent) in [
+            (m, p, s) for m in ("GET", "HEAD") for p in (LINK, f"{LINK}?utm=a&b=%2F") for s in (("nothing", {}), ("a session", {"Cookie": SESSION}))
+        ]:
+            status, location, calls, received = ask(method, path, dict(page, **sent))
+            # Traefik redirects a GET by 302, and any other method by 307.
+            wanted = 302 if method == "GET" else 307
+            if (status, location) != (wanted, LINK_SIGN_IN) or calls or received:
+                out.append(f"{method} {path} with {what} is {status} to {location} having asked {calls} and {received}, not {wanted} to {LINK_SIGN_IN} asking no one")
+        for path in NOT_LINKS:
+            status, location, _, received = ask("GET", path, page)
+            if (status, location) != (302, f"{SIGN_IN}?return_to={urllib.parse.quote(PRODUCT + '/', safe='')}") or received:
+                out.append(f"GET {path} with nothing is {status} to {location}, not the door's redirect")
+            status, location, calls, received = ask("GET", path, dict(page, Cookie=SESSION))
+            if status != 200 or not calls or len(received) != 1:
+                out.append(f"GET {path} with a session is {status} to {location} and reaches the server as {received}, not through the door")
     finally:
         running.close()
     return out
@@ -2761,6 +2836,30 @@ FRONT_BREAKAGES = [
     ("no path for /console", f"GET {CONSOLE} with a session from the origin {IDENTITY_PRODUCT} is 404",
      lambda v: v.rendered["identity"].remove(v.one("Ingress", "identity", "identity-console"))),
 ]
+
+
+def on_link(old, new):
+    """Rewrites the invitation's Middleware."""
+    def change(view):
+        spec = view.one(*INVITATION_MIDDLEWARE)["spec"]["redirectRegex"]
+        text = {k: v.replace(old, new) for k, v in spec.items()}
+        assert text != spec
+        spec.update(text)
+    return change
+
+
+LINK_BREAKAGES = [
+    ("the door before the link", f"GET {LINK} with nothing is 302 to {SIGN_IN}?return_to=https%3A%2F%2Fchug.chug.gy%2F having asked",
+     lambda v: chug_annotations(v).update({MIDDLEWARES: f"{REFERENCE},{INVITATION_REFERENCE}"})),
+    ("the door not asked", "GET / with nothing is 200",
+     lambda v: chug_annotations(v).update({MIDDLEWARES: INVITATION_REFERENCE})),
+    ("https alone, which the tunnel does not reach Traefik by", f"GET {LINK} with nothing is 302", on_link("https?://chug", "https://chug")),
+    ("the link returned to itself", f"GET {LINK} with nothing is 302", on_link("%2F%23%2Finvitations", "%2Finvitations")),
+    ("a link with a query not taken", f"GET {LINK}?utm=a&b=%2F with nothing is 302", on_link(r"(?:\?.*)?$", "$")),
+    ("no end to the link", f"GET {LINK}/x with a session is 302", on_link(r"(?:\?.*)?$", "")),
+    ("no start to it", f"GET /?to={PRODUCT}{LINK} with a session is 302", on_link("^https", "https")),
+    ("any id", "GET /invitations/x with a session is 302", on_link("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", "[^/?]+")),
+]
 # The rules broken behind Middlewares as rendered.
 FRONT_RULE_BREAKAGES = [
     ("what is below /v1/tenants let through", (f"GET {TENANTS}/x with a session is 200", f"POST {TENANTS}/x with a session is 200"),
@@ -2799,6 +2898,11 @@ except Refused as error:
     failures.append(str(error))
 else:
     failures += [f"identity.chug.gy, in Traefik: {f}" for f in check_front(VIEW, behind.api, service_port, "traefik")]
+    failures += [f"an invitation's link, in Traefik: {f}" for f in check_link(VIEW, behind.api, service_port, "link")]
+    for breakage, wanted, change in LINK_BREAKAGES:
+        found = check_link(View(broken(RENDER, change)), behind.api, service_port, "link-" + re.sub(r"[^a-z]+", "-", breakage.lower()))
+        if unseen(wanted, found):
+            failures.append(f"an invitation's link, in Traefik: the broken copy `{breakage}` is not refused for {unseen(wanted, found)}: {found[:3]}")
     for breakage, wanted, change in FRONT_BREAKAGES:
         found = check_front(View(broken(RENDER, change)), behind.api, service_port, "traefik-" + re.sub(r"[^a-z]+", "-", breakage.lower()))
         if unseen(wanted, found):
@@ -2823,5 +2927,6 @@ if failures:
 print(
     f"AKS door: {len(shown)} broken copies of {len({id(c) for _, c, _, _ in shown})} checks refused; "
     f"the rules run in Oathkeeper, {len(RUN_BREAKAGES) + len(IDENTITY_RUN_BREAKAGES)} broken copies refused; "
-    f"identity.chug.gy's Middlewares run in Traefik {RUN_HERE}, {len(FRONT_BREAKAGES) + len(FRONT_RULE_BREAKAGES)} broken copies refused; the template and the Job's script run; held"
+    f"identity.chug.gy's Middlewares run in Traefik {RUN_HERE}, {len(FRONT_BREAKAGES) + len(FRONT_RULE_BREAKAGES)} broken copies refused; "
+    f"chug.chug.gy's for an invitation's link, {len(LINK_BREAKAGES)} refused; the template and the Job's script run; held"
 )
